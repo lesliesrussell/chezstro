@@ -6,6 +6,7 @@
 ;; browser, and reloads open pages. `chezstro preview` serves a finished build.
 (library (chezstro server)
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
+          parse-size http-date static-cache-control  ; chezstro-r4d.4
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -184,6 +185,41 @@
   ;; The body is read up to Content-Length (at most max-body-bytes).
   (define max-body-bytes (* 1024 1024))
 
+  ;; chezstro-r4d.4
+  ;; (max-body . n) in the config: bytes, or a string such as "512K", "10M", "1G".
+  (define (parse-size v)
+    (define (bad) (error 'chezstro (format "max-body must be a byte count or a string like \"10M\", not ~s" v)))
+    (cond
+      [(and (integer? v) (exact? v) (> v 0)) v]
+      [(string? v)
+       (let* ([t (string-trim v)]
+              [n (string-length t)]
+              [unit (and (> n 0) (char-upcase (string-ref t (- n 1))))]
+              [mult (case unit [(#\K) 1024] [(#\M) (* 1024 1024)] [(#\G) (* 1024 1024 1024)] [else #f])]
+              [num (string->number (if mult (substring t 0 (- n 1)) t))])
+         (if (and num (exact? num) (integer? num) (> num 0)) (* num (or mult 1)) (bad)))]
+      [else (bad)]))
+
+  (define (configure-body-limit! config)
+    (set! max-body-bytes (parse-size (alist-ref config 'max-body (* 1024 1024)))))
+
+  ;; Production caching (preview/serve): hashed images under _assets/ are
+  ;; immutable; everything else revalidates with ETag / Last-Modified.
+  (define cache-static? #f)
+
+  (define (static-cache-control base path)
+    (if (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
+        "public, max-age=31536000, immutable"
+        "public, max-age=0, must-revalidate"))
+
+  (define (http-date secs)
+    (let ([d (time-utc->date (make-time 'time-utc 0 secs) 0)])
+      (format "~a, ~2,'0d ~a ~d ~2,'0d:~2,'0d:~2,'0d GMT"
+              (vector-ref '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (date-week-day d))
+              (date-day d)
+              (vector-ref '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec") (- (date-month d) 1))
+              (date-year d) (date-hour d) (date-minute d) (date-second d))))
+
   (define (head-end bv)
     ;; -> index where the body starts, or #f
     (let ([n (bytevector-length bv)])
@@ -348,7 +384,11 @@
                    (format "HTTP/1.1 ~a ~a\r\n" code (status-text code))
                    (format "Content-Type: ~a\r\n" type)
                    (format "Content-Length: ~a\r\n" (bytevector-length body))
-                   "Cache-Control: no-store\r\nConnection: close\r\n"
+                   ;; chezstro-r4d.4: a page's own Cache-Control replaces the default
+                   (if (exists (lambda (h) (string-ci=? "cache-control:" (substring h 0 (min 14 (string-length h))))) extra-headers)
+                       ""
+                       "Cache-Control: no-store\r\n")
+                   "Connection: close\r\n"
                    (apply string-append (map (lambda (h) (string-append h "\r\n")) extra-headers))
                    "\r\n")])
       (send-all fd (string->utf8 head))
@@ -461,10 +501,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                         status))
               (values #f #f)))))
 
-  (define (serve-static client method raw-path out-dir base start . maybe-redirects)
+  (define (serve-static client method raw-path headers out-dir base start redirects)  ; chezstro-r4d.4
     (let* ([head? (string=? method "HEAD")]
            [path (decode-url-path raw-path)]
-           [redirects (if (pair? maybe-redirects) (car maybe-redirects) '())]
            [query (let ([q (string-index raw-path #\?)]) (if q (substring raw-path q (string-length raw-path)) ""))]
            [r (let-values ([(dest status) (redirect-for redirects path base)])
                 (if dest
@@ -475,8 +514,30 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
          (respond client (caddr r) "text/plain" "" head? (string-append "Location: " (cadr r)))
          (log-request method raw-path (caddr r) start)]
         [(file)
-         (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
-         (log-request method raw-path 200 start)]
+         (if cache-static?
+             ;; chezstro-r4d.4
+             (let* ([file (cdr r)]
+                    [secs (time-second (file-modification-time file))]
+                    [bytes (read-file-bytes file)]
+                    [etag (format "W/\"~x-~x\"" (bytevector-length bytes) secs)]
+                    [modified (http-date secs)]
+                    [h (lambda (name) (let ([p (assoc name headers)]) (and p (cdr p))))]
+                    [inm (h "if-none-match")]
+                    [fresh? (if inm
+                                (or (string=? (string-trim inm) "*") (and (string-contains inm etag) #t))
+                                (equal? (h "if-modified-since") modified))]
+                    [validators (list (string-append "Cache-Control: " (static-cache-control base path))
+                                      (string-append "ETag: " etag)
+                                      (string-append "Last-Modified: " modified))])
+               (if fresh?
+                   (begin (send-all client (string->utf8 (string-append "HTTP/1.1 304 Not Modified\r\n"
+                                                                        (apply string-append (map (lambda (v) (string-append v "\r\n")) validators))
+                                                                        "Connection: close\r\n\r\n")))
+                          (log-request method raw-path 304 start))
+                   (begin (apply respond client 200 (mime-type file) bytes head? validators)
+                          (log-request method raw-path 200 start))))
+             (begin (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
+                    (log-request method raw-path 200 start)))]
         [(redirect)
          (respond client 301 "text/plain" "" head? (string-append "Location: " (cdr r)))
          (log-request method raw-path 301 start)]
@@ -495,7 +556,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                              (let-values ([(dest status) (redirect-for redirects path base)])
                                (or dest (memq (car (resolve-request-path out-dir path base)) '(file redirect)))))])
       (cond
-        [static-hit? (serve-static client method raw-path out-dir base start redirects)]
+        [static-hit? (serve-static client method raw-path headers out-dir base start redirects)]
         [(and project (on-demand-match project path base))
          => (lambda (m)
               (let ([fmt (alist-ref (project-config project) 'format 'directory)])
@@ -507,7 +568,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                (string-append "Location: " (encode-path (string-append (if (string=? base "/") "" (string-trim-right* base)) (caddr m) "/")) q))
                       (log-request method raw-path 301 start))
                     (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start))))]
-        [get? (serve-static client method raw-path out-dir base start redirects)]
+        [get? (serve-static client method raw-path headers out-dir base start redirects)]
         [else (respond client 405 "text/plain" "method not allowed" #f)
               (log-request method raw-path 405 start)])))
 
@@ -561,6 +622,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
            [redirects (parse-redirects (alist-ref config 'redirects '()))])
       (unless (file-directory? out-dir)
         (error 'preview (format "~a does not exist; run `chezstro build` first" out-dir)))
+      (configure-body-limit! config)   ; chezstro-r4d.4
+      (set! cache-static? #t)
       (let ([project project])
       (serve-loop host port
         (lambda (client method raw-path headers body)
@@ -604,6 +667,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (set! project (build-result-project r))
             (set! base (alist-ref config 'base "/"))
             (set! redirects (parse-redirects (alist-ref config 'redirects '())))
+            (configure-body-limit! config)   ; chezstro-r4d.4
             (set! last-error #f)
             (printf "  built ~a pages in ~ams\n" (length (build-result-pages r)) (build-result-millis r))))
         (flush-output-port (current-output-port)))

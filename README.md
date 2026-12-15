@@ -41,9 +41,12 @@ then reports:
 - `<img>` without `alt` (`alt=""` is fine for decorative images)
 - duplicate ids
 
-`dev`, `preview` and `serve` take `--port` (default 4321) and `--host`
-(default 127.0.0.1). IPv6 addresses work too: `--host ::1` for loopback, or
-`--host ::` for every interface, which also accepts IPv4 clients.
+`dev`, `preview` and `serve` take `--port` and `--host`. Without them they
+read the `PORT` and `HOST` environment variables, as container platforms
+expect, and fall back to 4321 and 127.0.0.1. `HOST` only counts when it is an
+IP address, because some shells export it as the machine name. IPv6 addresses
+work too: `--host ::1` for loopback, or `--host ::` for every interface, which
+also accepts IPv4 clients.
 
 The output directory is deleted and rebuilt on every build. To protect your
 files, chezstro only deletes a directory it created, marked by a
@@ -234,14 +237,22 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 `chezstro build` writes the prerendered pages and lists the on-demand routes
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders
 on-demand routes from `src/`, so deploy the whole project. Static files and
-redirects win over on-demand routes. Request bodies are limited to 1 MiB and
-must have a Content-Length; chunked uploads get a 411. A body may take 2 s plus
+redirects win over on-demand routes. Request bodies are limited to 1 MiB
+(change it with `(max-body . "10M")`, or a byte count) and must have a
+Content-Length; chunked uploads get a 411. A body may take 2 s plus
 1 s per 64 KiB to arrive, after which the server answers 408.
 Header values can't contain CR or LF. The server handles up to 64
 connections at once, each on its own thread. Static files are served in
 parallel, and on-demand rendering runs one request at a time. For production,
 run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
+
+Caching under `preview` and `serve`: images in `_assets/` have hashed names
+and are sent with `Cache-Control: public, max-age=31536000, immutable`. Other
+files get `public, max-age=0, must-revalidate` with an `ETag` and
+`Last-Modified`, so a revalidation costs a `304`. On-demand responses are
+`no-store` unless the page calls `(set-header! "Cache-Control" ...)`. `dev`
+never caches.
 
 ### Integrations
 

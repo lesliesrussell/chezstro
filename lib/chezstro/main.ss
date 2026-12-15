@@ -33,8 +33,9 @@ Options for new:
   --add <name>    run chezstro add afterwards (repeatable)
 
 Options for dev, preview and serve:
-  --port <n>    port to listen on (default 4321)
-  --host <ip>   address to bind (default 127.0.0.1; IPv6 too: ::1, ::)
+  --port <n>    port to listen on (default $PORT, else 4321)
+  --host <ip>   address to bind (default $HOST, else 127.0.0.1;
+                IPv6 too: ::1, ::)
 "))
 
 (define (die fmt . args)
@@ -71,9 +72,31 @@ Options for dev, preview and serve:
     (unless (file-directory? dir) (die "~a is not a directory" dir))
     dir))
 
+;; chezstro-r4d.4: --port, else $PORT, else 4321
 (define (port-opt opts)
-  (let ([p (alist-ref opts 'port "4321")])
-    (or (and (string? p) (string->number p)) (die "--port needs a number"))))
+  (let* ([env (getenv "PORT")]
+         [p (alist-ref opts 'port (if (and env (not (string=? env ""))) env "4321"))])
+    (let ([n (and (string? p) (string->number p))])
+      (or (and n (exact? n) (integer? n) (<= 0 n 65535) n)
+          (die "~a needs a port number, not ~s" (if (alist-ref opts 'port) "--port" "PORT") p)))))
+
+;; chezstro-r4d.4: --host, else $HOST, else 127.0.0.1. Some shells export
+;; HOST as the machine name, so $HOST counts only when it is an IP address.
+(define (ip-literal? s)
+  (and (> (string-length s) 0)
+       (or (string-index s #\:)
+           (for-all (lambda (c) (or (char-numeric? c) (char=? c #\.))) (string->list s)))))
+
+(define (host-opt opts)
+  (let ([h (alist-ref opts 'host #f)] [env (getenv "HOST")])
+    (cond [(equal? h "localhost") "127.0.0.1"]
+          [(string? h) h]
+          [h (die "--host needs an address")]
+          [(and env (ip-literal? env)) env]
+          [else
+           (when (and env (not (string=? env "")))
+             (printf "  (ignoring HOST=~a: not an IP address)\n" env))
+           "127.0.0.1"])))
 
 ;; chezstro-r4d.1
 (define (plural n word) (format "~a ~a~a" n word (if (= n 1) "" "s")))
@@ -285,9 +308,9 @@ Options for dev, preview and serve:
           [(or (alist-ref opts 'help) (member cmd '("help" "-h"))) (usage)]
           [(string=? cmd "build") (run-build (project-dir rest))]
           [(string=? cmd "dev")
-           (serve-dev (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
+           (serve-dev (project-dir rest) (host-opt opts) (port-opt opts))]
           [(member cmd '("preview" "serve"))   ; chezstro-px0
-           (serve-preview (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
+           (serve-preview (project-dir rest) (host-opt opts) (port-opt opts))]
           [(string=? cmd "routes") (run-routes (project-dir rest))]
           [(string=? cmd "check") (run-check (project-dir rest))]
           [(string=? cmd "new") (run-new rest opts)]

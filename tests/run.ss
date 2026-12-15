@@ -912,6 +912,19 @@
     "refusing to use out-dir")
   (remove-tree tmp))
 
+;; ------------------------------------------------------------ serving
+;; chezstro-r4d.4
+(group "serving"
+  (test "sizes" (map parse-size '(100 "512K" "10M" "1g" " 3 ")) (list 100 524288 10485760 1073741824 3))
+  (test-error "bad size" (parse-size "lots") "max-body")
+  (test-error "zero size" (parse-size 0) "max-body")
+  (test "http-date epoch" (http-date 0) "Thu, 01 Jan 1970 00:00:00 GMT")
+  (test "http-date" (http-date 1700000000) "Tue, 14 Nov 2023 22:13:20 GMT")
+  (test "hashed assets are immutable" (static-cache-control "/" "/_assets/a.1x2y.webp") "public, max-age=31536000, immutable")
+  (test "under a base" (static-cache-control "/docs/" "/docs/_assets/a.webp") "public, max-age=31536000, immutable")
+  (test "pages revalidate" (static-cache-control "/" "/about/") "public, max-age=0, must-revalidate")
+  (test "not a prefix match" (static-cache-control "/" "/x/_assets/a.webp") "public, max-age=0, must-revalidate"))
+
 ;; ------------------------------------------------------------ templates
 ;; chezstro-r4d.1
 (group "templates"

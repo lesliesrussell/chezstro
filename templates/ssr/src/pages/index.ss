@@ -1,12 +1,20 @@
 ;; chezstro-r4d.1
 ;; Rendered for every request (the config sets (output . server)).
 ;; A POST stores your name in a cookie and redirects back (post/redirect/get).
+(define (posted-name)
+  ;; chezstro-r4d.4: request-form raises unless the body is a urlencoded form
+  (guard (c [#t #f]) (or (request-form "name") "")))
+
 (if (string=? (request-method) "POST")
-    (let ([name (or (request-form "name") "")])
-      (if (string=? name "")
-          (set-cookie! "name" "" '((max-age . 0) (path . "/")))
-          (set-cookie! "name" name '((max-age . 31536000) (path . "/") (http-only . #t) (same-site . "Lax"))))
-      (redirect (href "/") 303))
+    (let ([name (posted-name)])
+      (cond
+        [(not name) (set-status! 400) "expected a form submission"]
+        [(string=? name "")
+         (set-cookie! "name" "" '((max-age . 0) (path . "/")))
+         (redirect (href "/") 303)]
+        [else
+         (set-cookie! "name" name '((max-age . 31536000) (path . "/") (http-only . #t) (same-site . "Lax")))
+         (redirect (href "/") 303)]))
     (let* ([name (request-cookie "name")]
            [visits (+ 1 (or (string->number (or (request-cookie "visits") "0")) 0))])
       (set-cookie! "visits" (number->string visits) '((max-age . 31536000) (path . "/") (same-site . "Lax")))
