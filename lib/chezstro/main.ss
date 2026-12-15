@@ -51,22 +51,25 @@ Options:
   (let ([p (alist-ref opts 'port "4321")])
     (or (and (string? p) (string->number p)) (die "--port needs a number"))))
 
+;; chezstro-r4d.1
+(define (plural n word) (format "~a ~a~a" n word (if (= n 1) "" "s")))
+
 (define (run-build dir)
   (let ([r (build-site dir)])
     (for-each (lambda (p) (printf "  ~a  →  ~a\n" (car p) (cdr p))) (build-result-pages r))
     ;; chezstro-px0
     (for-each (lambda (rt) (printf "  λ src/pages/~a  (on demand)\n" (route-file rt))) (build-result-on-demand r))
-    (printf "\n  ✓ ~a pages built into ~a in ~ams\n"
-            (length (build-result-pages r)) (build-result-out-dir r) (build-result-millis r))))
+    (printf "\n  ✓ ~a built into ~a in ~ams\n"  ; chezstro-r4d.1
+            (plural (length (build-result-pages r)) "page") (build-result-out-dir r) (build-result-millis r))))
 
 ;; chezstro-s5o
 (define (run-check dir)
   (let-values ([(problems pages) (check-site dir)])
     (if (null? problems)
-        (printf "\n  ✓ ~a pages checked, no problems\n" pages)
+        (printf "\n  ✓ ~a checked, no problems\n" (plural pages "page"))
         (let loop ([ps problems] [last #f])
           (if (null? ps)
-              (begin (printf "\n  ✗ ~a problem~a in ~a pages\n" (length problems) (if (= 1 (length problems)) "" "s") pages)
+              (begin (printf "\n  ✗ ~a in ~a\n" (plural (length problems) "problem") (plural pages "page"))
                      (exit 1))
               (let ([f (problem-file (car ps))])
                 (unless (equal? f last) (printf "\n  ~a\n" f))

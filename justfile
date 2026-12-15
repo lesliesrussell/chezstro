@@ -60,11 +60,11 @@ check: lint test check-site build
 # Remove build artifacts (keeps sources and local state)
 [group('clean')]
 clean:
-    rm -rf examples/blog/dist tests/.tmp
+    rm -rf examples/blog/dist templates/*/dist tests/.tmp # chezstro-r4d.1
 
 # chezstro-7n4
 # Remove build artifacts AND the processed-image cache
 [confirm('Delete the image cache too (images are re-encoded on the next build)?')]
 [group('clean')]
 clean-all: clean
-    rm -rf examples/blog/.chezstro-cache
+    rm -rf examples/blog/.chezstro-cache templates/*/.chezstro-cache # chezstro-r4d.1

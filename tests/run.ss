@@ -911,6 +911,17 @@
     "refusing to use out-dir")
   (remove-tree tmp))
 
+;; ------------------------------------------------------------ templates
+;; chezstro-r4d.1
+(group "templates"
+  (for-each
+    (lambda (t)
+      (let-values ([(problems pages) (check-site (path-join "templates" (car t)))])
+        (test (string-append (car t) " builds and checks clean")
+              (list (map problem-message problems) pages)
+              (list '() (cdr t)))))
+    '(("basics" . 2) ("minimal" . 1) ("docs" . 6) ("ssr" . 2))))
+
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))
 (printf "\n~a passed, ~a failed\n" passed (length failed))
