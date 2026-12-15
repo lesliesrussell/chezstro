@@ -33,6 +33,8 @@
          (let-values ([(kind name)
                        (cond
                          [(string-suffix? ".md" base) (values 'markdown (strip-ext base ".md"))]
+                         ;; chezstro-kzs
+                         [(string-suffix? ".mdx" base) (values 'markdown (strip-ext base ".mdx"))]
                          [(string-suffix? ".html" base) (values 'html (strip-ext base ".html"))]
                          [(string-suffix? ".ss" base)
                           ;; rss.xml.ss is an endpoint; [...rest].ss is not

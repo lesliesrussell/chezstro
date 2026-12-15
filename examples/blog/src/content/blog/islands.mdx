@@ -19,3 +19,19 @@ The island runtime is only linked on pages that use one. Directives:
 | `visible` | the island scrolls into view      |
 | `media`   | a media query matches             |
 | `only`    | immediately, without server render |
+
+## Try one
+
+This post is `.mdx`, so it can embed components. Here is a live island,
+right inside the Markdown:
+
+{(island (@ (component "Counter") (client "visible") (props ((start . 10) (label . "In a post")))))}
+
+:::(Callout (@ (type "tip")))
+Containers like this one hold **regular Markdown**, including `code` and
+[links](/about/). Close them with `:::` on its own line.
+:::
+
+Expressions are evaluated at build time: this post was published on
+{,(format-date (alist-ref frontmatter 'date))}, and the site has
+{,(length (get-collection "blog"))} entries in its blog collection.

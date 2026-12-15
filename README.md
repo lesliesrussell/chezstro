@@ -53,6 +53,7 @@ src/assets/            images processed by Image / Picture
 | Astro | chezstro |
 |---|---|
 | `src/pages/about.astro` | `src/pages/about.ss`: forms evaluated top to bottom; the **last value** is the page (SXML) |
+| MDX (`.mdx`) | `.mdx` pages and collection entries: `{(Card (@ (title "x")))}` (SXML), `{,(expr)}` (evaluated, `frontmatter` in scope), and `:::(Callout (@ (type "tip")))` ... `:::` containers whose Markdown body becomes the children |
 | `about.md` with `layout:` | same: frontmatter `layout: Post` names a component; it receives frontmatter, `headings` and `url` as props |
 | `[slug].astro` + `getStaticPaths` | `[slug].ss` + `(define (get-static-paths) (list (static-path '((slug . "a")) '((k . v))) ...))` |
 | `[...path].astro` | `[...path].ss` (rest param; `""` maps to the parent route) |
@@ -95,6 +96,31 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 `default function (element, props)`. The ~1 KB island runtime is linked only on
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### Components in Markdown (`.mdx`)
+
+```md
+Published {,(format-date (alist-ref frontmatter 'date))}.
+
+{(island (@ (component "Counter") (client "visible")))}
+
+:::(Callout (@ (type "tip")))
+Containers hold **Markdown**; close them with `:::`.
+:::
+```
+
+`.mdx` files (pages in `src/pages/` or collection entries) can embed:
+- **`{(...)}`:** literal SXML. Components and islands expand as usual.
+- **`{,(...)}`:** a Scheme expression evaluated at build time in the project
+  environment, with `frontmatter` bound. Strings become text and lists become
+  SXML.
+- **Containers:** an element opened with `:::(...)`. Everything up to the
+  matching `:::` is parsed as Markdown and becomes its children; containers
+  nest.
+
+An expression that fills its whole line is a block; anywhere else it's inline.
+`\{` gives a literal brace, and braces inside code are never touched. Plain
+`.md` files treat braces as text.
 
 ### Scoped CSS
 

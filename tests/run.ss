@@ -113,6 +113,24 @@
   (test "ids skip used suffixes" (md "# A\n# A\n# A-1") "<h1 id=\"a\">A</h1><h1 id=\"a-1\">A</h1><h1 id=\"a-1-1\">A-1</h1>")
   (test "inline tag starts paragraph" (md "<kbd>C</kbd> to *copy*") "<p><kbd>C</kbd> to <em>copy</em></p>")
   (test "comment block ends at -->" (md "<!-- c -->\n*para*") "<!-- c -->\n<p><em>para</em></p>")
+  ;; chezstro-kzs
+  (test "braces are text in plain markdown" (md "a {(b)} c") "<p>a {(b)} c</p>")
+  (parameterize ([mdx-enabled? #t]
+                 [markdown-evaluator (lambda (e fm) (eval `(let ([frontmatter ',fm]) ,e) (environment '(chezscheme))))]
+                 [markdown-frontmatter '((n . 3))])
+    (test "inline literal" (md "x {(b \"y\")} z") "<p>x <b>y</b> z</p>")
+    (test "inline expression" (md "n={,(* 2 (cdr (assq 'n frontmatter)))}!") "<p>n=6!</p>")
+    (test "block expression" (md "{(div (@ (class \"k\")) \"hi\")}") "<div class=\"k\">hi</div>")
+    (test "multi-line block expression" (md "{(ul\n  (li \"a\"))}") "<ul><li>a</li></ul>")
+    (test "expression at line start continues paragraph" (md "a\n{,(+ 1 1)} b") "<p>a\n2 b</p>")
+    (test "container" (md ":::(section (@ (id \"s\")))\n**bold**\n:::") "<section id=\"s\"><p><strong>bold</strong></p></section>")
+    (test "nested containers" (md ":::(div)\n:::(span)\nx\n:::\n:::") "<div><span><p>x</p></span></div>")
+    (test "escaped brace stays text" (md "\\{(b)}") "<p>{(b)}</p>")
+    (test "braces in code untouched" (md "`{(b)}`") "<p><code>{(b)}</code></p>")
+    (test "unbalanced brace is text" (md "a {(b c") "<p>a {(b c</p>")
+    (test "probe does not evaluate" (let ([n 0]) (parameterize ([markdown-evaluator (lambda (e fm) (set! n (+ n 1)) "v")])
+                                                   (md "p\n{,(x)}") n)) 1))
+  (test-error "unclosed container" (parameterize ([mdx-enabled? #t]) (md ":::(div)\nx")) "never closed")
   (test "heading list" (markdown-headings (markdown->sxml "# T\n## A *b*\ntext\n### C"))
         '(((depth . 1) (slug . "t") (text . "T")) ((depth . 2) (slug . "a-b") (text . "A b")) ((depth . 3) (slug . "c") (text . "C")))))
 
@@ -550,6 +568,18 @@
   (test-error "fractional page size"
     (build-site (make-project "frac" '(("src/pages/[...page].ss" . "(define (get-static-paths) (paginate '(1 2) 2.0))\n\"x\""))))
     "positive exact integer")
+  (let ([root (make-project "mdx"
+                '(("src/components/Box.ss" . "(define-component (Box) `(div (@ (class \"box\")) (slot)))")
+                  ("src/pages/p.mdx" . "---\ntitle: T\n---\n# {,(alist-ref frontmatter 'title)}\n\n:::(Box)\n*in box*\n:::\n")
+                  ("src/pages/plain.md" . "{(Box)}\n")
+                  ("src/content/notes/a.mdx" . "---\nk: v\n---\nk is {,(alist-ref frontmatter 'k)} {(Box \"b\")}")
+                  ("src/pages/n.ss" . "`(div ,@(render-entry (get-entry \"notes\" \"a\")))")))])
+    (define (out rel) (read-file-string (path-join root "dist" rel)))
+    (build-site root)
+    (test "mdx page" (and (contains? (out "p/index.html") "<h1 id=\"t\">T</h1>")
+                          (contains? (out "p/index.html") "<div class=\"box\"><p><em>in box</em></p></div>")) #t)
+    (test "md page leaves braces" (contains? (out "plain/index.html") "{(Box)}") #t)
+    (test "mdx collection entry" (out "n/index.html") "<div><p>k is v <div class=\"box\">b</div></p></div>"))
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

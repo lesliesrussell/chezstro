@@ -188,7 +188,9 @@
 
   (define (render-markdown-page file url)
     (let-values ([(fm body) (split-frontmatter (read-file-string file))])
-      (let* ([content (markdown->sxml body)]
+      (let* ([content (parameterize ([mdx-enabled? (string-suffix? ".mdx" file)]  ; chezstro-kzs
+                                     [markdown-frontmatter fm])
+                        (markdown->sxml body))]
              [headings (markdown-headings content)]
              [layout (alist-ref fm 'layout)]
              [props (append fm `((frontmatter . ,fm) (headings . ,headings) (url . ,url)))])
@@ -237,7 +239,8 @@
        (let* ([start (real-time)]
               [config (load-config root)])
          (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f]
-                        [highlighting? (and (alist-ref config 'highlight #t) #t)])
+                        [highlighting? (and (alist-ref config 'highlight #t) #t)]
+                        [markdown-evaluator #f])
            (let* ([out-dir (safe-out-dir! root (config-ref 'out-dir "dist"))]
                   [_ (current-out-dir out-dir)]   ; chezstro-7n4: images write here
                   [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
@@ -260,6 +263,9 @@
                (let ([content-config (src-path "content" "config.ss")])
                  (when (file-exists? content-config)
                    (with-file-context content-config (lambda () (eval-forms (read-forms content-config) base-env)))))
+               ;; chezstro-kzs: {,expr} in .mdx evaluates in the project environment
+               (markdown-evaluator
+                 (lambda (expr fm) (eval `(let ([frontmatter ',fm]) ,expr) base-env)))
                (load-source-dir base-env (src-path "components"))
                (load-source-dir base-env (src-path "layouts"))
                (remove-tree out-dir)

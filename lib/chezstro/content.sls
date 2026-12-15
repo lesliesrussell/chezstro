@@ -96,6 +96,7 @@
 
   (define (strip-ext rel)
     (cond [(string-suffix? ".md" rel) (substring rel 0 (- (string-length rel) 3))]
+          [(string-suffix? ".mdx" rel) (substring rel 0 (- (string-length rel) 4))]  ; chezstro-kzs
           [(string-suffix? ".ss" rel) (substring rel 0 (- (string-length rel) 3))]
           [else #f]))
 
@@ -105,7 +106,7 @@
       (and id
            (not (exists (lambda (s) (string-prefix? "_" s)) (path-split-segments rel)))
            (let-values ([(data body)
-                         (if (string-suffix? ".md" rel)
+                         (if (or (string-suffix? ".md" rel) (string-suffix? ".mdx" rel))
                              (split-frontmatter (read-file-string file))
                              (values (call-with-input-file file read) ""))])
              (let* ([data (validate collection file (if (list? data) data '()))]
@@ -147,7 +148,9 @@
   ;; Rendered markdown body as a list of SXML nodes (cached).
   (define (render-entry e)
     (or (entry-rendered e)
-        (let ([sx (markdown->sxml (entry-body e))])
+        (let ([sx (parameterize ([mdx-enabled? (string-suffix? ".mdx" (entry-file e))]  ; chezstro-kzs
+                                 [markdown-frontmatter (entry-data e)])
+                    (markdown->sxml (entry-body e)))])
           (entry-rendered-set! e sx)
           sx)))
 

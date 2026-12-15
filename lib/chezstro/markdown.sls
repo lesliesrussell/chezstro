@@ -6,7 +6,8 @@
 ;; nested ordered/unordered lists, thematic breaks, HTML blocks and inline
 ;; HTML (passed through raw), hard line breaks and entities.
 (library (chezstro markdown)
-  (export markdown->sxml markdown-headings sxml-text)
+  (export markdown->sxml markdown-headings sxml-text
+          mdx-enabled? markdown-evaluator markdown-frontmatter)
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro highlight))
 
   ;; ============================================================ helpers
@@ -49,6 +50,79 @@
           (if (hashtable-ref table id #f)
               (loop (+ n 1))
               (begin (hashtable-set! table id #t) id))))))
+
+  ;; ============================================================ MDX-lite
+  ;; chezstro-kzs
+  ;; In .mdx documents (mdx-enabled? #t):
+  ;;   {(Card (@ (title "x")) "child")}  literal SXML (components expand later)
+  ;;   {,(format-date (alist-ref frontmatter 'date))}  evaluated expression
+  ;;   :::(Callout (@ (type "tip")))     container: the markdown up to the
+  ;;   ...markdown...                     matching ::: becomes the element's
+  ;;   :::                                children
+  ;; Both brace forms work inline and as a block (a line starting with `{`).
+
+  (define mdx-enabled? (make-parameter #f))
+  ;; datum -> value; set by the builder to evaluate in the project environment
+  (define markdown-evaluator (make-parameter #f))
+  ;; frontmatter alist visible to expressions as `frontmatter`
+  (define markdown-frontmatter (make-parameter '()))
+
+  (define (mdx-fail fmt . args)
+    (raise (condition (make-error) (make-who-condition 'mdx) (make-message-condition (apply format fmt args)))))
+
+  ;; s[i] is `{`. -> (values datum end) with end just past the closing `}`,
+  ;; or (values #f #f). Nothing is evaluated here.
+  (define (read-mdx-expr s i)
+    (let ([n (string-length s)])
+      (if (not (and (< (+ i 1) n) (memv (string-ref s (+ i 1)) '(#\( #\,))))
+          (values #f #f)
+          (let* ([p (open-string-input-port (substring s (+ i 1) n))]
+                 [datum (guard (c [#t (eof-object)]) (read p))])
+            (if (eof-object? datum)
+                (values #f #f)
+                (let* ([after (+ i 1 (port-position p))]
+                       [close (let skip ([j after]) (cond [(>= j n) #f]
+                                                          [(char-whitespace? (string-ref s j)) (skip (+ j 1))]
+                                                          [(char=? (string-ref s j) #\}) j]
+                                                          [else #f]))])
+                  (if close
+                      (values datum (+ close 1))
+                      (values #f #f))))))))
+
+  ;; A block expression: lines whose (trimmed) text is exactly one {expr},
+  ;; possibly spanning lines. -> (values datum remaining-lines) or (values #f #f).
+  (define (mdx-block-expr lines)
+    (if (not (and (mdx-enabled?) (pair? lines) (< (leading-spaces (car lines)) 4)
+                  (let ([t (string-trim-left (car lines))]) (or (string-prefix? "{(" t) (string-prefix? "{," t)))))
+        (values #f #f)
+        (let grow ([ls (cdr lines)] [text (string-trim-left (car lines))])
+          (let-values ([(datum end) (read-mdx-expr text 0)])
+            (cond
+              [datum (if (string-blank? (substring text end (string-length text))) (values datum ls) (values #f #f))]
+              [(and (pair? ls) (not (blank? (car ls))) (< (string-length text) 100000))
+               (grow (cdr ls) (string-append text "\n" (car ls)))]
+              [else (values #f #f)])))))
+
+  (define (mdx-value datum)
+    (if (and (pair? datum) (eq? (car datum) 'unquote) (pair? (cdr datum)))
+        (let ([ev (markdown-evaluator)])
+          (unless ev (mdx-fail "expressions {,...} need a project environment (render inside a build)"))
+          (let ([v (ev (cadr datum) (markdown-frontmatter))])
+            (cond [(or (string? v) (pair? v) (null? v)) v]
+                  [(or (number? v) (symbol? v) (char? v)) (format "~a" v)]
+                  [(or (not v) (eq? v (void))) '()]
+                  [else (format "~a" v)])))
+        datum))
+
+  (define (container-start? line)
+    (and (mdx-enabled?) (< (leading-spaces line) 4) (string-prefix? ":::(" (string-trim-left line))))
+
+  ;; Interrupts a paragraph: a container opener, or a line that is exactly one {expr}.
+  (define (mdx-block-start? line)
+    (or (container-start? line)
+        (let-values ([(d rest) (mdx-block-expr (list line))]) (and d #t))))
+
+  (define (container-close? line) (string=? (string-trim line) ":::"))
 
   ;; ============================================================ blocks
 
@@ -209,6 +283,7 @@
   ;; Does this line interrupt a paragraph?
   (define (interrupts-paragraph? line)
     (or (atx-heading line)
+        (mdx-block-start? line)
         (thematic-break? line)
         (fence-start line)
         (blockquote-line? line)
@@ -222,6 +297,26 @@
       (cond
         [(null? lines) (reverse acc)]
         [(blank? (car lines)) (loop (cdr lines) acc)]
+        ;; chezstro-kzs: MDX containers and block expressions
+        [(container-start? (car lines))
+         (let* ([t (string-trim (car lines))]
+                [p (open-string-input-port (substring t 3 (string-length t)))]
+                [head (guard (c [#t (mdx-fail "bad container opener: ~a" t)]) (read p))])
+           (unless (and (pair? head) (symbol? (car head)))
+             (mdx-fail "container opener must be an element like :::(Callout (@ (type \"tip\"))): ~a" t))
+           (let collect ([ls (cdr lines)] [body '()] [depth 0])
+             (cond
+               [(null? ls) (mdx-fail "container ~a is never closed with :::" t)]
+               [(and (container-close? (car ls)) (= depth 0))
+                (let ([node (append (mdx-value head) (parse-blocks (reverse body)))])
+                  (loop (cdr ls) (cons node acc)))]
+               [else
+                (collect (cdr ls) (cons (car ls) body)
+                         (cond [(string-prefix? ":::(" (string-trim-left (car ls))) (+ depth 1)]
+                               [(container-close? (car ls)) (- depth 1)]
+                               [else depth]))])))]
+        [(let-values ([(d rest) (mdx-block-expr lines)]) (and d (cons d rest)))
+         => (lambda (r) (loop (cdr r) (cons (mdx-value (car r)) acc)))]
         [(fence-start (car lines))
          => (lambda (f)
               (let ([indent (car f)] [c (cadr f)] [k (caddr f)] [info (cadddr f)])
@@ -477,6 +572,10 @@
             (reverse (flush))
             (let ([c (string-ref s i)])
               (cond
+                ;; chezstro-kzs: inline MDX expressions
+                [(and (char=? c #\{) (mdx-enabled?)
+                      (let-values ([(datum end) (read-mdx-expr s i)]) (and datum (cons datum end))))
+                 => (lambda (r) (emit (mdx-value (car r)) (cdr r)))]
                 ;; backslash escapes and hard breaks
                 [(and (char=? c #\\) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\newline))
                  (emit '(br) (+ i 2))]
