@@ -163,7 +163,9 @@
         (let ([sx (parameterize ([mdx-enabled? (string-suffix? ".mdx" (entry-file e))]  ; chezstro-kzs
                                  [markdown-frontmatter (entry-data e)])
                     (markdown->sxml (entry-body e)))])
-          (entry-rendered-set! e sx)
+          ;; chezstro-czf: .mdx output can depend on the page rendering it
+          ;; ({,(current-url)}), so only plain markdown is cached
+          (unless (string-suffix? ".mdx" (entry-file e)) (entry-rendered-set! e sx))
           sx)))
 
   (define (entry-headings e) (markdown-headings (render-entry e)))

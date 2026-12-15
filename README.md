@@ -356,6 +356,11 @@ view transitions then animate between pages, with no JavaScript.
 - **Events:** `chezstro:before-navigate` and `chezstro:page-load` fire on
   `document`.
 
+Inline scripts in the new page run after each navigation. External module
+scripts (`<script type="module" src>`) run only once per document, as
+browsers never re-execute a module URL. Use `chezstro:page-load` for per-page
+setup. Back and forward restore each page's scroll position.
+
 `transition-name` sets `view-transition-name`, so matching elements on the
 two pages morph into each other. Customise the animation with
 `::view-transition-old(name)` / `::view-transition-new(name)` CSS.

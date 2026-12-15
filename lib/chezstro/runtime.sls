@@ -139,7 +139,16 @@ const syncHead = (doc) => {
   for (const el of [...document.head.children]) if (managed.has(el) && !keep.has(el)) el.remove();
 };
 
-const swap = (doc, url, push) => {
+// chezstro-czf: remember each entry's scroll position for back/forward
+history.scrollRestoration = 'manual';
+let scrollTimer;
+const saveScroll = () => {
+  clearTimeout(scrollTimer);
+  history.replaceState({ ...(history.state || {}), chz: true, scroll: scrollY }, '');
+};
+addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(saveScroll, 120); }, { passive: true });
+
+const swap = (doc, url, push, scroll) => {
   const carried = [];
   for (const el of document.querySelectorAll('[data-chz-persist]')) {
     const twin = doc.querySelector(`[data-chz-persist=\"${CSS.escape(el.getAttribute('data-chz-persist'))}\"]`);
@@ -155,11 +164,12 @@ const swap = (doc, url, push) => {
   if (push) history.pushState({ chz: true }, '', url);
   current = url.pathname + url.search;
   if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
-  else if (push) scrollTo(0, 0);
+  else scrollTo(0, push ? 0 : (scroll || 0));
 };
 
 let navSeq = 0;
-const navigate = async (url, push) => {
+const navigate = async (url, push, scroll) => {
+  if (push) saveScroll(); else clearTimeout(scrollTimer);
   document.dispatchEvent(new CustomEvent('chezstro:before-navigate', { detail: { url } }));
   let page;
   const seq = ++navSeq; // a newer navigation wins
@@ -173,9 +183,9 @@ const navigate = async (url, push) => {
   const finalUrl = new URL(page.url.href); finalUrl.hash = url.hash;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (document.startViewTransition && !reduce) {
-    await document.startViewTransition(() => swap(doc, finalUrl, push)).finished.catch(() => {});
+    await document.startViewTransition(() => swap(doc, finalUrl, push, scroll)).finished.catch(() => {});
   } else {
-    swap(doc, finalUrl, push);
+    swap(doc, finalUrl, push, scroll);
   }
   document.dispatchEvent(new CustomEvent('chezstro:page-load', { detail: { url: finalUrl } }));
 };
@@ -202,10 +212,10 @@ document.addEventListener('focusin', prefetch);
 addEventListener('popstate', () => {
   const url = new URL(location.href);
   if (url.pathname + url.search === current) return; // hash-only change
-  navigate(url, false);
+  navigate(url, false, history.state && history.state.scroll);
 });
 
-history.replaceState({ chz: true }, '');
+history.replaceState({ ...(history.state || {}), chz: true, scroll: scrollY }, '');
 ")
     ;; chezstro-apz
   ;; Client-side mounting for framework islands. Package names resolve via

@@ -433,8 +433,10 @@
                  (when (file-exists? content-config)
                    (with-file-context content-config (lambda () (eval-forms (read-forms content-config) base-env)))))
                ;; chezstro-kzs: {,expr} in .mdx evaluates in the project environment
+               ;; chezstro-czf: each expression gets its own copy of the
+               ;; environment, so set!/define cannot leak between pages
                (markdown-evaluator
-                 (lambda (expr fm) (eval `(let ([frontmatter ',fm]) ,expr) base-env)))
+                 (lambda (expr fm) (eval `(let ([frontmatter ',fm]) ,expr) (copy-environment base-env #t))))
                (load-source-dir base-env (src-path "components"))
                (load-source-dir base-env (src-path "layouts"))
                ;; chezstro-px0

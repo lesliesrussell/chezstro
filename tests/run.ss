@@ -627,6 +627,18 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-czf
+  (let ([root (make-project "mdx-pages"
+                '(("src/content/n/a.mdx" . "at {,(current-url)} {,(begin (set! leaked 1) \"\")}")
+                  ("src/pages/one.ss" . "`(div ,@(render-entry (get-entry \"n\" \"a\")))")
+                  ("src/pages/two.ss" . "`(div ,@(render-entry (get-entry \"n\" \"a\")) ,(if (top-level-bound? 'leaked) \"leak\" \"clean\"))")))])
+    (define (out rel) (read-file-string (path-join root "dist" rel)))
+    (build-site root)
+    (test "mdx set! does not leak" (contains? (out "two/index.html") "clean") #t)
+    (write-file-string (path-join root "src/content/n/a.mdx") "at {,(current-url)} {,(begin (define leaked 1) \"\")}")
+    (build-site root)
+    (test "mdx entry rendered per page" (list (contains? (out "one/index.html") "at /one/") (contains? (out "two/index.html") "at /two/")) '(#t #t))
+    (test "mdx expressions do not leak definitions" (contains? (out "two/index.html") "clean") #t))
   ;; chezstro-apz
   (let ([root (make-project "fw"
                 '(("chezstro.config.ss" . "((import-map . ((\"react\" . \"https://esm.sh/react@19?x=</script>\") (vue . \"/v.js\"))))")
