@@ -20,7 +20,7 @@ Usage:
 
 Options:
   --port <n>    port to listen on (default 4321)
-  --host <ip>   address to bind (default 127.0.0.1)
+  --host <ip>   address to bind (default 127.0.0.1; IPv6 too: ::1, ::)
 "))
 
 (define (die fmt . args)

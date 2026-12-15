@@ -6,6 +6,7 @@
 ;; browser, and reloads open pages. `chezstro preview` serves a finished build.
 (library (chezstro server)
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
+          parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
@@ -52,13 +53,70 @@
     (let ([bv (make-bytevector 16 0)]
           [octets (map string->number (string-split host #\.))])
       (unless (and (= (length octets) 4) (for-all (lambda (o) (and o (<= 0 o 255))) octets))
-        (error 'serve "host must be an IPv4 address" host))
+        (error 'serve "host must be an IPv4 or IPv6 address (e.g. 127.0.0.1, ::1)" host))
       (if macos?
           (begin (bytevector-u8-set! bv 0 16) (bytevector-u8-set! bv 1 AF_INET))
           (bytevector-u16-set! bv 0 AF_INET (endianness little)))
       (bytevector-u16-set! bv 2 port (endianness big))
       (for-each (lambda (i o) (bytevector-u8-set! bv (+ 4 i) o)) '(0 1 2 3) octets)
       bv))
+
+  ;; chezstro-c8s: IPv6
+  (define AF_INET6 (if macos? 30 10))
+
+  (define (strip-brackets host)
+    (if (and (string-prefix? "[" host) (string-suffix? "]" host))
+        (substring host 1 (- (string-length host) 1))
+        host))
+
+  (define (ipv6-host? host) (and (string-index host #\:) #t))
+
+  ;; "2001:db8::1" -> 16-byte bytevector, or #f. Accepts :: compression and a
+  ;; trailing dotted IPv4 part ("::ffff:127.0.0.1"); no zone ids.
+  (define (parse-ipv6 text)
+    (let ([text (strip-brackets text)])
+      (define (hex-group s)
+        (and (<= 1 (string-length s) 4)
+             (for-all (lambda (c) (or (char-numeric? c) (memv (char-downcase c) '(#\a #\b #\c #\d #\e #\f)))) (string->list s))
+             (string->number s 16)))
+      (define (groups part)
+        ;; -> list of 16-bit values or #f
+        (if (string=? part "")
+            '()
+            (let loop ([fields (string-split part #\:)] [acc '()])
+              (cond
+                [(null? fields) (reverse acc)]
+                [(and (null? (cdr fields)) (string-index (car fields) #\.))
+                 (let ([o (map string->number (string-split (car fields) #\.))])
+                   (and (= (length o) 4) (for-all (lambda (x) (and x (exact? x) (<= 0 x 255))) o)
+                        (loop '() (cons (+ (* 256 (caddr o)) (cadddr o)) (cons (+ (* 256 (car o)) (cadr o)) acc)))))]
+                [(hex-group (car fields)) => (lambda (v) (loop (cdr fields) (cons v acc)))]
+                [else #f]))))
+      (let* ([dc (string-contains text "::")]
+             [vals (if dc
+                       (and (not (string-contains (substring text (+ dc 1) (string-length text)) "::"))
+                            (let ([l (groups (substring text 0 dc))] [r (groups (substring text (+ dc 2) (string-length text)))])
+                              (and l r (< (+ (length l) (length r)) 8)
+                                   (append l (make-list (- 8 (length l) (length r)) 0) r))))
+                       (groups text))])
+        (and vals (= (length vals) 8)
+             (let ([bv (make-bytevector 16 0)])
+               (for-each (lambda (i v) (bytevector-u16-set! bv (* 2 i) v (endianness big))) (iota 8) vals)
+               bv)))))
+
+  (define (sockaddr-in6 host port)
+    (let ([addr (or (parse-ipv6 host) (error 'serve "invalid IPv6 address" host))]
+          [bv (make-bytevector 28 0)])
+      (if macos?
+          (begin (bytevector-u8-set! bv 0 28) (bytevector-u8-set! bv 1 AF_INET6))
+          (bytevector-u16-set! bv 0 AF_INET6 (endianness little)))
+      (bytevector-u16-set! bv 2 port (endianness big))
+      (bytevector-copy! addr 0 bv 8 16)
+      bv))
+
+  ;; For printing URLs: IPv6 literals need brackets.
+  (define (host-for-url host)
+    (let ([h (strip-brackets host)]) (if (ipv6-host? h) (string-append "[" h "]") h)))
 
   (define (int-bytes n)
     (let ([bv (make-bytevector 4 0)]) (bytevector-s32-native-set! bv 0 n) bv))
@@ -70,11 +128,13 @@
   (define (open-listener host port)
     (c-signal SIGPIPE SIG_IGN)
     (let loop ([port port] [tries 0])
-      (let ([fd (c-socket AF_INET SOCK_STREAM 0)])
+      (let* ([v6? (ipv6-host? host)]   ; chezstro-c8s
+             [fd (c-socket (if v6? AF_INET6 AF_INET) SOCK_STREAM 0)])
         (when (< fd 0) (error 'serve "socket() failed"))
         (c-setsockopt fd SOL_SOCKET SO_REUSEADDR (int-bytes 1) 4)
         (cond
-          [(and (= 0 (c-bind fd (sockaddr-in host port) 16)) (= 0 (c-listen fd 64)))
+          [(and (= 0 (if v6? (c-bind fd (sockaddr-in6 host port) 28) (c-bind fd (sockaddr-in host port) 16)))
+                (= 0 (c-listen fd 64)))
            (values fd port)]
           [(< tries 20)
            (c-close fd)
@@ -506,7 +566,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (lambda (client method raw-path headers body)
           (serve-request client method raw-path headers body out-dir base (real-time) redirects project))
         (lambda (port)
-          (printf "\n  chezstro preview  http://~a:~a~a~a\n\n" host port base
+          (printf "\n  chezstro preview  http://~a:~a~a~a\n\n" (host-for-url host) port base
                   (if (and project (pair? (project-on-demand project)))
                       (format "  (~a on-demand route~a)" (length (project-on-demand project))
                               (if (= 1 (length (project-on-demand project))) "" "s"))
@@ -570,6 +630,6 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (log-request method raw-path 500 start))
                    (serve-request client method raw-path headers body out-dir base start redirects project))])))
         (lambda (port)
-          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" host port base)
+          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" (host-for-url host) port base)
           (flush-output-port (current-output-port))))))
   )

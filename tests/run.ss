@@ -654,6 +654,16 @@
   (test-error "import-map validated"
     (build-site (make-project "fw-bad" '(("chezstro.config.ss" . "((import-map . (\"react\")))") ("src/pages/index.ss" . "'(html (head) (body))"))))
     "import-map must be")
+  ;; chezstro-c8s
+  (test "parse-ipv6"
+        (map (lambda (h) (let ([b (parse-ipv6 h)]) (and b (bytevector->u8-list b))))
+             '("::1" "[::]" "2001:db8::ff00:42:8329" "::ffff:127.0.0.1" "1:2:3" "1::2::3" "12345::" "g::1"))
+        '((0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1)
+          (0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
+          (32 1 13 184 0 0 0 0 0 0 255 0 0 66 131 41)
+          (0 0 0 0 0 0 0 0 0 0 255 255 127 0 0 1)
+          #f #f #f #f))
+  (test "host-for-url" (map host-for-url '("127.0.0.1" "::1" "[::1]")) '("127.0.0.1" "[::1]" "[::1]"))
   ;; chezstro-px0
   (test "route-match" (map (lambda (f p) (route-match (file->route f) p 'directory))
                            '("blog/[slug].ss" "api/[id].json.ss" "d/[...r].ss" "about.ss" "a/[x].ss")
