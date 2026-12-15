@@ -10,7 +10,7 @@
 ;; are expanded from the pages actually built under the destination pattern.
 ;; `chezstro dev` and `preview` answer with real 301/302/307/308 responses.
 (library (chezstro redirects)
-  (export parse-redirects redirect-source redirect-destination redirect-status
+  (export parse-redirects redirect-source redirect-destination redirect-status encode-path
           match-pattern fill-pattern find-redirect redirect-page)
   (import (chezscheme) (chezstro util) (chezstro html))
 
@@ -19,7 +19,28 @@
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'redirects) (make-message-condition (apply format fmt args)))))
 
-  (define (external? s) (or (string-prefix? "http://" s) (string-prefix? "https://" s) (string-prefix? "//" s)))
+  (define (external? s) (or (string-prefix? "http://" s) (string-prefix? "https://" s)))
+
+  ;; chezstro-33w
+  ;; Percent-encode a path: keeps / and RFC 3986 pchars, keeps existing %XX,
+  ;; encodes everything else (backslash, spaces, quotes, non-ASCII) as UTF-8.
+  (define (encode-path p)
+    (let ([n (string-length p)] [hex? (lambda (c) (or (char-numeric? c) (memv (char-downcase c) '(#\a #\b #\c #\d #\e #\f))))])
+      (let-values ([(out get) (open-string-output-port)])
+        (let loop ([i 0])
+          (if (>= i n)
+              (get)
+              (let ([c (string-ref p i)])
+                (cond
+                  [(and (char=? c #\%) (< (+ i 2) n) (hex? (string-ref p (+ i 1))) (hex? (string-ref p (+ i 2))))
+                   (put-char out c) (loop (+ i 1))]
+                  [(and (< (char->integer c) 128)
+                        (or (char-alphabetic? c) (char-numeric? c) (memv c (string->list "/-._~!$&'()*+,;=:@"))))
+                   (put-char out c) (loop (+ i 1))]
+                  [else
+                   (for-each (lambda (b) (put-string out (string-append "%" (if (< b 16) "0" "") (string-upcase (number->string b 16)))))
+                             (bytevector->u8-list (string->utf8 (string c))))
+                   (loop (+ i 1))])))))))
 
   (define (pattern-params p)
     (filter (lambda (x) x)
@@ -47,7 +68,10 @@
                 (unless (and (string? src) (string-prefix? "/" src))
                   (fail "redirect source ~s must be a path starting with /" src))
                 (unless (string? dest) (fail "redirect destination for ~s must be a string" src))
-                (unless (memv status '(300 301 302 303 304 307 308))
+                (unless (or (external? dest) (and (string-prefix? "/" dest) (not (string-prefix? "//" dest))
+                                                  (not (string-index dest #\\))))
+                  (fail "redirect destination ~s must be a /path or an http(s):// URL" dest))
+                (unless (memv status '(301 302 303 307 308))
                   (fail "redirect status for ~s must be a 3xx code" src))
                 (when (exists (lambda (s) (member s '("." ".."))) (path-split-segments src))
                   (fail "redirect source ~s may not contain . or .." src))
@@ -85,7 +109,7 @@
                                        (or (alist-ref params (substring seg 1 (- (string-length seg) 1))) "")]
                                       [else seg]))
                                   (path-split-segments pattern)))]
-               [p (string-append "/" (string-join segs "/"))])
+               [p (encode-path (string-append "/" (string-join segs "/")))])
           (if (and (string-suffix? "/" pattern) (not (string=? p "/"))) (string-append p "/") p))))
 
   ;; For the dev/preview server: (values destination status) or (values #f #f).

@@ -64,7 +64,7 @@
       [(items size extra-params) (paginate items size extra-params '())]
       [(items size extra-params extra-props)
        (let ([route (or (current-route) (error 'paginate "call paginate inside get-static-paths"))])
-         (unless (and (integer? size) (> size 0)) (error 'paginate "page size must be a positive integer" size))
+         (unless (and (integer? size) (exact? size) (> size 0)) (error 'paginate "page size must be a positive exact integer" size))
          (let* ([file (car route)]
                 [rest? (and (string-contains file "[...page]") #t)]
                 [_ (unless (or rest? (string-contains file "[page]"))

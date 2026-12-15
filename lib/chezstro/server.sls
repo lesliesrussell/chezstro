@@ -261,8 +261,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                        [else #f])])
           (if p
               (let-values ([(dest status) (find-redirect redirects p)])
-                (values (and dest (if (or (string=? base "/") (not (string-prefix? "/" dest)) (string-prefix? "//" dest))
-                                      dest (path-join base dest)))
+                (values (and dest (if (or (string=? base "/") (not (string-prefix? "/" dest)))
+                                      dest (encode-path (path-join base dest))))
                         status))
               (values #f #f)))))
 
@@ -270,8 +270,11 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
     (let* ([head? (string=? method "HEAD")]
            [path (decode-url-path raw-path)]
            [redirects (if (pair? maybe-redirects) (car maybe-redirects) '())]
+           [query (let ([q (string-index raw-path #\?)]) (if q (substring raw-path q (string-length raw-path)) ""))]
            [r (let-values ([(dest status) (redirect-for redirects path base)])
-                (if dest (list 'moved dest status) (resolve-request-path out-dir path base)))])
+                (if dest
+                    (list 'moved (if (string-index dest #\?) dest (string-append dest query)) status)
+                    (resolve-request-path out-dir path base)))])
       (case (car r)
         [(moved)
          (respond client (caddr r) "text/plain" "" head? (string-append "Location: " (cadr r)))

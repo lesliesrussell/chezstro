@@ -336,7 +336,8 @@
                  (define (write-redirect! from to)
                    (let* ([segs (path-split-segments from)]
                           [out-rel (cond [(null? segs) "index.html"]
-                                         [(string-index (car (last-pair segs)) #\.) (string-join segs "/")]
+                                         [(let ([l (car (last-pair segs))]) (or (string-suffix? ".html" l) (string-suffix? ".htm" l)))
+                                          (string-join segs "/")]
                                          [(eq? fmt 'file) (string-append (string-join segs "/") ".html")]
                                          [else (string-append (string-join segs "/") "/index.html")])]
                           [external? (or (string-prefix? "http:" to) (string-prefix? "https:" to) (string-prefix? "//" to))]
@@ -355,9 +356,14 @@
                            (begin
                              (unless (string-prefix? "/" dest)
                                (fail "dynamic redirect ~a needs an internal destination pattern" src))
+                             ;; match built URLs (minus .html in file format) and
+                             ;; redirect to the page actually built
                              (for-each (lambda (p)
-                                         (let ([m (match-pattern dest (car p))])
-                                           (when m (write-redirect! (fill-pattern src m) (fill-pattern dest m)))))
+                                         (let* ([u (car p)]
+                                                [u* (if (and (eq? fmt 'file) (string-suffix? ".html" u))
+                                                        (substring u 0 (- (string-length u) 5)) u)]
+                                                [m (match-pattern dest u*)])
+                                           (when m (write-redirect! (fill-pattern src m) u))))
                                        built))
                            (write-redirect! src dest))))
                    (parse-redirects (config-ref 'redirects '()))))

@@ -284,6 +284,24 @@
         "<figure class=\"chz-code-figure\"><figcaption>x.txt</figcaption><pre class=\"chz-code\" data-language=\"txt\"><code class=\"language-txt\"><span class=\"line\">a</span>\n<span class=\"line hl\">b</span></code></pre></figure>")
   (test "disabled" (parameterize ([highlighting? #f]) (sxml->html (code-block "if" "js")))
         "<pre class=\"chz-code\" data-language=\"js\"><code class=\"language-js\"><span class=\"line\">if</span></code></pre>")
+  ;; chezstro-33w
+  (let-values ([(lang marks title) (parse-fence-info "title=\"app.js\"")])
+    (test "title-only fence" (list lang title) '(#f "app.js")))
+  (test "yaml keeps trailing space and CR" (apply string-append (map cdr (highlight-code "a: v   \n- \r\nb: 1 # c" "yaml")))
+        "a: v   \n- \r\nb: 1 # c")
+  (let ([chars (string->list "abcxyz019 \t\n\r\"'`#;/\\*{}[]()<>=:-+.,$@!&|%~_^?")]
+        [langs '("scheme" "js" "ts" "json" "css" "html" "sh" "py" "rust" "go" "c" "java" "yaml" "diff")])
+    (random-seed 7)
+    (test "token round-trip fuzz (all languages)"
+          (let loop ([k 0] [bad '()])
+            (if (= k 300)
+                bad
+                (let* ([len (random 60)]
+                       [s (list->string (map (lambda (_) (list-ref chars (random (length chars)))) (iota len)))]
+                       [lang (list-ref langs (mod k (length langs)))])
+                  (loop (+ k 1)
+                        (if (string=? s (apply string-append (map cdr (highlight-code s lang)))) bad (cons (cons lang s) bad))))))
+          '()))
   (test "themes" (map (lambda (t) (and (theme-css t) #t)) '("ember" "paper" "auto" "none")) '(#t #t #t #f)))
 
 ;; ------------------------------------------------------------ server helpers
@@ -302,6 +320,11 @@
     (test "find static (trailing slash ignored)" (call-with-values (lambda () (find-redirect rs "/old/")) list) '("/new" 301))
     (test "find dynamic" (call-with-values (lambda () (find-redirect rs "/b/x")) list) '("/p/x" 308))
     (test "find none" (call-with-values (lambda () (find-redirect rs "/zzz")) list) '(#f #f)))
+  (test "encoded captures" (fill-pattern "/[...p]" '(("p" . "\\evil.com/a b/\"é"))) "/%5Cevil.com/a%20b/%22%C3%A9")
+  (test "existing escapes kept" (encode-path "/a%20b") "/a%20b")
+  (test-error "javascript: destination rejected" (parse-redirects '(("/a" . "javascript:alert(1)"))) "/path or an http(s)")
+  (test-error "protocol-relative rejected" (parse-redirects '(("/a" . "//evil.com"))) "/path or an http(s)")
+  (test-error "304 rejected" (parse-redirects '(("/a" . ((destination . "/b") (status . 304))))) "3xx")
   (test-error "dest must carry params" (parse-redirects '(("/a/[x]" . "/b"))) "lacks param")
   (test-error "bad status" (parse-redirects '(("/a" . ((destination . "/b") (status . 200))))) "3xx")
   (test-error "relative source" (parse-redirects '(("a" . "/b"))) "starting with /")
@@ -518,6 +541,15 @@
   (let ([root (make-project "novt" '(("src/pages/a.ss" . "'(html (head) (body))")))])
     (build-site root)
     (test "no router file when unused" (file-exists? (path-join root "dist/_chezstro/router.js")) #f))
+  (let ([root (make-project "rfile"
+                '(("chezstro.config.ss" . "((format . file) (redirects . ((\"/old/[slug]\" . \"/posts/[slug]/\") (\"/my.post\" . \"/\"))))")
+                  ("src/pages/posts/[slug].ss" . "(define (get-static-paths) (list (static-path '((slug . \"a\")))))\n\"p\"")))])
+    (build-site root)
+    (test "file-format dynamic redirect targets built page" (contains? (read-file-string (path-join root "dist/old/a.html")) "url=/posts/a.html\"") #t)
+    (test "dotted source writes a page" (file-exists? (path-join root "dist/my.post.html")) #t))
+  (test-error "fractional page size"
+    (build-site (make-project "frac" '(("src/pages/[...page].ss" . "(define (get-static-paths) (paginate '(1 2) 2.0))\n\"x\""))))
+    "positive exact integer")
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

@@ -459,19 +459,24 @@
         (iota (length (string-split s #\newline))))
       (done)))
 
+  ;; Emits exactly v: leading space, the value (class from its trimmed
+  ;; text), then any trailing " # comment".
   (define (yaml-value v emit!)
-    (let* ([t (string-trim v)] [lead (substring v 0 (- (string-length v) (string-length (string-trim-left v))))])
+    (let* ([body (string-trim-left v)]
+           [lead (substring v 0 (- (string-length v) (string-length body)))]
+           [cmt (string-contains body " #")]
+           [val (if cmt (substring body 0 cmt) body)]
+           [rest (if cmt (substring body cmt (string-length body)) "")]
+           [core (string-trim val)])
       (emit! #f lead)
-      (let ([cmt (string-contains t " #")])
-        (let ([val (if cmt (substring t 0 cmt) t)] [rest (if cmt (substring t cmt (string-length t)) "")])
-          (emit! (cond [(string=? val "") #f]
-                       [(memv (string-ref val 0) '(#\" #\')) 's]
-                       [(member val '("true" "false" "null" "~" "yes" "no")) 'l]
-                       [(string->number val) 'n]
-                       [(memv (string-ref val 0) '(#\| #\> #\[ #\{)) 'u]
-                       [else 's])
-                 val)
-          (emit! 'c rest)))))
+      (emit! (cond [(string=? core "") #f]
+                   [(memv (string-ref core 0) '(#\" #\')) 's]
+                   [(member core '("true" "false" "null" "~" "yes" "no")) 'l]
+                   [(string->number core) 'n]
+                   [(memv (string-ref core 0) '(#\| #\> #\[ #\{)) 'u]
+                   [else 's])
+             val)
+      (emit! 'c rest)))
 
   (define (scan-diff s)
     (let-values ([(emit! done) (make-emitter)])
@@ -532,7 +537,7 @@
                                        [(char-whitespace? (string-ref info i)) i]
                                        [else (loop (+ i 1))]))]
            [lang (let ([l (if sp (substring info 0 sp) info)])
-                   (and (not (string=? l "")) (not (string-prefix? "{" l)) l))]
+                   (and (not (string=? l "")) (not (string-prefix? "{" l)) (not (string-index l #\=)) l))]
            [rest (if lang (if sp (substring info sp (string-length info)) "") info)]
            [marks (let ([o (string-index rest #\{)])
                     (if o
