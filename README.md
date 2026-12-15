@@ -221,6 +221,26 @@ your own in `public/` is kept, and your rules go first. A `public/vercel.json`
 is an error, because chezstro writes its own. On-demand pages need
 `chezstro serve`, so a build that has them fails with `deploy` set.
 
+#### A standalone server
+
+`(adapter . standalone)` makes `chezstro build` also write `dist/_server/`.
+It holds the chezstro libraries, your config and `src/`, and a launcher, so
+`dist/` runs on its own anywhere Chez Scheme 10 is installed. You don't need a
+chezstro checkout or the project directory:
+
+```sh
+chezstro build
+scp -r dist server:/srv/app
+ssh server 'HOST=0.0.0.0 PORT=8080 sh /srv/app/_server/run'   # or --host / --port
+```
+
+It serves `dist/` with the production caching described under on-demand
+rendering, and renders on-demand pages from the bundled sources. No server
+ever serves `/_server/`. The `ssr` template turns the adapter on and ships a
+`Dockerfile` (Debian trixie's `chezscheme` package) and a `.dockerignore`, so
+`chezstro build && docker build -t app . && docker run -p 8080:8080 app` is the
+whole deploy. `HOST` only counts when it is an IP address.
+
 ### On-demand rendering (SSR)
 
 Pages are prerendered by default. To render a page or endpoint for every
@@ -259,7 +279,9 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 
 `chezstro build` writes the prerendered pages and lists the on-demand routes
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders
-on-demand routes from `src/`, so deploy the whole project. Static files and
+on-demand routes from `src/`, so deploy the whole project, or set
+`(adapter . standalone)` to make `dist/` self-contained (see
+[Deploying](#deploying)). Static files and
 redirects win over on-demand routes. Request bodies are limited to 1 MiB
 (change it with `(max-body . "10M")`, or a byte count) and must have a
 Content-Length; chunked uploads get a 411. A body may take 2 s plus

@@ -7,6 +7,7 @@
 (library (chezstro server)
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
           parse-size http-date static-cache-control  ; chezstro-r4d.4
+          serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -350,6 +351,9 @@
            [segs (path-split-segments path)])
       (cond
         [(exists (lambda (s) (member s '(".." "."))) segs) '(not-found . #f)]
+        ;; chezstro-r4d.6: the standalone bundle (code and page sources) is never
+        ;; served; compared case-insensitively for case-insensitive file systems
+        [(and (pair? segs) (string-ci=? (car segs) "_server")) '(not-found . #f)]
         [else
          (let* ([rel (string-join segs "/")]
                 [full (if (string=? rel "") out-dir (path-join out-dir rel))])
@@ -610,7 +614,42 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (apply respond client (response-status res) type (response-body res) (string=? method "HEAD") extra)
       (log-request method raw-path (response-status res) start)))
 
-  (define (serve-preview root host port)
+;; chezstro-r4d.6
+  ;; Host and port from args (--host/--port), else HOST/PORT, else the
+  ;; defaults. HOST counts only as an IP address: some shells export the
+  ;; machine name in it. -> (values host port), or raises.
+  (define (ip-literal? s)
+    (and (> (string-length s) 0)
+         (or (and (string-index s #\:) #t)
+             (for-all (lambda (c) (or (char-numeric? c) (char=? c #\.))) (string->list s)))))
+
+  (define (listen-address args)
+    (define (arg name)
+      (let loop ([as args])
+        (cond [(null? as) #f]
+              [(string=? (car as) name) (if (pair? (cdr as)) (cadr as) (error 'serve (format "~a needs a value" name)))]
+              [(string-prefix? (string-append name "=") (car as)) (substring (car as) (+ 1 (string-length name)) (string-length (car as)))]
+              [else (loop (cdr as))])))
+    (let* ([h (or (arg "--host") (let ([e (getenv "HOST")]) (and e (ip-literal? e) e)) "127.0.0.1")]
+           [p (or (arg "--port") (let ([e (getenv "PORT")]) (and e (not (string=? e "")) e)) "4321")]
+           [n (string->number p)])
+      (unless (and n (exact? n) (integer? n) (<= 0 n 65535))
+        (error 'serve (format "port must be a number from 0 to 65535, not ~s" p)))
+      (values (if (string=? h "localhost") "127.0.0.1" h) n)))
+
+  ;; The entry point of dist/_server/run: the bundled project in
+  ;; <bundle>/project, its built files in the directory above the bundle.
+  (define (serve-standalone bundle args)
+    (let-values ([(host port) (listen-address args)])
+      (parameterize ([build-out-dir-override (path-parent* bundle)])
+        (serve-preview (path-join bundle "project") host port "serve"))))
+
+  (define (path-parent* p)
+    (let* ([p (string-trim-right* p)] [i (let loop ([i (- (string-length p) 1)])
+                                            (cond [(< i 0) #f] [(char=? (string-ref p i) #\/) i] [else (loop (- i 1))]))])
+      (cond [(not i) "."] [(= i 0) "/"] [else (substring p 0 i)])))
+
+  (define (serve-preview root host port . label)   ; chezstro-r4d.6: label for the banner
     ;; chezstro-hxn: the opened project carries the config after integration hooks
     (let* ([project (guard (c [#t (printf "  warning: could not load the project for on-demand pages:\n  ~a\n"
                                           (condition->string c))
@@ -629,7 +668,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (lambda (client method raw-path headers body)
           (serve-request client method raw-path headers body out-dir base (real-time) redirects project))
         (lambda (port)
-          (printf "\n  chezstro preview  http://~a:~a~a~a\n\n" (host-for-url host) port base
+          (printf "\n  chezstro ~a  http://~a:~a~a~a\n\n" (if (pair? label) (car label) "preview") (host-for-url host) port base
                   (if (and project (pair? (project-on-demand project)))
                       (format "  (~a on-demand route~a)" (length (project-on-demand project))
                               (if (= 1 (length (project-on-demand project))) "" "s"))

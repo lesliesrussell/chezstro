@@ -958,6 +958,41 @@
   (let ([r (build-site (make-project "deploy-ok" '(("chezstro.config.ss" . "((deploy . (netlify vercel)) (redirects . ((\"/a\" . \"/\"))))") ("src/pages/index.ss" . "\"x\""))))])
     (test "written to dist" (map (lambda (f) (file-exists? (path-join (build-result-out-dir r) f))) '("_redirects" "_headers" "vercel.json")) '(#t #t #t))))
 
+;; ------------------------------------------------------------ standalone
+;; chezstro-r4d.6
+(group "standalone"
+  (let* ([root (make-project "standalone"
+                 '(("chezstro.config.ss" . "((adapter . standalone))")
+                   ("src/pages/index.ss" . "(define prerender #f) \"x\"")
+                   ("src/pages/.secret.ss" . "\"hidden\"")))]
+         [out (build-result-out-dir (build-site root))]
+         [b (path-join out "_server")])
+    (test "bundle files"
+          (map (lambda (f) (file-exists? (path-join b f)))
+               '("run" "entry.ss" "lib/chezstro/server.sls" "lib/chezstro/build.sls" "project/chezstro.config.ss"
+                 "project/src/pages/index.ss" "project/src/pages/.secret.ss"))
+          '(#t #t #t #t #t #t #f))
+    (test "every library is bundled"
+          (sort string<? (filter (lambda (f) (string-suffix? ".sls" f)) (directory-list (path-join b "lib/chezstro"))))
+          (sort string<? (filter (lambda (f) (string-suffix? ".sls" f)) (directory-list "lib/chezstro"))))
+    (test "run is executable" (and (memv (bitwise-and (get-mode (path-join b "run")) #o100) '(#o100)) #t) #t)
+    (test "_server is never served"
+          (map (lambda (p) (car (resolve-request-path out p "/"))) '("/_server/run" "/_SERVER/entry.ss" "/_server/" "/_server" "/_serverx"))
+          '(not-found not-found not-found not-found not-found)))
+  (test "no bundle without the adapter"
+        (file-exists? (path-join (build-result-out-dir (build-site (make-project "no-adapter" '(("src/pages/index.ss" . "\"x\""))))) "_server"))
+        #f)
+  (test-error "unknown adapter"
+    (build-site (make-project "bad-adapter" '(("chezstro.config.ss" . "((adapter . node))") ("src/pages/index.ss" . "\"x\""))))
+    "unknown adapter")
+  (test-error "adapter + deploy"
+    (build-site (make-project "adapter-deploy" '(("chezstro.config.ss" . "((adapter . standalone) (deploy . netlify))") ("src/pages/index.ss" . "\"x\""))))
+    "can't be combined with deploy")
+  (let-values ([(h p) (listen-address '("--host" "::" "--port=8080"))]) (test "args" (list h p) '("::" 8080)))
+  (let-values ([(h p) (listen-address '("--host" "localhost"))]) (test "localhost" h "127.0.0.1"))
+  (test-error "bad port" (listen-address '("--port" "http")) "port must be a number")
+  (test "ip literals" (map ip-literal? '("0.0.0.0" "::" "fe80::1" "myhost" "")) '(#t #t #t #f #f)))
+
 ;; ------------------------------------------------------------ templates
 ;; chezstro-r4d.1
 (group "templates"

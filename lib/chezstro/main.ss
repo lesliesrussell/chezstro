@@ -81,11 +81,8 @@ Options for dev, preview and serve:
           (die "~a needs a port number, not ~s" (if (alist-ref opts 'port) "--port" "PORT") p)))))
 
 ;; chezstro-r4d.4: --host, else $HOST, else 127.0.0.1. Some shells export
-;; HOST as the machine name, so $HOST counts only when it is an IP address.
-(define (ip-literal? s)
-  (and (> (string-length s) 0)
-       (or (string-index s #\:)
-           (for-all (lambda (c) (or (char-numeric? c) (char=? c #\.))) (string->list s)))))
+;; HOST as the machine name, so $HOST counts only when it is an IP address
+;; (ip-literal? is shared with the standalone server).
 
 (define (host-opt opts)
   (let ([h (alist-ref opts 'host #f)] [env (getenv "HOST")])
@@ -310,7 +307,7 @@ Options for dev, preview and serve:
           [(string=? cmd "dev")
            (serve-dev (project-dir rest) (host-opt opts) (port-opt opts))]
           [(member cmd '("preview" "serve"))   ; chezstro-px0
-           (serve-preview (project-dir rest) (host-opt opts) (port-opt opts))]
+           (serve-preview (project-dir rest) (host-opt opts) (port-opt opts) cmd)]
           [(string=? cmd "routes") (run-routes (project-dir rest))]
           [(string=? cmd "check") (run-check (project-dir rest))]
           [(string=? cmd "new") (run-new rest opts)]

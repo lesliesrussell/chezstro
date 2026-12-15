@@ -1,0 +1,3 @@
+# chezstro-r4d.6: the image needs only the build output
+*
+!dist/

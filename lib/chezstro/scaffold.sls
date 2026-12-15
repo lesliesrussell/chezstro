@@ -128,12 +128,12 @@
       "- Images go in `src/assets/` and are used with `(Image (@ (src \"x.jpg\") (alt \"...\")))`.\n"))
 
   ;; Files of a template, relative, minus build output, caches, VCS data and
-  ;; dotfiles (except .gitignore).
+  ;; dotfiles (except .gitignore and .dockerignore).
   (define (template-files dir)
     (filter (lambda (rel)
               (let ([segs (string-split rel #\/)])
                 (not (or (member (car segs) '("dist" ".chezstro-cache" ".git" "node_modules"))
-                         (exists (lambda (s) (and (string-prefix? "." s) (not (string=? s ".gitignore")))) segs)))))
+                         (exists (lambda (s) (and (string-prefix? "." s) (not (member s '(".gitignore" ".dockerignore"))))) segs)))))
             (directory-walk dir)))
 
   ;; The plan: a list of (rel 'copy abs-source) and (rel 'write string).
