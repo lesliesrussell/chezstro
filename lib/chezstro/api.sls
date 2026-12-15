@@ -15,6 +15,8 @@
     href site-url
     ;; images (chezstro-7n4)
     image-url image-size
+    ;; syntax highlighting (chezstro-9yf)
+    highlight-code code-block
     ;; rendering helpers
     raw md md-inline class-list json->string sxml->html sxml-text markdown-headings
     ;; data helpers
@@ -23,7 +25,7 @@
     string-trim string-replace-all read-file-string src-path)
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
-          (chezstro context) (chezstro components) (chezstro content) (chezstro images))
+          (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight))
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

@@ -67,6 +67,7 @@ src/assets/            images processed by Image / Picture
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
+| Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -139,6 +140,29 @@ directly in a page aren't touched.
   `CHEZSTRO_IMAGE_TOOLS=none` to force that.
 - **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
 
+### Syntax highlighting
+
+Fenced code blocks are highlighted at build time, with no client JavaScript.
+
+````md
+```js {2,4-5} title="src/app.js"
+...
+```
+````
+
+- **Fence options:** `{2,4-5}` marks lines, and `title=` adds a caption.
+- **Languages:** Scheme/Racket/Lisp, JS/TS/JSX, JSON, CSS, HTML/XML/SVG,
+  shell, Python, Rust, Go, C/C++, Java-family, YAML/TOML and diff. Any other
+  language renders as plain text.
+- **Themes:** chosen with `(code-theme . "ember")` in the config: `ember`
+  (dark), `paper` (light), `auto` (follows the OS setting), or `none` to style
+  the token classes (`.chz-code .k`, `.s`, `.c`, ...) yourself. The theme CSS
+  is only added to pages that contain code.
+- **Off switch:** `(highlight . #f)` turns highlighting off.
+- **In pages:** use `(Code (@ (lang "scheme") (code ,src) (meta "{2}")))`, or
+  `(code-block src "scheme")` / `(highlight-code src "scheme")` for the raw
+  token list.
+
 ### Content collections
 
 Markdown files with frontmatter, or `.ss` files holding a single alist, under
@@ -163,6 +187,7 @@ and its intrinsic size.
 | `lib/chezstro/frontmatter.sls` | YAML-subset frontmatter |
 | `lib/chezstro/components.sls` | component registry, slots, island expansion, style hoisting |
 | `lib/chezstro/css.sls` | CSS selector scoping |
+| `lib/chezstro/highlight.sls` | build-time syntax highlighting and themes |
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |

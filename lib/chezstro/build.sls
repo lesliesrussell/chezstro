@@ -23,14 +23,24 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
-          (chezstro router) (chezstro runtime) (chezstro images))
+          (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight))
 
   (define default-config
     '((site . #f)
       (base . "/")
       (out-dir . "dist")
       (format . directory)     ; or file: /about.html instead of /about/
-      (sitemap . #t)))         ; writes sitemap.xml when `site` is set
+      (sitemap . #t)           ; writes sitemap.xml when `site` is set
+      (highlight . #t)         ; chezstro-9yf: syntax-highlight code blocks
+      (code-theme . "ember")))  ; ember | paper | auto | none
+
+  ;; chezstro-9yf
+  ;; (Code (@ (lang "js") (code "...") (meta "{2} title=\"x\"")))  or the code as text children.
+  (define (code-component props children)
+    (let* ([get (lambda (k) (let ([p (assq k props)]) (and p (cdr p))))]
+           [code (or (get 'code) (apply string-append (filter string? children)))]
+           [lang (let ([l (get 'lang)]) (cond [(symbol? l) (symbol->string l)] [(string? l) l] [else ""]))])
+      (code-block code (string-append lang " " (or (get 'meta) "")))))
 
   (define-record-type build-result
     (fields pages out-dir millis))
@@ -119,7 +129,10 @@
               (apply string-append (reverse (cons (substring css start (string-length css)) acc))))))))
 
   (define (finish-html html islands? styles)
-    (let* ([html (if (null? styles)
+    (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
+                     ;; chezstro-9yf: code theme only on pages with code blocks
+                     (if theme (cons theme styles) styles))]
+           [html (if (null? styles)
                      html
                      ;; chezstro-7ua: hoisted component styles
                      (inject-before-head-close
@@ -203,7 +216,8 @@
       [(root dev?)
        (let* ([start (real-time)]
               [config (load-config root)])
-         (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f])
+         (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f]
+                        [highlighting? (and (alist-ref config 'highlight #t) #t)])
            (let* ([out-dir (safe-out-dir! root (config-ref 'out-dir "dist"))]
                   [_ (current-out-dir out-dir)]   ; chezstro-7n4: images write here
                   [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
@@ -217,6 +231,8 @@
              ;; chezstro-7n4
              (reset-images!)
              (register-image-components!)
+             ;; chezstro-9yf
+             (register-component! 'Code code-component)
              (let ([base-env (fresh-base-env)])
                (let ([content-config (src-path "content" "config.ss")])
                  (when (file-exists? content-config)

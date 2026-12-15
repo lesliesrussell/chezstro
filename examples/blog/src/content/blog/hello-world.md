@@ -11,8 +11,23 @@ by `src/pages/blog/[slug].ss`.
 
 Templates are just data. An HTML page is an S-expression:
 
-```scheme
-`(article (h1 ,title) (p "Hello"))
+```scheme {3-4} title="src/components/Card.ss"
+;; A component is a procedure from props to SXML
+(define-component (Card title [href "#"])
+  `(a (@ (class "card") (href ,href))
+      (h2 ,title)
+      (slot)))
+```
+
+Code blocks are highlighted at build time, with no JavaScript. The fence
+` ```scheme {3-4} title="..." ` marks lines 3–4 and adds the caption.
+
+```js
+// src/islands/Counter.js: the only JS this site ships
+export default function hydrate(el, { start = 0 }) {
+  let count = start;
+  el.querySelector('output').textContent = `${count}`;
+}
 ```
 
 ## What works

@@ -7,7 +7,7 @@
 ;; HTML (passed through raw), hard line breaks and entities.
 (library (chezstro markdown)
   (export markdown->sxml markdown-headings sxml-text)
-  (import (chezscheme) (chezstro util) (chezstro html))
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro highlight))
 
   ;; ============================================================ helpers
 
@@ -229,10 +229,8 @@
                   (if (or (null? ls) (fence-end? (car ls) c k))
                       (let* ([text (string-join (map (lambda (l) (drop-spaces l indent)) (reverse body)) "\n")]
                              [text (if (null? body) "" (string-append text "\n"))]
-                             [lang (if (string=? info "") #f (car (string-split info #\space)))]
-                             [node (if lang
-                                       `(pre (@ (data-language ,lang)) (code (@ (class ,(string-append "language-" lang))) ,text))
-                                       `(pre (code ,text)))])
+                             ;; chezstro-9yf: highlighted, with {lines} and title= from the info string
+                             [node (code-block text info)])
                         (loop (if (null? ls) ls (cdr ls)) (cons node acc)))
                       (collect (cdr ls) (cons (car ls) body))))))]
         [(atx-heading (car lines))
@@ -260,7 +258,7 @@
            (if (and (pair? ls) (or (>= (leading-spaces (car ls)) 4) (blank? (car ls))))
                (collect (cdr ls) (cons (drop-spaces (car ls) 4) body))
                (let* ([body (let trim ([b body]) (if (and (pair? b) (blank? (car b))) (trim (cdr b)) b))])
-                 (loop ls (cons `(pre (code ,(string-append (string-join (reverse body) "\n") "\n"))) acc)))))]
+                 (loop ls (cons (code-block (string-append (string-join (reverse body) "\n") "\n") "") acc)))))]
         [(html-block-kind (car lines))
          => (lambda (kind)
               (let collect ([ls lines] [body '()])

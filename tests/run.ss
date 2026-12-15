@@ -3,7 +3,7 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images))
+        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -99,8 +99,9 @@
   (test "hard break" (md "a  \nb") "<p>a<br>b</p>")
   (test "inline html" (md "a <kbd>K</kbd> b") "<p>a <kbd>K</kbd> b</p>")
   (test "entity" (md "&copy; &amp;") "<p>&copy; &amp;</p>")
-  (test "fenced code" (md "```js\nif (a<b) {}\n```") "<pre data-language=\"js\"><code class=\"language-js\">if (a&lt;b) {}\n</code></pre>")
-  (test "indented code" (md "    x = 1\n") "<pre><code>x = 1\n</code></pre>")
+  (test "fenced code" (md "```js\nif (a<b) {}\n```")
+        "<pre class=\"chz-code\" data-language=\"js\"><code class=\"language-js\"><span class=\"line\"><span class=\"k\">if</span> <span class=\"u\">(</span>a<span class=\"o\">&lt;</span>b<span class=\"u\">)</span> <span class=\"u\">{}</span></span></code></pre>")
+  (test "indented code" (md "    x = 1\n") "<pre class=\"chz-code\"><code><span class=\"line\">x = 1</span></code></pre>")
   (test "tight list" (md "- a\n- b") "<ul><li>a</li><li>b</li></ul>")
   (test "loose list" (md "- a\n\n- b") "<ul><li><p>a</p></li><li><p>b</p></li></ul>")
   (test "nested list" (md "- a\n  - b\n- c") "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>")
@@ -245,6 +246,39 @@
   (test "zero size rejected" (image-dimensions (string->utf8 "<svg viewBox=\"0 0 0 0\">")) #f)
   (test "real jpeg asset" (image-dimensions (read-file-bytes "examples/blog/src/assets/dusk.jpg")) '(1600 900 "jpeg")))
 
+;; ------------------------------------------------------------ highlighting
+;; chezstro-9yf
+(group "highlight"
+  (define (classes code lang) (filter car (highlight-code code lang)))
+  (test "scheme" (classes "(define (f x) \"s\" #t 1) ; c" "scheme")
+        '((u . "(") (k . "define") (u . "(") (f . "f") (u . ")") (s . "\"s\"") (l . "#t") (n . "1") (u . ")") (c . "; c")))
+  (test "js call + template string" (classes "fetch(`/a/${b}`) // x" "js")
+        '((f . "fetch") (u . "(") (s . "`/a/${b}`") (u . ")") (c . "// x")))
+  (test "json keys vs values" (classes "{\"a\": \"b\"}" "json") '((u . "{") (p . "\"a\"") (u . ":") (s . "\"b\"") (u . "}")))
+  (test "css decl vs selector" (classes "a:hover { color: #fff }" "css")
+        '((g . "a") (k . ":hover") (u . "{") (p . "color") (u . ":") (n . "#fff") (u . "}")))
+  (test "css media prelude" (classes "@media (min-width: 2px) {}" "css")
+        '((k . "@media") (u . "(") (p . "min-width") (u . ":") (n . "2px") (u . ")") (u . "{}")))
+  (test "html" (classes "<a href='x'>&amp;</a>" "html")
+        '((u . "<") (g . "a") (a . "href") (o . "=") (s . "'x'") (u . ">") (l . "&amp;") (u . "</") (g . "a") (u . ">")))
+  (test "shell" (classes "ls -la $HOME # c" "sh") '((f . "ls") (a . "-la") (v . "$HOME") (c . "# c")))
+  (test "python docstring" (classes "def f():\n  \"\"\"d\"\"\"" "py") '((k . "def") (f . "f") (u . "()") (o . ":") (s . "\"\"\"d\"\"\"")))
+  (test "diff" (classes "+a\n-b\n c" "diff") '((i . "+a") (d . "-b")))
+  (test "unknown language is plain" (highlight-code "x <y>" "cobol") '((#f . "x <y>")))
+  (test "unterminated string does not fail" (classes "\"abc" "js") '((s . "\"abc")))
+  (test "multi-line comment split per line"
+        (sxml->html (code-block "/* a\nb */" "js"))
+        "<pre class=\"chz-code\" data-language=\"js\"><code class=\"language-js\"><span class=\"line\"><span class=\"c\">/* a</span></span>\n<span class=\"line\"><span class=\"c\">b */</span></span></code></pre>")
+  (let-values ([(lang marks title) (parse-fence-info "ts {1,3-4} title=\"src/a.ts\"")])
+    (test "fence info" (list lang marks title) '("ts" (1 3 4) "src/a.ts")))
+  (let-values ([(lang marks title) (parse-fence-info "{2}")])
+    (test "fence info without lang" (list lang marks title) '(#f (2) #f)))
+  (test "marked lines + title" (sxml->html (code-block "a\nb" "txt {2} title=x.txt"))
+        "<figure class=\"chz-code-figure\"><figcaption>x.txt</figcaption><pre class=\"chz-code\" data-language=\"txt\"><code class=\"language-txt\"><span class=\"line\">a</span>\n<span class=\"line hl\">b</span></code></pre></figure>")
+  (test "disabled" (parameterize ([highlighting? #f]) (sxml->html (code-block "if" "js")))
+        "<pre class=\"chz-code\" data-language=\"js\"><code class=\"language-js\"><span class=\"line\">if</span></code></pre>")
+  (test "themes" (map (lambda (t) (and (theme-css t) #t)) '("ember" "paper" "auto" "none")) '(#t #t #t #f)))
+
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
@@ -277,6 +311,8 @@
     (test "sitemap" (contains? (page "sitemap.xml") "<loc>https://example.com/blog/islands/</loc>") #t)
     (test "public copied" (file-exists? (path-join out "styles.css")) #t)
     (test "island js copied" (file-exists? (path-join out "_islands/Counter.js")) #t)
+    (test "code theme on pages with code" (contains? (page "blog/hello-world/index.html") ".chz-code{background") #t)
+    (test "no code theme without code" (contains? (page "blog/index.html") "chz-code") #f)
     (test "component css hoisted" (and (contains? (page "index.html") "<style>") (contains? (page "index.html") ":where([data-cs-")) #t)
     (test "unused component css absent" (contains? (page "404.html") "post-card") #f)
     (test "active nav" (contains? (page "blog/index.html") "<a href=\"/blog/\" class=\"active\" data-cs-") #t))
@@ -403,6 +439,13 @@
           (build-site r)
           (contains? (read-file-string (path-join r "dist/index.html")) "</StYle>"))
         #f)
+  (let ([root (make-project "codecomp"
+                '(("chezstro.config.ss" . "((code-theme . \"none\"))")
+                  ("src/pages/index.ss" . "'(html (head) (body (Code (@ (lang \"js\") (code \"let x\")))))")))])
+    (build-site root)
+    (let ([html (read-file-string (path-join root "dist/index.html"))])
+      (test "Code component" (contains? html "<span class=\"k\">let</span>") #t)
+      (test "theme none emits no css" (contains? html "<style>") #f)))
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")
