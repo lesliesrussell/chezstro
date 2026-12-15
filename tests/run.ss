@@ -373,7 +373,7 @@
   (let* ([r (build-site "examples/blog")]
          [out (build-result-out-dir r)]
          [page (lambda (rel) (read-file-string (path-join out rel)))])
-    (test "page count" (length (build-result-pages r)) 12)
+    (test "page count" (length (build-result-pages r)) 13)  ; chezstro-dx4: + fr/about
     (test "static redirect page" (contains? (page "home/index.html") "content=\"0;url=/\"") #t)
     (test "dynamic redirect expanded" (contains? (page "posts/islands/index.html") "url=/blog/islands/") #t)
     (test "redirect canonical uses site" (contains? (page "posts/islands/index.html") "href=\"https://example.com/blog/islands/\"") #t)
