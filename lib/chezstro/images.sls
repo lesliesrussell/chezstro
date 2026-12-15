@@ -174,17 +174,20 @@
       (or
         (let ([im (or (alist-ref tools 'magick) (alist-ref tools 'convert))])
           (and im (run (sh-quote im) (sh-quote src) "-auto-orient" "-resize" (format "~ax~a!" w h)
-                       "-quality" (number->string quality) (sh-quote out))))
+                       "-quality" (number->string quality) (sh-quote out))
+               (valid-output? out fmt w)))
         (and (string=? fmt "webp") (alist-ref tools 'cwebp)
              (member src-fmt '("png" "jpeg" "webp"))
              (run (sh-quote (alist-ref tools 'cwebp)) "-quiet" "-q" (number->string quality)
-                  "-resize" (number->string w) (number->string h) (sh-quote src) "-o" (sh-quote out)))
+                  "-resize" (number->string w) (number->string h) (sh-quote src) "-o" (sh-quote out))
+             (valid-output? out fmt w))
         (and (sips-format fmt) (alist-ref tools 'sips)
              (member src-fmt '("png" "jpeg" "gif" "webp"))
              (run (sh-quote (alist-ref tools 'sips)) "-s" "format" (sips-format fmt)
                   "-s" "formatOptions" (number->string quality)
                   "-z" (number->string h) (number->string w)
-                  (sh-quote src) "--out" (sh-quote out))))))
+                  (sh-quote src) "--out" (sh-quote out))
+             (valid-output? out fmt w)))))
 
   (define (can-encode? fmt src-fmt)
     (let ([tools (image-tools)])
@@ -280,8 +283,7 @@
         [(and (= w w0) (string=? fmt (source-format src))) (original)]
         ;; cwebp and sips keep pixels unrotated and drop the EXIF tag, which
         ;; would distort rotated photos; browsers honor EXIF on the original
-        [(and (not (= (source-orientation src) 1))
-              (not (or (alist-ref (image-tools) 'magick) (alist-ref (image-tools) 'convert))))
+        [(rotation-blocked? src)
          (warn-once (string-append "rot:" (source-rel src))
                     "src/assets/~a has EXIF rotation; install ImageMagick to resize it (serving the original)" (source-rel src))
          (original)]
@@ -294,13 +296,15 @@
                               (ext-of fmt))]
                 [cache-dir (path-join (current-root) ".chezstro-cache" "images")]
                 [cached (path-join cache-dir name)])
-           (if (or (valid-output? cached fmt)
+           (if (or (valid-output? cached fmt w)
                    (begin (mkdir-p cache-dir)
-                          (let ([tmp (string-append cached ".tmp")])
+                          ;; temp name keeps the real extension: ImageMagick picks
+                          ;; the output format from it
+                          (let ([tmp (path-join cache-dir (string-append ".tmp-" name))])
                             (when (file-exists? tmp) (delete-file tmp))
-                            (and (encode (source-path src) (source-format src) tmp w h fmt quality)
-                                 (valid-output? tmp fmt)
-                                 (begin (rename-file tmp cached) #t)))))
+                            (if (encode (source-path src) (source-format src) tmp w h fmt quality)
+                                (begin (rename-file tmp cached) #t)
+                                (begin (when (file-exists? tmp) (delete-file tmp)) #f)))))
                (values (emit-file! name cached) w h fmt)
                (begin
                  (warn-once (string-append "fail:" name) "could not convert src/assets/~a to ~a; serving the original" (source-rel src) fmt)
@@ -308,12 +312,18 @@
 
   ;; A cache entry is used only if it parses as the expected format (AVIF,
   ;; which we cannot parse, needs an ISO-BMFF `ftyp` box).
-  (define (valid-output? path fmt)
+  ;; ... and, where we can parse it, has the requested width.
+  (define (valid-output? path fmt w)
     (and (file-regular? path)
          (let ([bv (read-file-bytes path)])
            (if (string=? fmt "avif")
                (and (> (bytevector-length bv) 12) (equal? (ascii bv 4 4) "ftyp"))
-               (let ([d (image-dimensions bv)]) (and d (string=? (caddr d) fmt)))))))
+               (let ([d (image-dimensions bv)]) (and d (string=? (caddr d) fmt) (= (car d) w)))))))
+
+  ;; EXIF-rotated JPEGs can only be re-encoded by ImageMagick.
+  (define (rotation-blocked? src)
+    (and (not (= (source-orientation src) 1))
+         (not (or (alist-ref (image-tools) 'magick) (alist-ref (image-tools) 'convert)))))
 
   (define known-formats '("webp" "avif" "png" "jpeg" "gif" "svg"))
 
@@ -449,7 +459,8 @@
                                (or (prop props 'formats) '("avif" "webp")))]
                  [formats (filter (lambda (f) (and (not (string=? f fallback))
                                                    (not (member (source-format src) '("svg" "gif")))
-                                                   (can-encode? f (source-format src))))
+                                                   (can-encode? f (source-format src))
+                                                   (not (rotation-blocked? src))))
                                   formats)])
             (let-values ([(url srcset w h f) (srcset-for src props fallback)])
               `(picture
