@@ -12,7 +12,8 @@ Usage:
   chezstro new <dir>            scaffold a project (from examples/blog)
   chezstro build [dir]          build the site into dist/
   chezstro dev [dir] [opts]     serve with rebuild-on-save and live reload
-  chezstro preview [dir] [opts] serve the built dist/ as-is
+  chezstro preview [dir] [opts] serve the built dist/ (and on-demand pages)
+  chezstro serve [dir] [opts]   production server: same as preview
   chezstro routes [dir]         list the routes in src/pages
   chezstro check [dir]          build to a scratch dir and report broken
                                 links, missing anchors and alt text
@@ -53,6 +54,8 @@ Options:
 (define (run-build dir)
   (let ([r (build-site dir)])
     (for-each (lambda (p) (printf "  ~a  →  ~a\n" (car p) (cdr p))) (build-result-pages r))
+    ;; chezstro-px0
+    (for-each (lambda (rt) (printf "  λ src/pages/~a  (on demand)\n" (route-file rt))) (build-result-on-demand r))
     (printf "\n  ✓ ~a pages built into ~a in ~ams\n"
             (length (build-result-pages r)) (build-result-out-dir r) (build-result-millis r))))
 
@@ -105,7 +108,7 @@ Options:
           [(string=? cmd "build") (run-build (project-dir rest))]
           [(string=? cmd "dev")
            (serve-dev (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
-          [(string=? cmd "preview")
+          [(member cmd '("preview" "serve"))   ; chezstro-px0
            (serve-preview (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
           [(string=? cmd "routes") (run-routes (project-dir rest))]
           [(string=? cmd "check") (run-check (project-dir rest))]

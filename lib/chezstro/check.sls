@@ -10,7 +10,7 @@
 (library (chezstro check)
   (export check-site check-output-dir problem-file problem-message
           scan-tags decode-entities)
-  (import (chezscheme) (chezstro util) (chezstro build) (chezstro context))
+  (import (chezscheme) (chezstro util) (chezstro build) (chezstro context) (chezstro router))
 
   (define-record-type problem (fields file message))
 
@@ -141,7 +141,9 @@
 
   ;; Audit an already-built directory. base: the site's base path ("/" or
   ;; "/docs"); site: the configured site URL or #f.
-  (define (check-output-dir out-dir base site)
+  ;; on-demand?: optional predicate on base-less paths served per request
+  ;; (chezstro-px0); such links are not broken.
+  (define (check-output-dir out-dir base site . maybe-on-demand)
     (let* ([files (filter (lambda (r) (not (string=? (path-last r) ".chezstro-output"))) (directory-walk out-dir))]
            [file-set (let ([h (make-hashtable string-hash string=?)]) (for-each (lambda (f) (hashtable-set! h f #t)) files) h)]
            [html-files (filter (lambda (f) (or (string-suffix? ".html" f) (string-suffix? ".htm" f))) files)]
@@ -196,6 +198,11 @@
                         (when (and path (under-base? path))   ; chezstro-xm6: other paths are not ours
                           (let ([target (resolve path)])
                             (cond
+                              [(and (not target) (pair? maybe-on-demand)
+                                    ((car maybe-on-demand) (if (string=? base "/") path
+                                                               (let ([r (substring path (string-length base) (string-length path))])
+                                                                 (if (string=? r "") "/" r)))))
+                               (void)]
                               [(not target) (problem! f "broken link ~a" u)]
                               [(and frag (not (string=? frag "")) (not (string=? frag "top"))
                                     (hashtable-ref ids-of target #f)
@@ -252,7 +259,11 @@
                  [config (load-config root)]
                  [base (alist-ref config 'base "/")]
                  [site (alist-ref config 'site #f)])
-            (values (check-output-dir scratch base (and (string? site) site))
+            (values (check-output-dir scratch base (and (string? site) site)
+                                      ;; chezstro-px0
+                                      (let ([fmt (let ([f (alist-ref config 'format 'directory)]) (if (string? f) (string->symbol f) f))])
+                                        (lambda (path)
+                                          (exists (lambda (rt) (route-match rt path fmt)) (build-result-on-demand r)))))
                     (length (build-result-pages r)))))
         ;; chezstro-xm6: only delete what a build created (marker present)
         (lambda () (when (file-exists? (path-join scratch ".chezstro-output")) (remove-tree scratch)))))))

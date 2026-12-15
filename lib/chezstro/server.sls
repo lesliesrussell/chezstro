@@ -8,7 +8,8 @@
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
-          (chezstro redirects) (chezstro integrations))
+          (chezstro redirects) (chezstro integrations)
+          (chezstro request) (chezstro router))
 
   ;; ------------------------------------------------------------ libc
 
@@ -105,20 +106,68 @@
             (begin (bytevector-copy! (car bvs) 0 out off (bytevector-length (car bvs)))
                    (loop (cdr bvs) (+ off (bytevector-length (car bvs)))))))))
 
+  ;; chezstro-px0
+  ;; -> (head-string . body-bytevector), 'too-large, or #f (timeout/closed).
+  ;; The body is read up to Content-Length (at most max-body-bytes).
+  (define max-body-bytes (* 1024 1024))
+
+  (define (head-end bv)
+    ;; -> index where the body starts, or #f
+    (let ([n (bytevector-length bv)])
+      (define (at i b) (and (< i n) (= (bytevector-u8-ref bv i) b)))
+      (let loop ([i 0])
+        (cond [(>= i n) #f]
+              [(and (at i 13) (at (+ i 1) 10) (at (+ i 2) 13) (at (+ i 3) 10)) (+ i 4)]
+              [(and (at i 10) (at (+ i 1) 10)) (+ i 2)]
+              [else (loop (+ i 1))]))))
+
+  (define (content-length head)
+    (let loop ([lines (cdr (string-split head #\newline))])
+      (and (pair? lines)
+           (let* ([l (string-trim (car lines))] [c (string-index l #\:)])
+             (if (and c (string=? (string-downcase (substring l 0 c)) "content-length"))
+                 (let ([n (string->number (string-trim (substring l (+ c 1) (string-length l))))])
+                   (and (integer? n) (exact? n) (>= n 0) n))
+                 (loop (cdr lines)))))))
+
   (define (read-request-head fd)
     (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) request-deadline-ms)])
+      (define (recv-more chunks total k)
+        (let ([n (c-recv fd buf 4096 0)])
+          (if (<= n 0)
+              #f
+              (let ([b (make-bytevector n)])
+                (bytevector-copy! buf 0 b 0 n)
+                (k (cons b chunks) (+ total n))))))
       (let loop ([chunks '()] [total 0])
-        (cond
-          [(and (pair? chunks) (head-complete? chunks))
-           (utf8->string (apply bytevector-append* (reverse chunks)))]
-          [(or (> total max-head-bytes) (> (real-time) deadline)) #f]
-          [else
-           (let ([n (c-recv fd buf 4096 0)])
-             (if (<= n 0)
-                 #f
-                 (let ([b (make-bytevector n)])
-                   (bytevector-copy! buf 0 b 0 n)
-                   (loop (cons b chunks) (+ total n)))))]))))
+        (let* ([bv (apply bytevector-append* (reverse chunks))]
+               [end (head-end bv)])
+          (cond
+            [end
+             (let* ([head (utf8->string (bytevector-slice bv 0 end))]
+                    [len (or (content-length head) 0)])
+               (if (> len max-body-bytes)
+                   'too-large
+                   (let body-loop ([body (bytevector-slice bv end (bytevector-length bv))])
+                     (cond
+                       [(>= (bytevector-length body) len) (cons head (bytevector-slice body 0 len))]
+                       [(> (real-time) deadline) #f]
+                       [else (recv-more (list body) 0 (lambda (cs t) (body-loop (apply bytevector-append* (reverse cs)))))]))))]
+            [(or (> total max-head-bytes) (> (real-time) deadline)) #f]
+            [else (recv-more chunks total loop)])))))
+
+  (define (bytevector-slice bv start end)
+    (let ([out (make-bytevector (- end start))])
+      (bytevector-copy! bv start out 0 (- end start))
+      out))
+
+  (define (parse-headers head)
+    (filter (lambda (x) x)
+            (map (lambda (l)
+                   (let ([c (string-index l #\:)])
+                     (and c (cons (string-downcase (string-trim (substring l 0 c)))
+                                  (string-trim (substring l (+ c 1) (string-length l)))))))
+                 (cdr (string-split (string-replace-all head "\r" "") #\newline)))))
 
   ;; ------------------------------------------------------------ HTTP
 
@@ -195,6 +244,11 @@
     (case code [(200) "OK"] [(301) "Moved Permanently"] [(302) "Found"] [(303) "See Other"]
                [(307) "Temporary Redirect"] [(308) "Permanent Redirect"] [(400) "Bad Request"] [(404) "Not Found"]
                [(405) "Method Not Allowed"] [(500) "Internal Server Error"]
+               ;; chezstro-px0
+               [(201) "Created"] [(202) "Accepted"] [(204) "No Content"] [(304) "Not Modified"]
+               [(401) "Unauthorized"] [(403) "Forbidden"] [(409) "Conflict"] [(410) "Gone"]
+               [(413) "Content Too Large"] [(415) "Unsupported Media Type"] [(422) "Unprocessable Content"]
+               [(429) "Too Many Requests"] [(501) "Not Implemented"] [(502) "Bad Gateway"] [(503) "Service Unavailable"]
                ;; chezstro-x8u: any status a dev-request hook returns
                [else (cond [(< code 300) "OK"] [(< code 400) "Redirect"] [(< code 500) "Client Error"] [else "Server Error"])]))
 
@@ -243,13 +297,17 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           (when (>= client 0)
             (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
             (guard (c [#t (printf "  request error: ~a\n" (condition->string c))])
-              (let ([head (read-request-head client)])
-                (when head
-                  (let* ([line (car (string-split head #\newline))]
-                         [parts (string-split (string-trim line) #\space)])
-                    (if (< (length parts) 2)
-                        (respond client 400 "text/plain" "bad request" #f)
-                        (handler client (car parts) (cadr parts)))))))
+              (let ([req (read-request-head client)])
+                (cond
+                  [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
+                  [req
+                   (let* ([head (car req)]
+                          [line (car (string-split head #\newline))]
+                          [parts (string-split (string-trim line) #\space)])
+                     (if (< (length parts) 2)
+                         (respond client 400 "text/plain" "bad request" #f)
+                         ;; chezstro-px0: headers and body for on-demand pages
+                         (handler client (car parts) (cadr parts) (parse-headers head) (cdr req))))])))
             (c-close client))
           (loop)))))
 
@@ -294,6 +352,52 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     (if (file-exists? nf) (read-file-bytes nf) "<h1>404 Not Found</h1>") head?)
            (log-request method raw-path 404 start))])))
 
+  ;; chezstro-px0
+  ;; Redirects and files in out-dir first, then on-demand routes, then 404.
+  (define (serve-request client method raw-path headers body out-dir base start redirects project)
+    (let* ([path (decode-url-path raw-path)]
+           [get? (member method '("GET" "HEAD"))]
+           [static-hit? (and get?
+                             (let-values ([(dest status) (redirect-for redirects path base)])
+                               (or dest (memq (car (resolve-request-path out-dir path base)) '(file redirect)))))])
+      (cond
+        [static-hit? (serve-static client method raw-path out-dir base start redirects)]
+        [(and project (on-demand-match project path base))
+         => (lambda (m) (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start))]
+        [get? (serve-static client method raw-path out-dir base start redirects)]
+        [else (respond client 405 "text/plain" "method not allowed" #f)
+              (log-request method raw-path 405 start)])))
+
+  ;; -> (route params base-less-path) or #f
+  (define (on-demand-match project path base)
+    (let ([p (cond [(exists (lambda (c) (or (char<? c #\space) (char=? c #\delete))) (string->list path)) #f]
+                   [(string=? base "/") path]
+                   [(under-base? base path)
+                    (let ([rest (substring path (string-length (string-trim-right* base)) (string-length path))])
+                      (if (string=? rest "") "/" rest))]
+                   [else #f])]
+          [fmt (let ([f (alist-ref (project-config project) 'format 'directory)]) (if (string? f) (string->symbol f) f))])
+      (and p
+           (let loop ([routes (project-on-demand project)])
+             (and (pair? routes)
+                  (let ([params (route-match (car routes) p fmt)])
+                    (if params (list (car routes) params p) (loop (cdr routes)))))))))
+
+  (define (serve-on-demand client method raw-path headers body project route params path start)
+    (let* ([req (make-request method path raw-path headers body)]
+           [res (guard (c [#t (let ([msg (condition->string c)])
+                                (printf "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))
+                                (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
+                                          500 '(("Content-Type" . "text/html; charset=utf-8"))))])
+                  (render-on-demand project route params req))]
+           [hs (response-headers res)]
+           [type (let ([h (find (lambda (h) (string-ci=? (car h) "content-type")) hs)])
+                   (if h (cdr h) (mime-type path)))]
+           [extra (map (lambda (h) (string-append (car h) ": " (cdr h)))
+                       (filter (lambda (h) (not (string-ci=? (car h) "content-type"))) hs))])
+      (apply respond client (response-status res) type (response-body res) (string=? method "HEAD") extra)
+      (log-request method raw-path (response-status res) start)))
+
   (define (serve-preview root host port)
     (let* ([config (load-config root)]
            [out-dir (path-join root (alist-ref config 'out-dir "dist"))]
@@ -301,15 +405,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
            [redirects (parse-redirects (alist-ref config 'redirects '()))])
       (unless (file-directory? out-dir)
         (error 'preview (format "~a does not exist; run `chezstro build` first" out-dir)))
+      ;; chezstro-px0: on-demand routes render per request
+      (let ([project (guard (c [#t (printf "  warning: could not load the project for on-demand pages:\n  ~a\n"
+                                           (condition->string c))
+                                   #f])
+                       (open-project root #f))])
       (serve-loop host port
-        (lambda (client method raw-path)
-          (let ([start (real-time)])
-            (if (member method '("GET" "HEAD"))
-                (serve-static client method raw-path out-dir base start redirects)
-                (respond client 405 "text/plain" "method not allowed" #f))))
+        (lambda (client method raw-path headers body)
+          (serve-request client method raw-path headers body out-dir base (real-time) redirects project))
         (lambda (port)
-          (printf "\n  chezstro preview  http://~a:~a~a\n\n" host port base)
-          (flush-output-port (current-output-port))))))
+          (printf "\n  chezstro preview  http://~a:~a~a~a\n\n" host port base
+                  (if (and project (pair? (project-on-demand project)))
+                      (format "  (~a on-demand route~a)" (length (project-on-demand project))
+                              (if (= 1 (length (project-on-demand project))) "" "s"))
+                      ""))
+          (flush-output-port (current-output-port)))))))
 
   ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
   ;; -> (status content-type body) or #f
@@ -329,7 +439,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (format "integration ~a: dev-request must return #f or (status content-type body)" (car (car hooks))))])))))
 
   (define (serve-dev root host port)
-    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()])
+    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
+          [project #f])   ; chezstro-px0
       (define (rebuild!)
         (set! build-id (+ build-id 1))
         (set! signature (watch-signature root))
@@ -338,6 +449,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           (let* ([config (load-config root)]
                  [r (build-site root #t)])
             (set! out-dir (build-result-out-dir r))
+            (set! project (build-result-project r))
             (set! base (alist-ref config 'base "/"))
             (set! redirects (parse-redirects (alist-ref config 'redirects '())))
             (set! last-error #f)
@@ -347,7 +459,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (unless (equal? signature (watch-signature root)) (rebuild!)))
       (rebuild!)
       (serve-loop host port
-        (lambda (client method raw-path)
+        (lambda (client method raw-path headers body)
           (let ([start (real-time)])
             (cond
               [(string-prefix? "/__chezstro/build-id" raw-path)
@@ -358,14 +470,12 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                => (lambda (r)
                     (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                     (log-request method raw-path (car r) start))]
-              [(not (member method '("GET" "HEAD")))
-               (respond client 405 "text/plain" "method not allowed" #f)]
               [else
                (maybe-rebuild!)
                (if (or last-error (not out-dir))
                    (begin (respond client 500 "text/html; charset=utf-8" (error-page (or last-error "no build yet")) #f)
                           (log-request method raw-path 500 start))
-                   (serve-static client method raw-path out-dir base start redirects))])))
+                   (serve-request client method raw-path headers body out-dir base start redirects project))])))
         (lambda (port)
           (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" host port base)
           (flush-output-port (current-output-port))))))

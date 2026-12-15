@@ -12,7 +12,8 @@
 (library (chezstro router)
   (export make-route route? route-file route-kind route-segments route-dynamic?
           route-param-names file->route discover-routes
-          route-fill route-output-path route-url)
+          route-fill route-output-path route-url
+          route-match sort-routes-for-matching)  ; chezstro-px0
   (import (chezscheme) (chezstro util))
 
   ;; kind: 'page (.ss producing HTML), 'markdown (.md), 'endpoint (.ss with an
@@ -128,4 +129,57 @@
            [(and (= (length segs) 1) (member (car segs) '("404" "500"))) (string-append "/" (car segs) ".html")]
            [(eq? format 'file) (string-append "/" (string-join segs "/") ".html")]
            [else (string-append "/" (string-join segs "/") "/")])])))
+    ;; chezstro-px0
+  ;; A base-less request path -> params alist (symbol -> string) when the
+  ;; route matches it, else #f. Used to render on-demand routes.
+  (define (route-match route path format)
+    (let ([p (cond
+               [(eq? (route-kind route) 'endpoint) path]
+               [(and (eq? format 'file) (not (string=? path "/")))
+                (and (string-suffix? ".html" path) (substring path 0 (- (string-length path) 5)))]
+               [else path])])
+      (and p
+           (let ([segs (path-split-segments p)])
+             (and (not (exists (lambda (s) (member s '("." "..")) ) segs))
+                  (match-segments (map segment-parts (route-segments route)) segs '()))))))
+
+  (define (match-segments templates segs acc)
+    (cond
+      [(null? templates) (and (null? segs) (reverse acc))]
+      [(and (= (length (car templates)) 1) (pair? (caar templates)) (eq? (car (caar templates)) 'rest))
+       ;; [...rest] takes 0..n segments; prefer the longest
+       (let ([name (cdr (caar templates))])
+         (let try ([k (length segs)])
+           (and (>= k 0)
+                (or (match-segments (cdr templates) (list-tail segs k)
+                                    (cons (cons name (string-join (list-head segs k) "/")) acc))
+                    (try (- k 1))))))]
+      [(null? segs) #f]
+      [else
+       (let ([m (match-one (car templates) (car segs))])
+         (and m (match-segments (cdr templates) (cdr segs) (append m acc))))]))
+
+  ;; One segment against its parts: literal text with at most one param.
+  (define (match-one parts seg)
+    (let ([params (filter pair? parts)])
+      (cond
+        [(null? params) (and (string=? (apply string-append parts) seg) '())]
+        [(> (length params) 1) #f]
+        [else
+         (let* ([idx (let loop ([ps parts] [i 0]) (if (pair? (car ps)) i (loop (cdr ps) (+ i 1))))]
+                [prefix (apply string-append (list-head parts idx))]
+                [suffix (apply string-append (list-tail parts (+ idx 1)))]
+                [n (string-length seg)])
+           (and (> n (+ (string-length prefix) (string-length suffix)))
+                (string-prefix? prefix seg) (string-suffix? suffix seg)
+                (list (cons (cdr (car params))
+                            (substring seg (string-length prefix) (- n (string-length suffix)))))))])))
+
+  ;; Static routes first, then fewer params, rest params last.
+  (define (sort-routes-for-matching routes)
+    (define (score r)
+      (let ([parts (apply append (map segment-parts (route-segments r)))])
+        (+ (* 100 (length (filter (lambda (p) (and (pair? p) (eq? (car p) 'rest))) parts)))
+           (length (filter pair? parts)))))
+    (list-sort (lambda (a b) (< (score a) (score b))) routes))
   )

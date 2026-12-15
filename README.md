@@ -27,6 +27,7 @@ bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
 bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
+bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
 
 `check` builds into a scratch directory, which it then deletes, and leaves
@@ -85,6 +86,7 @@ src/assets/            images processed by Image / Picture
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
+| On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -109,6 +111,48 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 `default function (element, props)`. The ~1 KB island runtime is linked only on
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### On-demand rendering (SSR)
+
+Pages are prerendered by default. To render a page or endpoint for every
+request, put `(define prerender #f)` in it. To make that the default, set
+`(output . server)`, then opt individual pages back into prerendering with
+`(define prerender #t)`. On-demand routes can be dynamic (`[id].ss`) without
+`get-static-paths`; `param` reads the URL.
+
+```scheme
+;; src/pages/api/[id].json.ss  — answers any method
+(define prerender #f)
+(response (json->string `((id . ,(param 'id)) (method . ,(request-method))))
+          200 '(("Content-Type" . "application/json")))
+```
+
+```scheme
+;; src/pages/subscribe.ss
+(define prerender #f)
+(if (string=? (request-method) "POST")
+    (let ([email (request-form "email")])
+      (set-cookie! "subscribed" "1" '((max-age . 31536000) (http-only . #t)))
+      (redirect (string-append "/thanks/?email=" (url-encode email)) 303))
+    `(Base (@ (title "Subscribe")) (form (@ (method "post")) (input (@ (name "email"))))))
+```
+
+| reading the request | shaping the response |
+|---|---|
+| `(request-method)`, `(request-path)`, `(request-url)` | `(set-status! 404)` |
+| `(request-query)` / `(request-query "q")` | `(set-header! "Cache-Control" "max-age=60")` |
+| `(request-header "accept")` | `(set-cookie! name value '((max-age . n) (path . "/") (http-only . #t) (secure . #t) (same-site . "Lax")))` |
+| `(request-cookie "session")` | return `(redirect "/login")` or `(redirect url 301)` |
+| `(request-form "name")` (urlencoded), `(request-body)` | return `(response body status headers)` for full control |
+| `(on-demand?)` | `(url-encode s)` |
+
+`chezstro build` writes the prerendered pages and lists the on-demand routes
+(`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders
+on-demand routes from `src/`, so deploy the whole project. Static files and
+redirects win over on-demand routes. Request bodies are limited to 1 MiB.
+Header values can't contain CR or LF. The server is single-threaded; for
+production, run it behind a reverse proxy. `chezstro check` treats links to
+on-demand routes as valid.
 
 ### Integrations
 

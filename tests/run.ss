@@ -4,7 +4,7 @@
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
         (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
-        (chezstro integrations))
+        (chezstro integrations) (chezstro request))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -623,6 +623,48 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-px0
+  (test "route-match" (map (lambda (f p) (route-match (file->route f) p 'directory))
+                           '("blog/[slug].ss" "api/[id].json.ss" "d/[...r].ss" "about.ss" "a/[x].ss")
+                           '("/blog/hi/" "/api/7.json" "/d/a/b" "/nope/" "/a/../x/"))
+        '(((slug . "hi")) ((id . "7")) ((r . "a/b")) #f #f))
+  (test "matching order" (map route-file (sort-routes-for-matching (map file->route '("[...all].ss" "[x].ss" "fixed.ss"))))
+        '("fixed.ss" "[x].ss" "[...all].ss"))
+  (test "parse-query" (parse-query "a=1&b=x+y%21&c&&d=%E2%9C%93") '(("a" . "1") ("b" . "x y!") ("c" . "") ("d" . "✓")))
+  (test "url-encode" (url-encode "a b/é?") "a%20b%2F%C3%A9%3F")
+  (let* ([root (make-project "ssr"
+                 '(("chezstro.config.ss" . "((output . server) (base . \"/app\"))")
+                   ("src/pages/static.ss" . "(define prerender #t)\n\"s\"")
+                   ("src/pages/u/[name].ss" . "(set-cookie! \"k\" \"v;1\" '((same-site . \"Lax\")))
+                      `(p ,(param 'name) \" \" ,(request-query \"q\") \" \" ,(request-header \"X-Test\") \" \" ,(request-cookie \"c\"))")
+                   ("src/pages/post.ss" . "(if (string=? (request-method) \"POST\") (redirect \"/app/\" 303) (begin (set-status! 418) \"teapot\"))")
+                   ("src/pages/form.ss" . "(request-form \"n\")")
+                   ("src/pages/inj.ss" . "(set-header! \"X\" \"a\\r\\nB: c\")")))]
+         [r (build-site root)]
+         [p (build-result-project r)])
+    (define (go method raw file params . extra)
+      (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))]
+            [headers (if (pair? extra) (car extra) '())]
+            [body (if (and (pair? extra) (pair? (cdr extra))) (string->utf8 (cadr extra)) (make-bytevector 0))])
+        (render-on-demand p route params (make-request method (decode-url-path raw) raw headers body))))
+    (test "server output: prerender #t still static" (file-exists? (path-join root "dist/static/index.html")) #t)
+    (test "on-demand pages not written" (file-exists? (path-join root "dist/u")) #f)
+    (test "on-demand routes listed" (map route-file (build-result-on-demand r)) '("form.ss" "inj.ss" "post.ss" "u/[name].ss"))
+    (let ([res (go "GET" "/u/ada/?q=1%202" "u/[name].ss" '((name . "ada")) '(("x-test" . "yes") ("cookie" . "a=1; c=z")))])
+      (test "request helpers" (contains? (response-body res) "<p>ada 1 2 yes z</p>") #t)
+      (test "cookie header encoded" (cdr (assoc "Set-Cookie" (response-headers res))) "k=v%3B1; Path=/; SameSite=Lax")
+      (test "html content type" (cdr (assoc "Content-Type" (response-headers res))) "text/html; charset=utf-8"))
+    (test "redirect response" (let ([res (go "POST" "/post/" "post.ss" '())]) (list (response-status res) (response-headers res)))
+          '(303 (("Location" . "/app/"))))
+    (test "set-status!" (response-status (go "GET" "/post/" "post.ss" '())) 418)
+    (test "form body" (response-body (go "POST" "/form/" "form.ss" '() '(("content-type" . "application/x-www-form-urlencoded")) "n=J%C3%BC+x"))
+          "Jü x")
+    (test-error "form needs urlencoded" (go "POST" "/form/" "form.ss" '() '() "n=1") "x-www-form-urlencoded")
+    (test-error "header injection rejected" (go "GET" "/inj/" "inj.ss" '()) "CR, LF"))
+  (test-error "request helpers need on-demand"
+    (build-site (make-project "ssr-static" '(("src/pages/index.ss" . "(request-query \"x\")"))))
+    "only available in pages rendered on demand")
+  (test-error "redirect status" (redirect "/x" 200) "status must be")
   ;; chezstro-x8u
   (let* ([plugin "(integration \"probe\"
                     'config (lambda (c) (cons '(site . \"https://hooked.example\") c))

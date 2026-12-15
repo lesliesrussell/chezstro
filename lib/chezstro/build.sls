@@ -20,12 +20,17 @@
   (export build-site load-config default-config
           build-result? build-result-pages build-result-out-dir build-result-millis
           inject-before-head-close
-          build-out-dir-override)  ; chezstro-s5o
+          build-out-dir-override  ; chezstro-s5o
+          ;; chezstro-px0
+          build-result-project build-result-on-demand
+          open-project project? project-out-dir project-config project-dev? project-on-demand with-project render-on-demand
+          on-demand-page?)
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
-          (chezstro i18n) (chezstro integrations))
+          (chezstro i18n) (chezstro integrations)
+          (chezstro request))
 
   (define default-config
     '((site . #f)
@@ -59,7 +64,87 @@
               '()))))
 
   (define-record-type build-result
-    (fields pages out-dir millis))
+    (fields pages out-dir millis
+            project on-demand))   ; chezstro-px0
+
+  ;; chezstro-px0
+  ;; An opened project: everything needed to render pages later, per request.
+  (define-record-type project
+    (fields root config dev? out-dir integrations base-env evaluator md-transforms highlight? on-demand))
+
+  (define (with-project p thunk)
+    (parameterize ([current-root (project-root p)] [current-config (project-config p)]
+                   [current-dev? (project-dev? p)] [current-out-dir (project-out-dir p)]
+                   [highlighting? (project-highlight? p)]
+                   [markdown-evaluator (project-evaluator p)]
+                   [markdown-transforms (project-md-transforms p)])
+      (thunk)))
+
+  ;; When set (an escape procedure), build-site returns the project right
+  ;; before writing output: preview/serve open a project without building.
+  (define open-only (make-parameter #f))
+
+  (define (open-project root dev?)
+    (call/1cc (lambda (k) (parameterize ([open-only k]) (build-site root dev?)))))
+
+  (define (output-mode)
+    (let ([o (config-ref 'output 'static)]) (if (string? o) (string->symbol o) o)))
+
+  ;; (define prerender #f) / #t in a page overrides (output . server|static).
+  (define (on-demand-page? forms)
+    (let ([f (find (lambda (x) (and (pair? x) (eq? (car x) 'define) (pair? (cdr x)) (eq? (cadr x) 'prerender) (pair? (cddr x))))
+                   forms)])
+      (if f (not (caddr f)) (eq? (output-mode) 'server))))
+
+  ;; Render an on-demand route for a request. -> response record. The
+  ;; Content-Type header is set for pages; for endpoints the server picks one
+  ;; from the URL unless the page set it.
+  (define (render-on-demand p route params req)
+    (with-project p
+      (lambda ()
+        (let* ([file (path-join (src-path "pages") (route-file route))]
+               [url (request-path* req)]
+               [env (copy-environment (project-base-env p) #t)]
+               [islands (make-hashtable string-hash string=?)]
+               [styles (make-style-collector)]
+               [state (make-response-state)]
+               [html? (or (not (eq? (route-kind route) 'endpoint))
+                          (string-suffix? ".html.ss" (route-file route))
+                          (string-suffix? ".htm.ss" (route-file route)))])
+          (with-file-context file
+            (lambda ()
+              (parameterize ([current-page (make-page-info file url params '())]
+                             [page-islands islands] [page-styles styles]
+                             [current-request req] [current-response-state state])
+                (eval `(define params ',params) env)
+                (eval `(define props '()) env)
+                (eval `(define url ,url) env)
+                (with-component-scope
+                  (lambda ()
+                    (let ([value (eval-forms (read-forms file) env)])
+                      (if (response? value)
+                          value
+                          (let* ([out (render-page-value value route)]
+                                 [out (if (and html? (string? out))
+                                          (fold-left (lambda (html np)
+                                                       (let ([r (run-hook np html url)])
+                                                         (unless (string? r) (fail "integration ~a: transform-html must return a string" (car np)))
+                                                         r))
+                                                     (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
+                                                     (integration-procs (project-integrations p) 'transform-html))
+                                          out)]
+                                 [headers (response-state-headers state)]
+                                 [headers (if (and html? (not (exists (lambda (h) (string-ci=? (car h) "content-type")) headers)))
+                                              (cons (cons "Content-Type" "text/html; charset=utf-8") headers)
+                                              headers)])
+                            (response out (response-state-status state) headers)))))))))))))
+
+  (define (scan-on-demand-routes pages-dir)
+    (sort-routes-for-matching
+      (filter (lambda (r)
+                (and (memq (route-kind r) '(page endpoint))
+                     (on-demand-page? (read-forms (path-join pages-dir (route-file r))))))
+              (discover-routes pages-dir))))
 
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'chezstro)
@@ -305,6 +390,7 @@
                   [written (make-hashtable string-hash string=?)]
                   [islands-used (make-hashtable string-hash string=?)]
                   [router-used? #f]
+                  [project #f]   ; chezstro-px0
                   [pages '()])
              (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
              (validate-i18n!)  ; chezstro-dx4
@@ -326,6 +412,11 @@
                  (lambda (expr fm) (eval `(let ([frontmatter ',fm]) ,expr) base-env)))
                (load-source-dir base-env (src-path "components"))
                (load-source-dir base-env (src-path "layouts"))
+               ;; chezstro-px0
+               (set! project (make-project root (current-config) dev? out-dir integrations base-env
+                                           (markdown-evaluator) (markdown-transforms) (highlighting?)
+                                           (scan-on-demand-routes pages-dir)))
+               (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)
                (write-file-string (path-join out-dir build-marker) "Created by chezstro; deleted and rebuilt on every build.\n")
@@ -379,6 +470,8 @@
                              [else
                               (let ([forms (read-forms file)])
                                 (when (null? forms) (fail "page is empty"))
+                                ;; chezstro-px0: on-demand routes render per request
+                                (unless (exists (lambda (r) (string=? (route-file r) (route-file route))) (project-on-demand project))
                                 (for-each
                                   (lambda (sp)
                                     (let* ([params (alist-ref sp 'params)]
@@ -404,7 +497,7 @@
                                                             (string-suffix? ".htm.ss" (route-file route))))
                                                    (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
                                                    out)))))
-                                  (route-static-paths route forms base-env)))])))))
+                                  (route-static-paths route forms base-env))))])))))
                    (discover-routes pages-dir)))
                ;; chezstro-9ms: redirects -> meta-refresh pages
                (let ([base (config-ref 'base "/")] [site (config-ref 'site #f)] [built (reverse pages)])
@@ -489,14 +582,16 @@
                  (for-each (lambda (rel)
                              (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
                            (directory-walk islands-dir))
-                 (when (> (hashtable-size islands-used) 0)
+                 ;; chezstro-px0: on-demand pages may use either runtime
+                 (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js))
-                 (when router-used?
+                 (when (or router-used? (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js)))
                ;; chezstro-x8u: build-done hooks (the sitemap is one)
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))
                (set-active-integrations! integrations))
              (make-build-result (reverse pages) out-dir
-                                (- (real-time) start)))))]))
+                                (- (real-time) start)
+                                project (project-on-demand project)))))]))
   )

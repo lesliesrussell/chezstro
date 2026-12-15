@@ -13,6 +13,9 @@
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url
+    ;; on-demand rendering (chezstro-px0)
+    request-method request-path request-url request-query request-header request-cookie
+    request-form request-body set-status! set-header! set-cookie! response redirect on-demand? url-encode
     ;; integrations (chezstro-x8u)
     integration
     ;; i18n (chezstro-dx4)
@@ -32,7 +35,8 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
           (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight)
-          (chezstro i18n) (chezstro integrations))
+          (chezstro i18n) (chezstro integrations)
+          (chezstro request))
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))
