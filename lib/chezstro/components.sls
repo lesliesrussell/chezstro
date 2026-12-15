@@ -214,14 +214,19 @@
            [client (let ([c (prop-ref props 'client "load")]) (if (symbol? c) (symbol->string c) c))]
            [island-props (prop-ref props 'props '())]
            [media (prop-ref props 'media)]
+           [framework (let ([f (prop-ref props 'framework)]) (if (symbol? f) (symbol->string f) f))]   ; chezstro-apz
            [ssr (lookup-component (string->symbol (or name "")))])
       (unless (string? name) (error 'island "island needs (component \"Name\")" node))
       (unless (member client '("load" "idle" "visible" "media" "only"))
         (error 'island "client must be load, idle, visible, media or only" client))
+      ;; chezstro-apz
+      (when (and framework (not (member framework '("react" "preact" "vue" "svelte" "solid"))))
+        (error 'island "framework must be react, preact, vue, svelte or solid" framework))
       (note-island! name)
       `(chez-island (@ (component ,name)
                        (client ,client)
                        ,@(if media `((media ,media)) '())
+                       ,@(if framework `((framework ,framework)) '())
                        (props ,(if (null? island-props) "{}" (json->string island-props)))
                        ;; chezstro-xm6: transition-name / transition-persist on islands
                        ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))

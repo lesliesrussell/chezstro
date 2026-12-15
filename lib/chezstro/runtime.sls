@@ -3,7 +3,8 @@
 ;; Client-side JavaScript shipped by chezstro. Pages get no JS by default;
 ;; the island runtime is only linked from pages that render an island.
 (library (chezstro runtime)
-  (export islands-runtime-js livereload-js router-js)
+  (export islands-runtime-js livereload-js router-js
+          framework-adapters)  ; chezstro-apz
   (import (chezscheme))
 
   ;; <chez-island component="X" client="load|idle|visible|media|only" props="{...}">
@@ -25,7 +26,10 @@ class ChezIsland extends HTMLElement {
       const io = new IntersectionObserver((entries) => {
         if (entries.some((e) => e.isIntersecting)) { io.disconnect(); run(); }
       }, { rootMargin: '200px' });
-      io.observe(this.firstElementChild || this);
+      // display:contents has no box: observe the placeholder, or a sentinel
+      let target = this.firstElementChild;
+      if (!target) { target = document.createElement('span'); target.setAttribute('data-chz-sentinel', ''); this.append(target); }
+      io.observe(target);
     } else if (client === 'media') {
       const mq = matchMedia(this.getAttribute('media') || 'all');
       if (mq.matches) run();
@@ -37,11 +41,19 @@ class ChezIsland extends HTMLElement {
   async hydrate() {
     if (this.hydrated) return;
     this.hydrated = true;
+    this.querySelector(':scope > [data-chz-sentinel]')?.remove();
     const name = this.getAttribute('component');
     const props = JSON.parse(this.getAttribute('props') || '{}');
     try {
       const mod = await import(new URL(`../_islands/${name}.js`, import.meta.url));
-      await mod.default(this, props);
+      const framework = this.getAttribute('framework');
+      if (framework) {
+        // chezstro-apz: a framework component, mounted by its adapter
+        const adapter = await import(new URL(`./frameworks/${framework}.js`, import.meta.url));
+        await adapter.default(this, mod.default, props);
+      } else {
+        await mod.default(this, props);
+      }
       this.setAttribute('hydrated', '');
     } catch (err) {
       console.error(`[chezstro] island ${name} failed to hydrate`, err);
@@ -195,4 +207,25 @@ addEventListener('popstate', () => {
 
 history.replaceState({ chz: true }, '');
 ")
+    ;; chezstro-apz
+  ;; Client-side mounting for framework islands. Package names resolve via
+  ;; the page's import map ((import-map . (("react" . "https://...")))).
+  (define framework-adapters
+    '(("react" . "import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+export default (el, Component, props) => { el.textContent = ''; createRoot(el).render(createElement(Component, props)); };
+")
+      ("preact" . "import { h, render } from 'preact';
+export default (el, Component, props) => { el.textContent = ''; render(h(Component, props), el); };
+")
+      ("vue" . "import { createApp } from 'vue';
+export default (el, Component, props) => { el.textContent = ''; createApp(Component, props).mount(el); };
+")
+      ("svelte" . "import { mount } from 'svelte';
+export default (el, Component, props) => { el.textContent = ''; mount(Component, { target: el, props }); };
+")
+      ("solid" . "import { createComponent } from 'solid-js';
+import { render } from 'solid-js/web';
+export default (el, Component, props) => { el.textContent = ''; render(() => createComponent(Component, props), el); };
+")))
   )

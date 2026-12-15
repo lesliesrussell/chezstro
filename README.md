@@ -87,6 +87,7 @@ src/assets/            images processed by Image / Picture
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
+| `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (client-rendered) | `(island (@ (component "Chart") (framework "react") (client "visible")))` with `(import-map . (("react" . "https://esm.sh/react@19") ...))` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -111,6 +112,35 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 `default function (element, props)`. The ~1 KB island runtime is linked only on
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### Framework islands
+
+You can mount React, Preact, Vue, Svelte or Solid components as islands. They
+are rendered on the client only: chezstro has no JavaScript runtime, so it
+can't server-render them, and the island's children show until the
+component mounts.
+
+```scheme
+;; chezstro.config.ss: where the browser gets each package
+(import-map . (("react" . "https://esm.sh/react@19")
+               ("react-dom/client" . "https://esm.sh/react-dom@19/client")))
+```
+
+```scheme
+(island (@ (component "Chart") (framework "react") (client "visible")
+           (props ((points . #(1 4 9)))))
+  (p "Loading chart…"))
+```
+
+`src/islands/Chart.js` default-exports the component, and its imports
+(`react` and so on) resolve through the import map. Plain JS works as is,
+e.g. `htm` or `h()` calls. For JSX or `.vue`/`.svelte` files, compile them
+with your framework's tooling into an ES module in `src/islands/`.
+
+Pages get the import map as the first element of `<head>`. The adapters are
+`/_chezstro/frameworks/{react,preact,vue,svelte,solid}.js`, and `props`
+arrive as the component's props. Every `client` directive works; an empty
+`visible` island hydrates when its position scrolls into view.
 
 ### On-demand rendering (SSR)
 

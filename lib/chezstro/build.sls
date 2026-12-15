@@ -30,7 +30,7 @@
           (chezstro context) (chezstro components) (chezstro content)
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro i18n) (chezstro integrations)
-          (chezstro request))
+          (chezstro request) (chezstro json))  ; chezstro-apz: json
 
   (define default-config
     '((site . #f)
@@ -235,6 +235,30 @@
               (loop (+ i 2) (cons "<\\/" (cons (substring css start i) acc)))
               (apply string-append (reverse (cons (substring css start (string-length css)) acc))))))))
 
+  ;; chezstro-apz: (import-map . (("react" . "https://esm.sh/react@19") ...))
+  ;; -> <script type="importmap">, or #f when not configured.
+  (define (import-map-script)
+    (let ([m (config-ref 'import-map '())])
+      (unless (and (list? m) (for-all (lambda (p) (and (pair? p) (or (string? (car p)) (symbol? (car p))) (string? (cdr p)))) m))
+        (fail "import-map must be an alist of (\"package\" . \"url\")"))
+      (and (pair? m)
+           (string-append
+             "<script type=\"importmap\">"
+             (string-replace-all
+               (json->string `((imports . ,(map (lambda (p) (cons (if (symbol? (car p)) (car p) (string->symbol (car p))) (cdr p))) m))))
+               "<" "\\u003c")
+             "</script>"))))
+
+  ;; Right after <head ...> (an import map must precede module scripts).
+  (define (inject-after-head-open html snippet)
+    (let ([i (string-contains html "<head")])
+      (if (and i (< (+ i 5) (string-length html)) (memv (string-ref html (+ i 5)) '(#\> #\space)))
+          (let ([gt (string-index-from html #\> i)])
+            (if gt
+                (string-append (substring html 0 (+ gt 1)) snippet (substring html (+ gt 1) (string-length html)))
+                (inject-before-head-close html snippet)))
+          (inject-before-head-close html snippet))))
+
   (define (finish-html html islands? styles)
     (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
                      ;; chezstro-9yf: code theme only on pages with code blocks
@@ -253,7 +277,8 @@
                      html)]
            [html (if (current-dev?)
                      (inject-before-head-close html (string-append "<script>" livereload-js "</script>"))
-                     html)])
+                     html)]
+           [html (let ([im (import-map-script)]) (if im (inject-after-head-open html im) html))])  ; chezstro-apz
       html))
 
   (define (render-page-value value route)
@@ -584,7 +609,10 @@
                            (directory-walk islands-dir))
                  ;; chezstro-px0: on-demand pages may use either runtime
                  (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project)))
-                   (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js))
+                   (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js)
+                   ;; chezstro-apz
+                   (for-each (lambda (a) (write-file-string (path-join out-dir "_chezstro" "frameworks" (string-append (car a) ".js")) (cdr a)))
+                             framework-adapters))
                  (when (or router-used? (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js)))
                ;; chezstro-x8u: build-done hooks (the sitemap is one)

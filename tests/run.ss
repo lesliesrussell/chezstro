@@ -217,6 +217,10 @@
   (test "transition-persist with value" (render '(div (@ (transition-persist "p")))) "<div data-chz-persist=\"p\"></div>")
   (test-error "bad transition-name" (render '(h1 (@ (transition-name "a b")))) "letters, digits")
   (test "island keeps transition-persist" (contains? (render '(island (@ (component "C") (client "only") (transition-persist "ctr")))) "data-chz-persist=\"ctr\"") #t)  ; chezstro-xm6
+  ;; chezstro-apz
+  (test "framework island" (render '(island (@ (component "Chart") (framework "react") (client "only"))))
+        "<chez-island component=\"Chart\" client=\"only\" framework=\"react\" props=\"{}\"></chez-island>")
+  (test-error "unknown framework" (render '(island (@ (component "C") (framework "angular")))) "framework must be")
   (test-error "persist needs a key" (render '(div (@ (transition-persist)))) "needs a value")
   (test "self-named component terminates" (render '(nav (a "x"))) "<nav class=\"n\"><a>x</a></nav>")
   (test "props/children bound" (render '(Echo (@ (x "y")) (a) (b))) "<i>2y</i>")
@@ -623,6 +627,21 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-apz
+  (let ([root (make-project "fw"
+                '(("chezstro.config.ss" . "((import-map . ((\"react\" . \"https://esm.sh/react@19?x=</script>\") (vue . \"/v.js\"))))")
+                  ("src/islands/C.js" . "export default () => null;")
+                  ("src/pages/index.ss" . "'(html (head (title \"t\")) (body (island (@ (component \"C\") (framework \"react\")))))")))])
+    (build-site root)
+    (let ([html (read-file-string (path-join root "dist/index.html"))])
+      (test "import map first in head, escaped"
+            (string-prefix? "<!DOCTYPE html><html><head><script type=\"importmap\">{\"imports\":{\"react\":\"https://esm.sh/react@19?x=\\u003c/script\\u003e\",\"vue\":\"/v.js\"}}</script><title>" html)
+            #t))
+    (test "adapters written" (map (lambda (f) (file-exists? (path-join root "dist/_chezstro/frameworks" f))) '("react.js" "vue.js" "svelte.js" "preact.js" "solid.js"))
+          '(#t #t #t #t #t)))
+  (test-error "import-map validated"
+    (build-site (make-project "fw-bad" '(("chezstro.config.ss" . "((import-map . (\"react\")))") ("src/pages/index.ss" . "'(html (head) (body))"))))
+    "import-map must be")
   ;; chezstro-px0
   (test "route-match" (map (lambda (f p) (route-match (file->route f) p 'directory))
                            '("blog/[slug].ss" "api/[id].json.ss" "d/[...r].ss" "about.ss" "a/[x].ss")
