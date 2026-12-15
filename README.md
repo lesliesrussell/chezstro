@@ -69,6 +69,7 @@ src/assets/            images processed by Image / Picture
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
+| `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -188,6 +189,7 @@ and its intrinsic size.
 | `lib/chezstro/frontmatter.sls` | YAML-subset frontmatter |
 | `lib/chezstro/components.sls` | component registry, slots, island expansion, style hoisting |
 | `lib/chezstro/css.sls` | CSS selector scoping |
+| `lib/chezstro/redirects.sls` | redirect config, pattern matching, redirect pages |
 | `lib/chezstro/highlight.sls` | build-time syntax highlighting and themes |
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |

@@ -6,7 +6,8 @@
 ;; browser, and reloads open pages. `chezstro preview` serves a finished build.
 (library (chezstro server)
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path)
-  (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime))
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
+          (chezstro redirects))
 
   ;; ------------------------------------------------------------ libc
 
@@ -190,7 +191,8 @@
   (define (string-trim-right* s) (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))
 
   (define (status-text code)
-    (case code [(200) "OK"] [(301) "Moved Permanently"] [(400) "Bad Request"] [(404) "Not Found"]
+    (case code [(200) "OK"] [(301) "Moved Permanently"] [(302) "Found"] [(303) "See Other"]
+               [(307) "Temporary Redirect"] [(308) "Permanent Redirect"] [(400) "Bad Request"] [(404) "Not Found"]
                [(405) "Method Not Allowed"] [(500) "Internal Server Error"] [else "OK"]))
 
   (define (respond fd code type body head? . extra-headers)
@@ -248,11 +250,32 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (c-close client))
           (loop)))))
 
-  (define (serve-static client method raw-path out-dir base start)
+  ;; chezstro-9ms: configured redirects answer before files are looked up.
+  (define (redirect-for redirects path base)
+    (if (or (null? redirects) (exists (lambda (c) (char<? c #\space)) (string->list path)))
+        (values #f #f)
+        (let ([p (cond [(string=? base "/") path]
+                       [(string=? path (string-trim-right* base)) "/"]
+                       [(string-prefix? (string-append (string-trim-right* base) "/") path)
+                        (substring path (string-length (string-trim-right* base)) (string-length path))]
+                       [else #f])])
+          (if p
+              (let-values ([(dest status) (find-redirect redirects p)])
+                (values (and dest (if (or (string=? base "/") (not (string-prefix? "/" dest)) (string-prefix? "//" dest))
+                                      dest (path-join base dest)))
+                        status))
+              (values #f #f)))))
+
+  (define (serve-static client method raw-path out-dir base start . maybe-redirects)
     (let* ([head? (string=? method "HEAD")]
            [path (decode-url-path raw-path)]
-           [r (resolve-request-path out-dir path base)])
+           [redirects (if (pair? maybe-redirects) (car maybe-redirects) '())]
+           [r (let-values ([(dest status) (redirect-for redirects path base)])
+                (if dest (list 'moved dest status) (resolve-request-path out-dir path base)))])
       (case (car r)
+        [(moved)
+         (respond client (caddr r) "text/plain" "" head? (string-append "Location: " (cadr r)))
+         (log-request method raw-path (caddr r) start)]
         [(file)
          (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
          (log-request method raw-path 200 start)]
@@ -268,21 +291,22 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   (define (serve-preview root host port)
     (let* ([config (load-config root)]
            [out-dir (path-join root (alist-ref config 'out-dir "dist"))]
-           [base (alist-ref config 'base "/")])
+           [base (alist-ref config 'base "/")]
+           [redirects (parse-redirects (alist-ref config 'redirects '()))])
       (unless (file-directory? out-dir)
         (error 'preview (format "~a does not exist; run `chezstro build` first" out-dir)))
       (serve-loop host port
         (lambda (client method raw-path)
           (let ([start (real-time)])
             (if (member method '("GET" "HEAD"))
-                (serve-static client method raw-path out-dir base start)
+                (serve-static client method raw-path out-dir base start redirects)
                 (respond client 405 "text/plain" "method not allowed" #f))))
         (lambda (port)
           (printf "\n  chezstro preview  http://~a:~a~a\n\n" host port base)
           (flush-output-port (current-output-port))))))
 
   (define (serve-dev root host port)
-    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"])
+    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()])
       (define (rebuild!)
         (set! build-id (+ build-id 1))
         (set! signature (watch-signature root))
@@ -292,6 +316,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                  [r (build-site root #t)])
             (set! out-dir (build-result-out-dir r))
             (set! base (alist-ref config 'base "/"))
+            (set! redirects (parse-redirects (alist-ref config 'redirects '())))
             (set! last-error #f)
             (printf "  built ~a pages in ~ams\n" (length (build-result-pages r)) (build-result-millis r))))
         (flush-output-port (current-output-port)))
@@ -312,7 +337,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (if (or last-error (not out-dir))
                    (begin (respond client 500 "text/html; charset=utf-8" (error-page (or last-error "no build yet")) #f)
                           (log-request method raw-path 500 start))
-                   (serve-static client method raw-path out-dir base start))])))
+                   (serve-static client method raw-path out-dir base start redirects))])))
         (lambda (port)
           (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" host port base)
           (flush-output-port (current-output-port))))))

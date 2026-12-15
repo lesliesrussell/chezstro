@@ -3,7 +3,7 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight))
+        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -286,6 +286,18 @@
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
   (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))
   (test "base prefix is a whole segment" (resolve-request-path "examples/blog/dist" "/docsfoo/" "/docs") '(not-found . #f))
+  ;; chezstro-9ms
+  (test "match pattern" (match-pattern "/blog/[slug]/" "/blog/hi") '(("slug" . "hi")))
+  (test "rest pattern" (match-pattern "/docs/[...p]" "/docs/a/b") '(("p" . "a/b")))
+  (test "no match" (match-pattern "/blog/[slug]" "/blog/a/b") #f)
+  (test "fill keeps trailing slash" (fill-pattern "/posts/[slug]/" '(("slug" . "x"))) "/posts/x/")
+  (let ([rs (parse-redirects '(("/old" . "/new") ("/b/[s]" . ((destination . "/p/[s]") (status . 308)))))])
+    (test "find static (trailing slash ignored)" (call-with-values (lambda () (find-redirect rs "/old/")) list) '("/new" 301))
+    (test "find dynamic" (call-with-values (lambda () (find-redirect rs "/b/x")) list) '("/p/x" 308))
+    (test "find none" (call-with-values (lambda () (find-redirect rs "/zzz")) list) '(#f #f)))
+  (test-error "dest must carry params" (parse-redirects '(("/a/[x]" . "/b"))) "lacks param")
+  (test-error "bad status" (parse-redirects '(("/a" . ((destination . "/b") (status . 200))))) "3xx")
+  (test-error "relative source" (parse-redirects '(("a" . "/b"))) "starting with /")
   (test "traversal" (resolve-request-path "examples/blog/dist" "/../../etc/passwd" "/") '(not-found . #f)))
 
 ;; ------------------------------------------------------------ builds
@@ -302,6 +314,10 @@
          [out (build-result-out-dir r)]
          [page (lambda (rel) (read-file-string (path-join out rel)))])
     (test "page count" (length (build-result-pages r)) 12)
+    (test "static redirect page" (contains? (page "home/index.html") "content=\"0;url=/\"") #t)
+    (test "dynamic redirect expanded" (contains? (page "posts/islands/index.html") "url=/blog/islands/") #t)
+    (test "redirect canonical uses site" (contains? (page "posts/islands/index.html") "href=\"https://example.com/blog/islands/\"") #t)
+    (test "redirects not in sitemap" (contains? (page "sitemap.xml") "/home") #f)
     (test "home has island runtime" (contains? (page "index.html") "/_chezstro/islands.js") #t)
     (test "post has no JS" (contains? (page "blog/hello-world/index.html") "<script") #f)
     (test "drafts excluded" (file-exists? (path-join out "blog/unfinished/index.html")) #f)
@@ -471,6 +487,14 @@
   (test-error "paginate needs a page param"
     (build-site (make-project "nopage" '(("src/pages/[x].ss" . "(define (get-static-paths) (paginate '(1) 1))\n\"\""))))
     "has no [page] or [...page] parameter")
+  (test-error "redirect colliding with a page"
+    (build-site (make-project "rcoll" '(("chezstro.config.ss" . "((redirects . ((\"/a\" . \"/b\"))))") ("src/pages/a.ss" . "\"a\""))))
+    "collides with")
+  (let ([root (make-project "rbase" '(("chezstro.config.ss" . "((base . \"/docs\") (redirects . ((\"/x\" . \"/y/\") (\"/ext\" . \"https://e.dev\"))))")
+                                        ("src/pages/index.ss" . "\"i\"")))])
+    (build-site root)
+    (test "redirect target gets base" (contains? (read-file-string (path-join root "dist/x/index.html")) "url=/docs/y/") #t)
+    (test "external redirect untouched" (contains? (read-file-string (path-join root "dist/ext/index.html")) "url=https://e.dev") #t))
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

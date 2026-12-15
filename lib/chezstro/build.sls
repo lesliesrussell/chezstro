@@ -23,7 +23,7 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
-          (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight))
+          (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects))
 
   (define default-config
     '((site . #f)
@@ -312,6 +312,36 @@
                                                    out)))))
                                   (route-static-paths route forms base-env)))])))))
                    (discover-routes pages-dir)))
+               ;; chezstro-9ms: redirects -> meta-refresh pages
+               (let ([base (config-ref 'base "/")] [site (config-ref 'site #f)] [built (reverse pages)])
+                 (define (write-redirect! from to)
+                   (let* ([segs (path-split-segments from)]
+                          [out-rel (cond [(null? segs) "index.html"]
+                                         [(string-index (car (last-pair segs)) #\.) (string-join segs "/")]
+                                         [(eq? fmt 'file) (string-append (string-join segs "/") ".html")]
+                                         [else (string-append (string-join segs "/") "/index.html")])]
+                          [external? (or (string-prefix? "http:" to) (string-prefix? "https:" to) (string-prefix? "//" to))]
+                          [target (if external? to (if (string=? base "/") to (path-join base to)))]
+                          [canonical (if (and site (not external?))
+                                         (string-append (if (string-suffix? "/" site) (substring site 0 (- (string-length site) 1)) site) target)
+                                         target)])
+                     (let ([prev (hashtable-ref written out-rel #f)])
+                       (when prev (fail "redirect from ~a collides with ~a (output ~a)" from prev out-rel)))
+                     (hashtable-set! written out-rel (string-append "redirect " from))
+                     (write-file-string (path-join out-dir out-rel) (redirect-page from target canonical))))
+                 (for-each
+                   (lambda (r)
+                     (let ([src (redirect-source r)] [dest (redirect-destination r)])
+                       (if (string-index src #\[)
+                           (begin
+                             (unless (string-prefix? "/" dest)
+                               (fail "dynamic redirect ~a needs an internal destination pattern" src))
+                             (for-each (lambda (p)
+                                         (let ([m (match-pattern dest (car p))])
+                                           (when m (write-redirect! (fill-pattern src m) (fill-pattern dest m)))))
+                                       built))
+                           (write-redirect! src dest))))
+                   (parse-redirects (config-ref 'redirects '()))))
                ;; islands
                (let ([islands-dir (src-path "islands")])
                  (vector-for-each
