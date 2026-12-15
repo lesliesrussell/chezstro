@@ -126,7 +126,7 @@
                                          (format "in component ~a: ~a" name (condition->string c)))
                                        (make-irritants-condition '())))])
                   (proc (attrs->props (sxml-attrs node)) children))]
-           [out (apply-component-styles name out)])
+           [out (apply-component-styles name out children)])
       (parameterize ([current-slots slots])
         ;; A component whose output root has its own name, e.g. a `nav`
         ;; component returning `(nav ...)`, means the plain element.
@@ -147,17 +147,25 @@
   (define (style-text node)
     (apply string-append (map (lambda (c) (if (string? c) c (format "~a" c))) (sxml-children node))))
 
+  ;; Nodes the caller passed in as children (spliced with ,@children) belong
+  ;; to the caller's template: never extract their styles or tag them.
+  (define (children-set children)
+    (let ([t (make-eq-hashtable)])
+      (for-each (lambda (c) (when (pair? c) (hashtable-set! t c #t))) children)
+      t))
+
   ;; -> (values tree-without-styles list-of-(global? . css))
-  (define (extract-styles tree)
+  (define (extract-styles tree skip)
     (let ([found '()])
       (define (walk node)
         (cond
+          [(and (pair? node) (hashtable-ref skip node #f)) node]
           [(sxml-element? node)
            (case (car node)
              [(*raw* *comment* *doctype* @) node]
              [(style)
               (if (sxml-attr node 'inline)
-                  node
+                  (rebuild node (filter (lambda (a) (not (eq? (car a) 'inline))) (sxml-attrs node)) (sxml-children node))
                   (begin (set! found (cons (cons (and (sxml-attr node 'global) #t) (style-text node)) found))
                          #f))]
              [else (rebuild node (sxml-attrs node) (map walk (sxml-children node)))])]
@@ -168,9 +176,10 @@
   (define (rebuild node attrs children)
     `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs))) ,@children))
 
-  (define (tag-template tree attr self)
+  (define (tag-template tree attr self skip)
     (define (walk node root?)
       (cond
+        [(and (pair? node) (hashtable-ref skip node #f)) node]
         [(sxml-element? node)
          (case (car node)
            [(*raw* *comment* *doctype* @ style) node]
@@ -184,14 +193,15 @@
         [else node]))
     (walk tree #t))
 
-  (define (apply-component-styles name out)
-    (let-values ([(out styles) (extract-styles out)])
+  (define (apply-component-styles name out children)
+    (let*-values ([(skip) (children-set children)]
+                  [(out styles) (extract-styles out skip)])
       (if (null? styles)
           out
           (let* ([id (scope-id name)]
                  [scoped? (exists (lambda (s) (not (car s))) styles)]
                  [css (map (lambda (s) (if (car s) (cdr s) (scope-css (cdr s) id))) styles)])
-            (let ([out (if scoped? (tag-template out (scope-attr-name id) name) out)])
+            (let ([out (if scoped? (tag-template out (scope-attr-name id) name skip) out)])
               (if (page-styles)
                   (begin (for-each note-style! css) out)
                   ;; no page collector (rendering outside a build): keep inline

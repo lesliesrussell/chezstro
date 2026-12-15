@@ -109,13 +109,22 @@
          (string-append "<!DOCTYPE html>" snippet (substring html 15 (string-length html)))]
         [else (string-append snippet html)])))
 
+  ;; "</style" in any letter case would end the element early.
+  (define (escape-style-close css)
+    (let ([lower (string-downcase css)])
+      (let loop ([start 0] [acc '()])
+        (let ([i (string-contains lower "</style" start)])
+          (if i
+              (loop (+ i 2) (cons "<\\/" (cons (substring css start i) acc)))
+              (apply string-append (reverse (cons (substring css start (string-length css)) acc))))))))
+
   (define (finish-html html islands? styles)
     (let* ([html (if (null? styles)
                      html
                      ;; chezstro-7ua: hoisted component styles
                      (inject-before-head-close
                        html
-                       (string-append "<style>" (string-replace-all (string-join styles "\n") "</style" "<\\/style") "</style>")))]
+                       (string-append "<style>" (escape-style-close (string-join styles "\n")) "</style>")))]
            [html (if islands?
                      (inject-before-head-close
                        html
@@ -273,7 +282,10 @@
                                                      (lambda () (render-page-value (eval-forms forms env) route))))])
                                         (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                         (emit! route url (route-output-path route params fmt)
-                                               (if (and (string? out) (not (eq? (route-kind route) 'endpoint)))
+                                               (if (and (string? out)
+                                                        (or (not (eq? (route-kind route) 'endpoint))
+                                                            (string-suffix? ".html.ss" (route-file route))
+                                                            (string-suffix? ".htm.ss" (route-file route))))
                                                    (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
                                                    out)))))
                                   (route-static-paths route forms base-env)))])))))

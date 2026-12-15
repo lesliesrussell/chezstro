@@ -30,8 +30,19 @@
     (and (<= (+ i n) (bytevector-length bv))
          (list->string (map (lambda (k) (integer->char (u8 bv (+ i k)))) (iota n)))))
 
-  ;; -> (list width height format-string) or #f
+  ;; -> (list width height format-string) or #f. Zero-sized images count as
+  ;; unreadable.
   (define (image-dimensions bv)
+    (let ([d (raw-dimensions bv)])
+      (and d (> (car d) 0) (> (cadr d) 0) (list (car d) (cadr d) (caddr d)))))
+
+  ;; EXIF orientation of a JPEG (1 = upright), 1 for anything else.
+  (define (image-orientation bv)
+    (let ([d (guard (c [#t #f]) (and (>= (bytevector-length bv) 4) (= (u8 bv 0) #xFF) (= (u8 bv 1) #xD8)
+                                     (jpeg-dimensions bv)))])
+      (if (and d (= (length d) 4)) (cadddr d) 1)))
+
+  (define (raw-dimensions bv)
     (let ([n (bytevector-length bv)])
       (guard (c [#t #f])
         (cond
@@ -69,9 +80,11 @@
                [(memv m '(#xC0 #xC1 #xC2 #xC3 #xC5 #xC6 #xC7 #xC9 #xCA #xCB #xCD #xCE #xCF))
                 (let ([h (u16be bv (+ i 5))] [w (u16be bv (+ i 7))])
                   ;; EXIF orientations 5-8 rotate by 90 degrees
-                  (if (memv orientation '(5 6 7 8)) (list h w "jpeg") (list w h "jpeg")))]
+                  (if (memv orientation '(5 6 7 8)) (list h w "jpeg" orientation) (list w h "jpeg" orientation)))]
                [(= m #xE1)
-                (loop (+ i 2 (u16be bv (+ i 2))) (or (exif-orientation bv (+ i 4)) orientation))]
+                ;; a malformed Exif block only loses the orientation
+                (loop (+ i 2 (u16be bv (+ i 2)))
+                      (or (guard (c [#t #f]) (exif-orientation bv (+ i 4))) orientation))]
                [else (loop (+ i 2 (u16be bv (+ i 2))) orientation)]))]))))
 
   ;; Orientation tag from an APP1 Exif segment starting at i, or #f.
@@ -93,10 +106,22 @@
                                 (bytevector-copy! bv 0 b 0 (bytevector-length b)) b))])
       (and (string-contains head "<svg") #t)))
 
+  ;; Value of attribute `name` in an opening tag: whitespace before the name,
+  ;; optional spaces around `=`, single or double quotes.
   (define (svg-attr tag name)
-    (let ([i (string-contains tag (string-append " " name "=\""))])
-      (and i (let* ([s (+ i (string-length name) 3)] [e (string-index-from tag #\" s)])
-               (and e (substring tag s e))))))
+    (let ([n (string-length tag)] [m (string-length name)])
+      (let loop ([from 0])
+        (let ([i (string-contains tag name from)])
+          (and i
+               (let* ([before-ok (and (> i 0) (char-whitespace? (string-ref tag (- i 1))))]
+                      [j (let skip ([j (+ i m)]) (if (and (< j n) (char-whitespace? (string-ref tag j))) (skip (+ j 1)) j))]
+                      [eq-ok (and (< j n) (char=? (string-ref tag j) #\=))]
+                      [k (and eq-ok (let skip ([k (+ j 1)]) (if (and (< k n) (char-whitespace? (string-ref tag k))) (skip (+ k 1)) k)))]
+                      [q (and k (< k n) (memv (string-ref tag k) '(#\" #\')) (string-ref tag k))])
+                 (if (and before-ok q)
+                     (let ([e (string-index-from tag q (+ k 1))])
+                       (and e (substring tag (+ k 1) e)))
+                     (loop (+ i 1)))))))))
 
   (define (svg-length v)
     (and v (let ([num (string->number (string-trim (if (string-suffix? "px" v) (substring v 0 (- (string-length v) 2)) v)))])
@@ -110,7 +135,7 @@
            (let ([w (svg-length (svg-attr tag "width"))]
                  [h (svg-length (svg-attr tag "height"))]
                  [vb (let ([v (svg-attr tag "viewBox")])
-                       (and v (map string->number (filter (lambda (s) (not (string=? s ""))) (string-split (string-replace-all v "," " ") #\space)))))])
+                       (and v (map string->number (filter (lambda (s) (not (string=? s ""))) (string-split (list->string (map (lambda (c) (if (or (char-whitespace? c) (char=? c #\,)) #\space c)) (string->list v))) #\space)))))])
              (cond
                [(and w h) (list w h "svg")]
                [(and vb (= (length vb) 4) (for-all number? vb))
@@ -189,7 +214,7 @@
     (hashtable-clear! emitted)
     (hashtable-clear! warned))
 
-  (define-record-type source (fields path rel width height format hash))
+  (define-record-type source (fields path rel width height format hash orientation))
 
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'image) (make-message-condition (apply format fmt args)))))
@@ -205,9 +230,15 @@
             (let* ([bv (read-file-bytes path)]
                    [dims (image-dimensions bv)])
               (unless dims (fail "src/assets/~a: unrecognized image format (png, jpeg, gif, webp and svg are supported)" rel))
-              (let ([s (make-source path rel (car dims) (cadr dims) (caddr dims) (short-hash bv))])
+              (let ([s (make-source path rel (car dims) (cadr dims) (caddr dims) (short-hash bv) (image-orientation bv))])
                 (hashtable-set! sources rel s)
                 s))))))
+
+  ;; File-name stem safe for URLs and srcset: [A-Za-z0-9_-], others -> "-".
+  (define (safe-stem s)
+    (let ([t (list->string (map (lambda (c) (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-))) (if (< (char->integer c) 128) c #\-) #\-))
+                                (string->list s)))])
+      (if (string=? t "") "image" t)))
 
   (define (ext-of fmt) (if (string=? fmt "jpeg") "jpg" fmt))
 
@@ -227,15 +258,18 @@
     (asset-url name))
 
   (define (normalize-format f src-fmt)
-    (let ([f (cond [(not f) src-fmt] [(symbol? f) (symbol->string f)] [else (string-downcase f)])])
-      (if (string=? f "jpg") "jpeg" f)))
+    (let* ([f (cond [(not f) src-fmt] [(symbol? f) (symbol->string f)] [else (string-downcase f)])]
+           [f (if (string=? f "jpg") "jpeg" f)])
+      (unless (member f known-formats)
+        (fail "unknown image format ~s (use webp, avif, png, jpeg or gif)" f))
+      f))
 
   ;; -> (values url width height format) for one variant.
   (define (variant src want-w fmt quality)
     (let* ([w0 (source-width src)] [h0 (source-height src)]
            [w (max 1 (min (exact (round want-w)) w0))]
            [h (max 1 (exact (round (/ (* w h0) w0))))]
-           [stem (path-root (path-last (source-rel src)))]
+           [stem (safe-stem (path-root (path-last (source-rel src))))]
            [original (lambda ()
                        (values (emit-file! (string-append stem "." (source-hash src) "." (ext-of (source-format src)))
                                            (source-path src))
@@ -244,6 +278,13 @@
         ;; vectors and animations are served as they are
         [(member (source-format src) '("svg" "gif")) (original)]
         [(and (= w w0) (string=? fmt (source-format src))) (original)]
+        ;; cwebp and sips keep pixels unrotated and drop the EXIF tag, which
+        ;; would distort rotated photos; browsers honor EXIF on the original
+        [(and (not (= (source-orientation src) 1))
+              (not (or (alist-ref (image-tools) 'magick) (alist-ref (image-tools) 'convert))))
+         (warn-once (string-append "rot:" (source-rel src))
+                    "src/assets/~a has EXIF rotation; install ImageMagick to resize it (serving the original)" (source-rel src))
+         (original)]
         [(not (can-encode? fmt (source-format src)))
          (warn-once fmt "no installed tool can write ~a images (install ImageMagick; cwebp and macOS sips also work); serving originals" fmt)
          (original)]
@@ -253,13 +294,28 @@
                               (ext-of fmt))]
                 [cache-dir (path-join (current-root) ".chezstro-cache" "images")]
                 [cached (path-join cache-dir name)])
-           (if (or (file-regular? cached)
+           (if (or (valid-output? cached fmt)
                    (begin (mkdir-p cache-dir)
-                          (encode (source-path src) (source-format src) cached w h fmt quality)))
+                          (let ([tmp (string-append cached ".tmp")])
+                            (when (file-exists? tmp) (delete-file tmp))
+                            (and (encode (source-path src) (source-format src) tmp w h fmt quality)
+                                 (valid-output? tmp fmt)
+                                 (begin (rename-file tmp cached) #t)))))
                (values (emit-file! name cached) w h fmt)
                (begin
                  (warn-once (string-append "fail:" name) "could not convert src/assets/~a to ~a; serving the original" (source-rel src) fmt)
                  (original))))])))
+
+  ;; A cache entry is used only if it parses as the expected format (AVIF,
+  ;; which we cannot parse, needs an ISO-BMFF `ftyp` box).
+  (define (valid-output? path fmt)
+    (and (file-regular? path)
+         (let ([bv (read-file-bytes path)])
+           (if (string=? fmt "avif")
+               (and (> (bytevector-length bv) 12) (equal? (ascii bv 4 4) "ftyp"))
+               (let ([d (image-dimensions bv)]) (and d (string=? (caddr d) fmt)))))))
+
+  (define known-formats '("webp" "avif" "png" "jpeg" "gif" "svg"))
 
   (define (default-format src-fmt)
     (let ([tools (image-tools)])
@@ -332,7 +388,11 @@
   ;; -> (values src-url srcset-or-#f width height format)
   (define (srcset-for src props fmt)
     (let* ([quality (or (to-number (prop props 'quality)) 80)]
-           [display-w (min (source-width src) (or (to-number (prop props 'width)) (source-width src)))]
+           [display-w (min (source-width src)
+                           (or (to-number (prop props 'width))
+                               (let ([h (to-number (prop props 'height))])
+                                 (and h (/ (* h (source-width src)) (source-height src))))
+                               (source-width src)))]
            [widths (let ([ws (prop props 'widths)])
                      (and (list? ws) (pair? ws)
                           (list-sort < (filter (lambda (x) (and x (<= x (source-width src)))) (map to-number ws)))))])

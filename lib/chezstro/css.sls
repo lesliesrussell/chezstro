@@ -20,13 +20,21 @@
 
   (define (scope-attr-name id) (string->symbol (string-append "data-cs-" id)))
 
+  ;; Remove /* comments */ outside of strings.
   (define (strip-comments css)
-    (let loop ([start 0] [acc '()])
-      (let ([i (string-contains css "/*" start)])
-        (if (not i)
-            (apply string-append (reverse (cons (substring css start (string-length css)) acc)))
-            (let ([e (string-contains css "*/" (+ i 2))])
-              (loop (if e (+ e 2) (string-length css)) (cons (substring css start i) acc)))))))
+    (let ([n (string-length css)])
+      (let-values ([(out get) (open-string-output-port)])
+        (let loop ([i 0] [q #f])
+          (cond
+            [(>= i n) (get)]
+            [q (put-char out (string-ref css i))
+               (cond [(and (char=? (string-ref css i) #\\) (< (+ i 1) n))
+                      (put-char out (string-ref css (+ i 1))) (loop (+ i 2) q)]
+                     [else (loop (+ i 1) (if (char=? (string-ref css i) q) #f q))])]
+            [(memv (string-ref css i) '(#\" #\')) (put-char out (string-ref css i)) (loop (+ i 1) (string-ref css i))]
+            [(and (char=? (string-ref css i) #\/) (< (+ i 1) n) (char=? (string-ref css (+ i 1)) #\*))
+             (let ([e (string-contains css "*/" (+ i 2))]) (loop (if e (+ e 2) n) #f))]
+            [else (put-char out (string-ref css i)) (loop (+ i 1) #f)])))))
 
   ;; Index of the `}` matching the `{` at i (strings respected).
   (define (block-end css i)
@@ -91,10 +99,27 @@
 
   (define legacy-pseudo-elements '(":before" ":after" ":first-line" ":first-letter"))
 
+  ;; Replace every :global(x) in s by x. -> (values string had-global?)
+  (define (unwrap-global s)
+    (let loop ([s s] [found? #f])
+      (let ([i (string-contains s ":global(")])
+        (if (not i)
+            (values s found?)
+            (let* ([open (+ i 7)]
+                   [close (let scan ([j (+ open 1)] [depth 0])
+                            (cond [(>= j (string-length s)) #f]
+                                  [(char=? (string-ref s j) #\() (scan (+ j 1) (+ depth 1))]
+                                  [(char=? (string-ref s j) #\)) (if (= depth 0) j (scan (+ j 1) (- depth 1)))]
+                                  [else (scan (+ j 1) depth)]))])
+              (if close
+                  (loop (string-append (substring s 0 i) (substring s (+ open 1) close) (substring s (+ close 1) (string-length s))) #t)
+                  (values s found?)))))))
+
   (define (scope-compound compound tag)
     (cond
-      [(and (string-prefix? ":global(" compound) (string-suffix? ")" compound))
-       (substring compound 8 (- (string-length compound) 1))]
+      ;; a compound that mentions :global(...) is left unscoped
+      [(string-contains compound ":global(")
+       (let-values ([(s _) (unwrap-global compound)]) s)]
       [else
        (let ([pe (or (string-contains compound "::")
                      (let loop ([ps legacy-pseudo-elements])
@@ -119,7 +144,15 @@
   (define (scope-selector-list prelude tag)
     (string-join (map (lambda (s) (scope-selector s tag)) (split-top prelude #\,)) ", "))
 
-  (define scoping-at-rules '("@media" "@supports" "@container" "@layer" "@scope" "@document"))
+  (define scoping-at-rules '("@media" "@supports" "@container" "@layer" "@scope" "@document" "@starting-style"))
+
+  ;; "@media(max-width:1px)" -> "@media"
+  (define (at-rule-name prelude)
+    (let ([n (string-length prelude)])
+      (let loop ([j 1])
+        (if (and (< j n) (let ([c (string-ref prelude j)]) (or (char-alphabetic? c) (char-numeric? c) (char=? c #\-))))
+            (loop (+ j 1))
+            (string-downcase (substring prelude 0 j))))))
 
   (define (scope-rules css tag)
     (let ([n (string-length css)])
@@ -133,10 +166,10 @@
                    (loop (min n (+ stop 1)) (cons (substring css i (min n (+ stop 1))) acc))
                    (let* ([end (block-end css stop)]
                           [prelude (string-trim (substring css i stop))]
-                          [name (car (string-split prelude #\space))]
+                          [name (at-rule-name prelude)]
                           [body (substring css (+ stop 1) end)])
                      (loop (min n (+ end 1))
-                           (cons (if (member (string-downcase name) scoping-at-rules)
+                           (cons (if (member name scoping-at-rules)
                                      (string-append prelude " {\n" (scope-rules body tag) "\n}")
                                      (string-append prelude " {" body "}"))
                                  acc)))))]

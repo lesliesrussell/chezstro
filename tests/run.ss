@@ -191,6 +191,7 @@
   (define-component (Plain) `(section (slot)))
   (define-component (Glob) `(i (style (@ (global)) "body { m: 0 }")))
   (define-component (Inl) `(i (style (@ (inline)) "i { k: v }")))
+  (define-component (Wrap) `(section ,@children (style "p{color:blue}")))
   (define (render x)
     (parameterize ([page-styles (make-style-collector)])
       (let ([html (sxml->html (expand-sxml x))])
@@ -212,7 +213,15 @@
     (test "style hoisted and scoped" (cdr r) (list (format "p:where([~a]) { c: d }" id))))
   (test "dedup across instances" (length (cdr (render '((Styled) (Styled))))) 1)
   (test "global style unscoped, nothing tagged" (render '(Glob)) '("<i></i>" "body { m: 0 }"))
-  (test "inline style left in place" (render '(Inl)) '("<i><style inline>i { k: v }</style></i>")))
+  (test "inline style left in place" (render '(Inl)) '("<i><style>i { k: v }</style></i>"))
+  (test "children not scoped or extracted"
+        (car (render '(Wrap (p "from page") (style "body{margin:0}"))))
+        (let ([id (symbol->string (scope-attr-name (scope-id 'Wrap)))])
+          (format "<section ~a><p>from page</p><style>body{margin:0}</style></section>" id)))
+  (test "at-rule without space" (sc "@media(max-width:1px){a{}}") (string-append "@media(max-width:1px) {\na" w " {}\n}"))
+  (test "@starting-style scoped" (sc "@starting-style { a { o: 0 } }") (string-append "@starting-style {\na" w " { o: 0 }\n}"))
+  (test "comment markers in strings kept" (sc "a { content: \"/* x */\" }") (string-append "a" w " { content: \"/* x */\" }"))
+  (test ":global inside compound" (sc "h2:global(.x) b {}") (string-append "h2.x b" w " {}")))
 
 ;; ------------------------------------------------------------ images
 ;; chezstro-7n4
@@ -226,6 +235,14 @@
   (test "svg attrs" (image-dimensions (string->utf8 "<svg xmlns=\"x\" width=\"120px\" height=\"40\"></svg>")) '(120 40 "svg"))
   (test "svg viewBox" (image-dimensions (string->utf8 "<?xml?><svg viewBox=\"0 0 32 16\"/>")) '(32 16 "svg"))
   (test "garbage" (image-dimensions (bv 1 2 3)) #f)
+  (test "svg newline + single quotes" (image-dimensions (string->utf8 "<svg\nwidth='10'\n  height = \"20\">")) '(10 20 "svg"))
+  (test "svg viewBox on new line" (image-dimensions (string->utf8 "<svg\nviewBox=\"0,0 5 7\">")) '(5 7 "svg"))
+  (test "exif rotation swaps dims"
+        (image-dimensions (pad (bv #xFF #xD8 #xFF #xE1 0 34 69 120 105 102 0 0 73 73 42 0 8 0 0 0 1 0
+                                   #x12 1 3 0 1 0 0 0 6 0 0 0 0 0 0 0
+                                   #xFF #xC0 0 17 8 3 132 6 64 3) 80))
+        '(900 1600 "jpeg"))
+  (test "zero size rejected" (image-dimensions (string->utf8 "<svg viewBox=\"0 0 0 0\">")) #f)
   (test "real jpeg asset" (image-dimensions (read-file-bytes "examples/blog/src/assets/dusk.jpg")) '(1600 900 "jpeg")))
 
 ;; ------------------------------------------------------------ server helpers
@@ -360,6 +377,32 @@
            (test "Picture has fallback img" (contains? html "<picture>") #t)
            (test "widths above intrinsic dropped" (contains? html "9999") #f)
            (test "image-size" (contains? html "<p>(1600 . 900)</p>") #t)))
+  (let ([root (make-project "img2"
+                '(("src/pages/index.ss" . "`(div (Image (@ (src \"my photo's #1.jpg\") (alt \"\") (height 90))))")
+                  ("src/pages/frag.html.ss" . "(define-component (Card) '(b \"c\" (style \"b{x:y}\")))\n'(Card)")))])
+    (copy-file "examples/blog/src/assets/dusk.jpg" (path-join root "src/assets/my photo's #1.jpg"))
+    (build-site root)
+    (let ([html (read-file-string (path-join root "dist/index.html"))])
+      (test "height prop sizes image" (contains? html "width=\"160\" height=\"90\"") #t)
+      (test "asset names are URL-safe" (contains? html "/_assets/my-photo-s--1.") #t))
+    (test "html endpoint gets styles" (contains? (read-file-string (path-join root "dist/frag.html")) "<style>b:where(") #t)
+    ;; a corrupt cache entry is ignored and rebuilt
+    (let ([cache (path-join root ".chezstro-cache" "images")])
+      (when (file-directory? cache)
+        (for-each (lambda (f) (write-file-string (path-join cache f) "RIFF")) (directory-list cache))
+        (build-site root)
+        (test "corrupt cache entries are replaced"
+              (for-all (lambda (f) (> (bytevector-length (read-file-bytes (path-join cache f))) 4)) (directory-list cache))
+              #t))))
+  (test-error "unknown format rejected"
+    (build-site (let ([r (make-project "fmt" '(("src/pages/index.ss" . "'(Image (@ (src \"d.jpg\") (alt \"\") (format \"../../x\")))")))])
+                  (copy-file "examples/blog/src/assets/dusk.jpg" (path-join r "src/assets/d.jpg")) r))
+    "unknown image format")
+  (test "style close escaped in any case"
+        (let ([r (make-project "styleclose" '(("src/pages/index.ss" . "(define-component (S) '(i (style \"a{content:'</StYle>'}\")))\n'(html (head) (body (S)))")))])
+          (build-site r)
+          (contains? (read-file-string (path-join r "dist/index.html")) "</StYle>"))
+        #f)
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

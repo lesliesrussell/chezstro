@@ -181,4 +181,7 @@ just dev         # serve examples/blog
 
 Known limits: the dev server is single-threaded, with a 2 s read timeout per
 connection, and IPv4 only. Markdown has no reference-style links or setext
-headings. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block.
+headings. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block. Scoped styles are
+combined into one sheet, so put `@import` in `public/` CSS instead. Without
+ImageMagick, JPEGs with EXIF rotation are served unresized, because `cwebp`
+and `sips` don't rotate pixels.
