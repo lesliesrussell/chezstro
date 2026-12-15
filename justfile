@@ -48,9 +48,14 @@ lint:
     chez -q --libdirs lib --script scripts/lint.ss
     if command -v node >/dev/null; then node --check examples/blog/src/islands/Counter.js; fi
 
+# Audit a site: broken links, missing anchors, alt text (writes no output)
+[group('verify')]
+check-site site=example:
+    {{ chezstro }} check {{ site }}
+
 # Everything CI runs, in order
 [group('verify')]
-check: lint test build
+check: lint test check-site build
 
 # Remove build artifacts (keeps sources and local state)
 [group('clean')]

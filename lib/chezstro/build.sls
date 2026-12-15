@@ -19,7 +19,8 @@
 (library (chezstro build)
   (export build-site load-config default-config
           build-result? build-result-pages build-result-out-dir build-result-millis
-          inject-before-head-close)
+          inject-before-head-close
+          build-out-dir-override)  ; chezstro-s5o
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
@@ -230,6 +231,10 @@
 
   (define build-marker ".chezstro-output")
 
+  ;; chezstro-s5o: an absolute directory to build into instead of out-dir
+  ;; (used by `chezstro check`); still guarded by the marker file.
+  (define build-out-dir-override (make-parameter #f))
+
   ;; Builds the project at root. Returns a build-result whose pages are
   ;; (url . output-relative-path) pairs in build order.
   (define build-site
@@ -241,7 +246,13 @@
          (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f]
                         [highlighting? (and (alist-ref config 'highlight #t) #t)]
                         [markdown-evaluator #f])
-           (let* ([out-dir (safe-out-dir! root (config-ref 'out-dir "dist"))]
+           (let* ([out-dir (let ([o (build-out-dir-override)])
+                             (if o
+                                 (begin (when (and (file-directory? o) (pair? (directory-list o))
+                                                   (not (file-exists? (path-join o build-marker))))
+                                          (fail "refusing to build into ~a: not created by chezstro" o))
+                                        o)
+                                 (safe-out-dir! root (config-ref 'out-dir "dist"))))]
                   [_ (current-out-dir out-dir)]   ; chezstro-7n4: images write here
                   [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
                   [pages-dir (src-path "pages")]

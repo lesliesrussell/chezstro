@@ -26,7 +26,18 @@ bin/chezstro dev my-site      # http://127.0.0.1:4321, rebuild-on-save + live re
 bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
+bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
 ```
+
+`check` builds into a scratch directory, which it then deletes, and leaves
+`dist/` alone. Schema and page errors fail it, just as they fail a build. It
+then reports:
+- internal `href` / `src` / `srcset` targets the build didn't emit (it
+  understands `base`, relative URLs, absolute URLs on your `site`, and
+  redirects)
+- `#fragment` links to ids that don't exist on the target page
+- `<img>` without `alt` (`alt=""` is fine for decorative images)
+- duplicate ids
 
 `dev` and `preview` take `--port` (default 4321) and `--host` (default 127.0.0.1).
 
@@ -277,7 +288,8 @@ and its intrinsic size.
 ```sh
 just test        # all tests; `just test markdown` filters by group
 just lint        # compile all libraries; any warning fails
-just check       # lint, test, build the example
+just check-site  # chezstro check on the example
+just check       # lint, test, check-site, build the example
 just dev         # serve examples/blog
 ```
 

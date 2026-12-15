@@ -3,7 +3,7 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects))
+        (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -608,6 +608,39 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-s5o
+  (test "scan-tags skips script bodies and comments"
+        (map car (scan-tags "<!-- <a href=x> --><p id=a class='b c'>t</p><script>\"<a href=y>\"</script><img src=\"a&amp;b.png\" alt>"))
+        '(p script img))
+  (test "attribute entities decoded" (cdr (assq 'src (cdr (caddr (scan-tags "<x><y><img src=\"a&amp;b.png\" alt>"))))) "a&b.png")
+  (let ([root (make-project "check"
+                '(("chezstro.config.ss" . "((site . \"https://ex.com\") (base . \"/docs\") (redirects . ((\"/old\" . \"/a/\"))))")
+                  ("public/logo.png" . "x")
+                  ("src/pages/index.ss" . "'(html (body (h2 (@ (id \"top-sec\")) \"T\") (h3 (@ (id \"dup\"))) (p (@ (id \"dup\")))
+                     (a (@ (href \"/docs/a/\")) \"ok\") (a (@ (href \"a/#sec\")) \"ok rel+anchor\")
+                     (a (@ (href \"#top-sec\")) \"ok\") (a (@ (href \"/docs/old\")) \"ok redirect\")
+                     (a (@ (href \"https://ex.com/docs/a/\")) \"ok abs\") (a (@ (href \"https://other.com/x\")) \"external\")
+                     (a (@ (href \"mailto:a@b.c\")) \"m\") (img (@ (src \"/docs/logo.png\") (alt \"\")))
+                     (a (@ (href \"/docs/missing/\")) \"broken\") (a (@ (href \"/a/\")) \"missing base\")
+                     (a (@ (href \"/docs/a/#nope\")) \"bad anchor\") (img (@ (src \"/docs/logo.png\")))
+                     (img (@ (srcset \"/docs/logo.png 1x, /docs/gone.png 2x\") (alt \"x\")))))")
+                  ("src/pages/a.ss" . "'(html (body (h2 (@ (id \"sec\"))) (a (@ (href \"../\")) \"up\") (a (@ (href \"../a/\")) \"self\")))")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "check finds exactly the seeded problems"
+            (map (lambda (p) (list (problem-file p) (problem-message p))) problems)
+            '(("index.html" "duplicate id \"dup\"")
+              ("index.html" "broken link /docs/missing/")
+              ("index.html" "broken link /a/")
+              ("index.html" "link /docs/a/#nope: no id \"nope\" on /a/")
+              ("index.html" "<img src=\"/docs/logo.png\"> has no alt attribute")
+              ("index.html" "broken link /docs/gone.png")))
+      (test "check leaves no output" (list (file-exists? (path-join root "dist")) (file-exists? (path-join root ".chezstro-cache/check"))) '(#f #f))))
+  (test-error "check surfaces schema errors"
+    (check-site (make-project "check-schema"
+                  '(("src/content/config.ss" . "(define-collection \"n\" (title string))")
+                    ("src/content/n/a.md" . "---\nx: 1\n---\n")
+                    ("src/pages/index.ss" . "(length (get-collection \"n\"))"))))
+    "title")
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

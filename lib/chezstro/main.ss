@@ -1,7 +1,7 @@
 ;; chezstro-jvb
 ;; chezstro command line: new | build | dev | preview | routes
 (import (chezscheme)
-        (chezstro util) (chezstro build) (chezstro router) (chezstro server))
+        (chezstro util) (chezstro build) (chezstro router) (chezstro server) (chezstro check))
 
 (define version "0.1.0")
 
@@ -14,6 +14,8 @@ Usage:
   chezstro dev [dir] [opts]     serve with rebuild-on-save and live reload
   chezstro preview [dir] [opts] serve the built dist/ as-is
   chezstro routes [dir]         list the routes in src/pages
+  chezstro check [dir]          build to a scratch dir and report broken
+                                links, missing anchors and alt text
 
 Options:
   --port <n>    port to listen on (default 4321)
@@ -54,6 +56,20 @@ Options:
     (printf "\n  ✓ ~a pages built into ~a in ~ams\n"
             (length (build-result-pages r)) (build-result-out-dir r) (build-result-millis r))))
 
+;; chezstro-s5o
+(define (run-check dir)
+  (let-values ([(problems pages) (check-site dir)])
+    (if (null? problems)
+        (printf "\n  ✓ ~a pages checked, no problems\n" pages)
+        (let loop ([ps problems] [last #f])
+          (if (null? ps)
+              (begin (printf "\n  ✗ ~a problem~a in ~a pages\n" (length problems) (if (= 1 (length problems)) "" "s") pages)
+                     (exit 1))
+              (let ([f (problem-file (car ps))])
+                (unless (equal? f last) (printf "\n  ~a\n" f))
+                (printf "    - ~a\n" (problem-message (car ps)))
+                (loop (cdr ps) f)))))))
+
 (define (run-routes dir)
   (let ([routes (discover-routes (path-join dir "src" "pages"))])
     (for-each (lambda (r)
@@ -92,6 +108,7 @@ Options:
           [(string=? cmd "preview")
            (serve-preview (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
           [(string=? cmd "routes") (run-routes (project-dir rest))]
+          [(string=? cmd "check") (run-check (project-dir rest))]
           [(string=? cmd "new") (run-new rest)]
           [else (usage) (exit 1)])))))
 
