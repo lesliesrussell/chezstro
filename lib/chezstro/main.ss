@@ -72,7 +72,9 @@ Options:
     (when (and (file-exists? dest) (pair? (directory-list dest)))
       (die "~a exists and is not empty" dest))
     (for-each (lambda (rel)
-                (unless (or (string-prefix? "dist/" rel) (string-prefix? "." (path-last rel)))
+                ;; chezstro-7n4: keep .gitignore, skip build output and caches
+                (unless (or (string-prefix? "dist/" rel) (string-prefix? ".chezstro-cache/" rel)
+                            (and (string-prefix? "." (path-last rel)) (not (string=? (path-last rel) ".gitignore"))))
                   (copy-file (path-join template rel) (path-join dest rel))))
               (directory-walk template))
     (printf "\n  ✓ created ~a\n\n  next:\n    cd ~a\n    chezstro dev\n\n" dest dest)))

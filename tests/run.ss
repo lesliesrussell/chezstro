@@ -3,7 +3,7 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro server) (chezstro css))
+        (chezstro context) (chezstro build) (chezstro server) (chezstro css) (chezstro images))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -214,6 +214,20 @@
   (test "global style unscoped, nothing tagged" (render '(Glob)) '("<i></i>" "body { m: 0 }"))
   (test "inline style left in place" (render '(Inl)) '("<i><style inline>i { k: v }</style></i>")))
 
+;; ------------------------------------------------------------ images
+;; chezstro-7n4
+(group "images"
+  (define (bv . xs) (u8-list->bytevector xs))
+  (define (pad b n) (let ([out (make-bytevector n 0)]) (bytevector-copy! b 0 out 0 (bytevector-length b)) out))
+  (test "png" (image-dimensions (pad (bv #x89 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0 6 64 0 0 3 132) 32)) '(1600 900 "png"))
+  (test "gif" (image-dimensions (pad (bv 71 73 70 56 57 97 44 1 200 0) 16)) '(300 200 "gif"))
+  (test "jpeg SOF0" (image-dimensions (pad (bv #xFF #xD8 #xFF #xE0 0 4 0 0 #xFF #xC0 0 17 8 1 44 2 88 3) 40)) '(600 300 "jpeg"))
+  (test "webp VP8X" (image-dimensions (pad (bv 82 73 70 70 0 0 0 0 87 69 66 80 86 80 56 88 10 0 0 0 0 0 0 0 #x1F 3 0 #xC7 1 0) 40)) '(800 456 "webp"))
+  (test "svg attrs" (image-dimensions (string->utf8 "<svg xmlns=\"x\" width=\"120px\" height=\"40\"></svg>")) '(120 40 "svg"))
+  (test "svg viewBox" (image-dimensions (string->utf8 "<?xml?><svg viewBox=\"0 0 32 16\"/>")) '(32 16 "svg"))
+  (test "garbage" (image-dimensions (bv 1 2 3)) #f)
+  (test "real jpeg asset" (image-dimensions (read-file-bytes "examples/blog/src/assets/dusk.jpg")) '(1600 900 "jpeg")))
+
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
@@ -324,6 +338,37 @@
     (build-site root)
     (test "rebuild over own output" (begin (build-site root) (file-exists? (path-join root "dist/index.html"))) #t))
   (test "sources survive refused out-dir" (file-exists? (path-join tmp "unsafe2/src/pages/index.ss")) #t)
+  ;; chezstro-7n4: image components (output holds with or without image tools)
+  (let* ([root (make-project "img"
+                 '(("src/pages/index.ss" . "`(div (Image (@ (src \"dusk.jpg\") (alt \"d\") (width 400) (class \"c\")))
+                                                     (Image (@ (src \"/logo.svg\") (alt \"\")))
+                                                     (Image (@ (src \"https://x.dev/a.png\") (alt \"r\") (width 10)))
+                                                     (Picture (@ (src \"dusk.jpg\") (alt \"p\") (widths (200 400 9999))))
+                                                     (p ,(format \"~a\" (image-size \"dusk.jpg\"))))")
+                   ("public/logo.svg" . "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\"></svg>")))])
+         (copy-file "examples/blog/src/assets/dusk.jpg" (path-join root "src/assets/dusk.jpg"))
+         (build-site root)
+         (let ([html (read-file-string (path-join root "dist/index.html"))])
+           (test "Image sized" (contains? html "width=\"400\" height=\"225\" loading=\"lazy\" decoding=\"async\" class=\"c\"") #t)
+           (test "Image asset emitted"
+                 (let ([m (string-contains html "src=\"/_assets/")])
+                   (and m (let* ([s (+ m 5)] [e (string-index-from html #\" s)])
+                            (file-exists? (path-join root "dist" (substring html s e))))))
+                 #t)
+           (test "public image gets dimensions" (contains? html "<img src=\"/logo.svg\" alt=\"\" width=\"64\" height=\"32\"") #t)
+           (test "remote passes through" (contains? html "<img src=\"https://x.dev/a.png\" alt=\"r\" width=\"10\" loading") #t)
+           (test "Picture has fallback img" (contains? html "<picture>") #t)
+           (test "widths above intrinsic dropped" (contains? html "9999") #f)
+           (test "image-size" (contains? html "<p>(1600 . 900)</p>") #t)))
+  (test-error "Image requires alt"
+    (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
+    "needs an alt")
+  (test-error "missing image"
+    (build-site (make-project "noimg" '(("src/pages/index.ss" . "'(Image (@ (src \"nope.png\") (alt \"\")))"))))
+    "image not found: src/assets/nope.png")
+  (test-error "image path traversal"
+    (build-site (make-project "imgdots" '(("src/pages/index.ss" . "'(Image (@ (src \"../pages/index.ss\") (alt \"\")))"))))
+    "may not contain ..")
   (test-error "route collision"
     (build-site (make-project "collide"
                   '(("src/pages/a.ss" . "\"1\"") ("src/pages/a/index.ss" . "\"2\""))))

@@ -13,6 +13,8 @@
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode?
     href site-url
+    ;; images (chezstro-7n4)
+    image-url image-size
     ;; rendering helpers
     raw md md-inline class-list json->string sxml->html sxml-text markdown-headings
     ;; data helpers
@@ -21,7 +23,7 @@
     string-trim string-replace-all read-file-string src-path)
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
-          (chezstro context) (chezstro components) (chezstro content))
+          (chezstro context) (chezstro components) (chezstro content) (chezstro images))
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

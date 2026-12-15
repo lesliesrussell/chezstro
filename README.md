@@ -45,6 +45,7 @@ src/layouts/           components (loaded before pages)
 src/components/        components (loaded before pages)
 src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
+src/assets/            images processed by Image / Picture
 ```
 
 ## Concepts, mapped from Astro
@@ -67,6 +68,7 @@ src/islands/           client JS for islands
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
+| `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
 ### Pages
 
@@ -108,6 +110,35 @@ content written there, gets a `data-cs-<id>` attribute. Each selector gets
 not. Pages only carry CSS for the components they render. Styles written
 directly in a page aren't touched.
 
+### Images
+
+```scheme
+`(Picture (@ (src "dusk.jpg") (alt "Dusk over hills") (width 800) (widths (480 800 1200))))
+```
+
+`Image` and `Picture` are built-in components for files in `src/assets/`.
+
+- **Dimensions:** read from the file headers (PNG, JPEG including EXIF
+  rotation, GIF, WebP, SVG). Every `<img>` gets `width` and `height` for its
+  display size, so the page doesn't shift as images load.
+- **Variants:** each width in `widths` becomes a resized variant in a `srcset`.
+  `sizes` defaults to `(min-width: Wpx) Wpx, 100vw`. Widths larger than the
+  original are dropped.
+- **Formats:** `Image` writes WebP when it can (`(format "avif")` and others are
+  allowed). `Picture` adds `<source>` elements for `(formats ("avif" "webp"))`
+  and falls back to the original format.
+- **Defaults:** images get `loading="lazy"` and `decoding="async"`. Your own
+  attributes (`class`, `loading`, ...) take precedence.
+- **Output:** files are content-hashed, as in `dist/_assets/dusk.3knroetu.800w.webp`.
+- **Paths:** paths starting with `/` (files in `public/`) and remote URLs are not
+  processed. Local ones still get their dimensions.
+- **Tools:** encoding uses the first tool that can do the job: ImageMagick
+  (`magick`/`convert`), `cwebp` for WebP, or macOS `sips` for JPEG/PNG/AVIF.
+  Results are cached in `.chezstro-cache/images/`, so rebuilds stay fast. With
+  no suitable tool, chezstro serves the original and prints a warning. Set
+  `CHEZSTRO_IMAGE_TOOLS=none` to force that.
+- **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
+
 ### Content collections
 
 Markdown files with frontmatter, or `.ss` files holding a single alist, under
@@ -120,7 +151,8 @@ fill defaults. Types: `string number integer boolean date symbol any list
 `href` (applies `base`), `site-url`, `format-date` (`'long 'short 'iso
 'rfc822`), `sort-by`, `take`, `slugify`, `md` / `md-inline` (Markdown string to
 SXML), `json->string`, `alist-ref`, `config-ref`, `dev-mode?`, plus all of
-`(chezscheme)`.
+`(chezscheme)`. `image-url` and `image-size` return a processed image's URL
+and its intrinsic size.
 
 ## How it works
 
@@ -131,6 +163,7 @@ SXML), `json->string`, `alist-ref`, `config-ref`, `dev-mode?`, plus all of
 | `lib/chezstro/frontmatter.sls` | YAML-subset frontmatter |
 | `lib/chezstro/components.sls` | component registry, slots, island expansion, style hoisting |
 | `lib/chezstro/css.sls` | CSS selector scoping |
+| `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
 | `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment |

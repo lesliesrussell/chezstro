@@ -2,7 +2,7 @@
 ;; chezstro-jvb
 ;; Build-wide state, shared by the builder and the page-facing API.
 (library (chezstro context)
-  (export current-root current-config current-dev? current-page
+  (export current-root current-config current-dev? current-page current-out-dir
           config-ref src-path page-islands note-island!
           page-styles make-style-collector note-style! collected-styles
           make-page-info page-info? page-info-file page-info-url page-info-params page-info-props)
@@ -12,6 +12,8 @@
   (define current-root (make-parameter "."))
   ;; Alist read from chezstro.config.ss merged over defaults.
   (define current-config (make-parameter '()))
+  ;; chezstro-7n4: output directory of the running build (#f outside builds).
+  (define current-out-dir (make-parameter #f))
   ;; #t while serving with `chezstro dev`.
   (define current-dev? (make-parameter #f))
 

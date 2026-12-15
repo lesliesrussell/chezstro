@@ -23,7 +23,7 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
-          (chezstro router) (chezstro runtime))
+          (chezstro router) (chezstro runtime) (chezstro images))
 
   (define default-config
     '((site . #f)
@@ -194,8 +194,9 @@
       [(root dev?)
        (let* ([start (real-time)]
               [config (load-config root)])
-         (parameterize ([current-root root] [current-config config] [current-dev? dev?])
+         (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f])
            (let* ([out-dir (safe-out-dir! root (config-ref 'out-dir "dist"))]
+                  [_ (current-out-dir out-dir)]   ; chezstro-7n4: images write here
                   [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
                   [pages-dir (src-path "pages")]
                   [written (make-hashtable string-hash string=?)]
@@ -204,6 +205,9 @@
              (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
              (reset-components!)
              (reset-content!)
+             ;; chezstro-7n4
+             (reset-images!)
+             (register-image-components!)
              (let ([base-env (fresh-base-env)])
                (let ([content-config (src-path "content" "config.ss")])
                  (when (file-exists? content-config)

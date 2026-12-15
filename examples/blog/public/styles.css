@@ -34,3 +34,5 @@ pre code { background: none; padding: 0; }
 .toc ul { margin: 0.25rem 0 0; padding-left: 1rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid var(--rule); padding: 0.4rem 0.6rem; }
+/* chezstro-7n4 */
+.hero-img { display: block; width: 100%; height: auto; border-radius: 8px; margin: 1.5rem 0; }

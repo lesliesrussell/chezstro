@@ -14,3 +14,6 @@ tests/.tmp/
 
 # chezstro-jvb: local agent state
 .omc/
+
+# chezstro-7n4: image cache
+.chezstro-cache/
