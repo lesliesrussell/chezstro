@@ -1,7 +1,7 @@
 ;; chezstro-jvb
 (define (get-static-paths)
   (map (lambda (e) (static-path `((slug . ,(entry-slug e))) `((entry . ,e))))
-       (get-collection "blog" (lambda (e) (not (entry-ref e 'draft))))))
+       (get-collection "blog")))
 
 (define entry (prop 'entry))
 

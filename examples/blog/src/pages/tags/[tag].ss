@@ -1,6 +1,6 @@
 ;; chezstro-jvb
 (define (get-static-paths)
-  (let* ([posts (get-collection "blog" (lambda (e) (not (entry-ref e 'draft))))]
+  (let* ([posts (get-collection "blog")]
          [tags (fold-left (lambda (acc e)
                             (fold-left (lambda (acc t) (if (member t acc) acc (cons t acc))) acc (entry-ref e 'tags)))
                           '() posts)])

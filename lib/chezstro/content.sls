@@ -15,7 +15,8 @@
   (export define-collection register-collection! reset-content!
           get-collection get-entry
           entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
-          entry-ref render-entry entry-headings)
+          entry-ref render-entry entry-headings
+          entry-draft?)  ; chezstro-gl3
   (import (chezscheme) (chezstro util) (chezstro context) (chezstro frontmatter) (chezstro markdown))
 
   (define-record-type entry
@@ -113,6 +114,16 @@
                     [slug (let ([s (alist-ref data 'slug)]) (if (string? s) s id))])
                (make-entry collection id slug data body file #f))))))
 
+  ;; chezstro-gl3
+  ;; Entries with `draft: true` are left out of production builds and kept in
+  ;; `chezstro dev`. Config (drafts . #t) always keeps them, (drafts . #f)
+  ;; never does.
+  (define (entry-draft? e) (eq? (alist-ref (entry-data e) 'draft #f) #t))
+
+  (define (drafts-visible?)
+    (let ([cfg (let ([c (current-config)]) (and (list? c) (assq 'drafts c)))])
+      (if cfg (and (cdr cfg) #t) (current-dev?))))
+
   ;; All entries of a collection (sorted by id), optionally filtered.
   (define get-collection
     (case-lambda
@@ -128,7 +139,8 @@
                                        (map (lambda (rel) (load-entry name dir rel)) (directory-walk dir)))])
                        (hashtable-set! cache name es)
                        es)))])
-         (if pred (filter pred entries) entries))]))
+         (let ([entries (if (drafts-visible?) entries (filter (lambda (e) (not (entry-draft? e))) entries))])  ; chezstro-gl3
+           (if pred (filter pred entries) entries)))]))
 
   ;; Look up by id or slug.
   (define (get-entry name key)

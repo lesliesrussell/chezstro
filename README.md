@@ -97,6 +97,14 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
 
+### Drafts
+
+An entry whose frontmatter has `draft: true` is left out of `get-collection`
+(and `get-entry`) in `chezstro build` and `preview`, and kept in `chezstro dev`.
+Set `(drafts . #t)` in `chezstro.config.ss` to always include drafts, or
+`(drafts . #f)` to hide them in dev as well. `(entry-draft? e)` tells you
+whether an entry is a draft.
+
 ### Markdown
 
 CommonMark-style:

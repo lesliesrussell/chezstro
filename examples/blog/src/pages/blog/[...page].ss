@@ -1,7 +1,7 @@
 ;; chezstro-jvb
 ;; chezstro-6a7: /blog/, /blog/2/, ... one page per `per-page` posts.
 (define (get-static-paths)
-  (paginate (sort-by 'date (get-collection "blog" (lambda (e) (not (entry-ref e 'draft)))) string>?)
+  (paginate (sort-by 'date (get-collection "blog") string>?)
             1))
 
 (define page (prop 'page))

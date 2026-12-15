@@ -9,7 +9,7 @@
     ;; content collections
     define-collection get-collection get-entry
     entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
-    entry-ref render-entry entry-headings
+    entry-ref render-entry entry-headings entry-draft?
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url

@@ -592,6 +592,22 @@
                           (contains? (out "p/index.html") "<div class=\"box\"><p><em>in box</em></p></div>")) #t)
     (test "md page leaves braces" (contains? (out "plain/index.html") "{(Box)}") #t)
     (test "mdx collection entry" (out "n/index.html") "<div><p>k is v <div class=\"box\">b</div></p></div>"))
+  ;; chezstro-gl3
+  (let* ([files '(("src/content/notes/a.md" . "---\ntitle: A\n---\n")
+                  ("src/content/notes/b.md" . "---\ntitle: B\ndraft: true\n---\n")
+                  ("src/content/notes/c.md" . "---\ntitle: C\ndraft: \"true\"\n---\n")
+                  ("src/pages/[id].ss" . "(define (get-static-paths) (map (lambda (e) (static-path `((id . ,(entry-id e))))) (get-collection \"notes\")))\n(param 'id)")
+                  ("src/pages/count.ss" . "(format \"~a\" (length (get-collection \"notes\")))"))]
+         [prod (make-project "drafts" files)]
+         [dev (make-project "drafts-dev" files)]
+         [always (make-project "drafts-on" (cons '("chezstro.config.ss" . "((drafts . #t))") files))])
+    (build-site prod)
+    (test "drafts skipped in build" (list (file-exists? (path-join prod "dist/a/index.html")) (file-exists? (path-join prod "dist/b/index.html"))) '(#t #f))
+    (test "only boolean true is a draft" (file-exists? (path-join prod "dist/c/index.html")) #t)
+    (build-site dev #t)
+    (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
+    (build-site always)
+    (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")

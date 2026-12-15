@@ -1,7 +1,7 @@
 ;; chezstro-jvb
 ;; An endpoint: rss.xml.ss -> /rss.xml. Returning SXML renders it as XML.
 (define posts
-  (sort-by 'date (get-collection "blog" (lambda (e) (not (entry-ref e 'draft)))) string>?))
+  (sort-by 'date (get-collection "blog") string>?))
 
 `(rss (@ (version "2.0"))
    (channel

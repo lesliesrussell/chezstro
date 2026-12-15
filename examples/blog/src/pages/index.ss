@@ -1,6 +1,6 @@
 ;; chezstro-jvb
 (define posts
-  (sort-by 'date (get-collection "blog" (lambda (e) (not (entry-ref e 'draft)))) string>?))
+  (sort-by 'date (get-collection "blog") string>?))
 
 `(Base (@ (title "Home"))
    (section (@ (class "hero"))
