@@ -409,13 +409,21 @@
                ;; chezstro-9ms: redirects -> meta-refresh pages
                (let ([base (config-ref 'base "/")] [site (config-ref 'site #f)] [built (reverse pages)])
                  (define (write-redirect! from to)
-                   (let* ([segs (path-split-segments from)]
+                   (let* ([segs (path-split-segments (percent-decode from))]   ; chezstro-xm6: real file names
                           [out-rel (cond [(null? segs) "index.html"]
                                          [(let ([l (car (last-pair segs))]) (or (string-suffix? ".html" l) (string-suffix? ".htm" l)))
                                           (string-join segs "/")]
                                          [(eq? fmt 'file) (string-append (string-join segs "/") ".html")]
                                          [else (string-append (string-join segs "/") "/index.html")])]
                           [external? (or (string-prefix? "http:" to) (string-prefix? "https:" to) (string-prefix? "//" to))]
+                          ;; chezstro-xm6: encode the path part, keep ?query / #hash
+                          [to (if external?
+                                  to
+                                  (let ([cut (let ([q (string-index to #\?)] [h (string-index to #\#)])
+                                               (cond [(and q h) (min q h)] [else (or q h)]))])
+                                    (if cut
+                                        (string-append (encode-path (substring to 0 cut)) (substring to cut (string-length to)))
+                                        (encode-path to))))]
                           [target (if external? to (if (string=? base "/") to (path-join base to)))]
                           [canonical (if (and site (not external?))
                                          (string-append (if (string-suffix? "/" site) (substring site 0 (- (string-length site) 1)) site) target)

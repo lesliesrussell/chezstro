@@ -103,13 +103,15 @@
         (let* ([segs (filter (lambda (s) (not (string=? s "")))
                              (map (lambda (seg)
                                     (cond
+                                      ;; chezstro-xm6: only captured values are encoded;
+                                      ;; the pattern's own text (? and #) is kept
                                       [(and (string-prefix? "[..." seg) (string-suffix? "]" seg))
-                                       (or (alist-ref params (substring seg 4 (- (string-length seg) 1))) "")]
+                                       (encode-path (or (alist-ref params (substring seg 4 (- (string-length seg) 1))) ""))]
                                       [(and (string-prefix? "[" seg) (string-suffix? "]" seg))
-                                       (or (alist-ref params (substring seg 1 (- (string-length seg) 1))) "")]
+                                       (encode-path (or (alist-ref params (substring seg 1 (- (string-length seg) 1))) ""))]
                                       [else seg]))
                                   (path-split-segments pattern)))]
-               [p (encode-path (string-append "/" (string-join segs "/")))])
+               [p (string-append "/" (string-join segs "/"))])
           (if (and (string-suffix? "/" pattern) (not (string=? p "/"))) (string-append p "/") p))))
 
   ;; For the dev/preview server: (values destination status) or (values #f #f).

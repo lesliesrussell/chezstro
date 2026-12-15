@@ -114,6 +114,17 @@
   (test "ids skip used suffixes" (md "# A\n# A\n# A-1") "<h1 id=\"a\">A</h1><h1 id=\"a-1\">A</h1><h1 id=\"a-1-1\">A-1</h1>")
   (test "inline tag starts paragraph" (md "<kbd>C</kbd> to *copy*") "<p><kbd>C</kbd> to <em>copy</em></p>")
   (test "comment block ends at -->" (md "<!-- c -->\n*para*") "<!-- c -->\n<p><em>para</em></p>")
+  ;; chezstro-xm6
+  (test "prose with ]: is not a definition" (md "[Update]: the API changed, see below.") "<p>[Update]: the API changed, see below.</p>")
+  (test "definition cannot interrupt a paragraph" (md "text\n[foo]: /x") "<p>text\n[foo]: /x</p>")
+  (test "footnote-style line kept" (md "[^1]: The note.") "<p>[^1]: The note.</p>")
+  (test "definition after heading" (md "# H\n[a]: /x\n\n[a]") "<h1 id=\"h\">H</h1><p><a href=\"/x\">a</a></p>")
+  (parameterize ([mdx-enabled? #t])
+    (test "::: inside a fence does not close a container"
+          (md ":::(aside)\n```md\n:::tip\nHi\n:::\n```\nafter\n:::\n\nout")
+          (string-append "<aside>" (sxml->html (code-block ":::tip\nHi\n:::\n" "md")) "<p>after</p></aside><p>out</p>")))
+  (test "yaml # inside quotes" (assoc "\"a # b\"" (map (lambda (p) (cons (cdr p) (car p))) (highlight-code "k: \"a # b\"" "yaml")))
+        '("\"a # b\"" . s))
   ;; chezstro-cda
   (test "full reference link" (md "see [docs][d]\n\n[d]: /docs \"The docs\"") "<p>see <a href=\"/docs\" title=\"The docs\">docs</a></p>")
   (test "collapsed + shortcut, case-insensitive" (md "[Foo][] and [foo]\n\n[FOO]: /f") "<p><a href=\"/f\">Foo</a> and <a href=\"/f\">foo</a></p>")
@@ -205,6 +216,7 @@
         "<div id=\"player\" data-chz-persist=\"player\">x</div>")
   (test "transition-persist with value" (render '(div (@ (transition-persist "p")))) "<div data-chz-persist=\"p\"></div>")
   (test-error "bad transition-name" (render '(h1 (@ (transition-name "a b")))) "letters, digits")
+  (test "island keeps transition-persist" (contains? (render '(island (@ (component "C") (client "only") (transition-persist "ctr")))) "data-chz-persist=\"ctr\"") #t)  ; chezstro-xm6
   (test-error "persist needs a key" (render '(div (@ (transition-persist)))) "needs a value")
   (test "self-named component terminates" (render '(nav (a "x"))) "<nav class=\"n\"><a>x</a></nav>")
   (test "props/children bound" (render '(Echo (@ (x "y")) (a) (b))) "<i>2y</i>")
@@ -353,6 +365,8 @@
     (test "find none" (call-with-values (lambda () (find-redirect rs "/zzz")) list) '(#f #f)))
   (test "encoded captures" (fill-pattern "/[...p]" '(("p" . "\\evil.com/a b/\"é"))) "/%5Cevil.com/a%20b/%22%C3%A9")
   (test "existing escapes kept" (encode-path "/a%20b") "/a%20b")
+  (test "pattern ? and # kept" (fill-pattern "/docs?tab=1" '()) "/docs?tab=1")
+  (test "captures still encoded with query" (fill-pattern "/x/[s]/?q=1" '(("s" . "a b"))) "/x/a%20b/?q=1")
   (test-error "javascript: destination rejected" (parse-redirects '(("/a" . "javascript:alert(1)"))) "/path or an http(s)")
   (test-error "protocol-relative rejected" (parse-redirects '(("/a" . "//evil.com"))) "/path or an http(s)")
   (test-error "304 rejected" (parse-redirects '(("/a" . ((destination . "/b") (status . 304))))) "3xx")
@@ -699,7 +713,7 @@
                      (a (@ (href \"#top-sec\")) \"ok\") (a (@ (href \"/docs/old\")) \"ok redirect\")
                      (a (@ (href \"https://ex.com/docs/a/\")) \"ok abs\") (a (@ (href \"https://other.com/x\")) \"external\")
                      (a (@ (href \"mailto:a@b.c\")) \"m\") (img (@ (src \"/docs/logo.png\") (alt \"\")))
-                     (a (@ (href \"/docs/missing/\")) \"broken\") (a (@ (href \"/a/\")) \"missing base\")
+                     (a (@ (href \"/docs/missing/\")) \"broken\") (a (@ (href \"/a/\")) \"outside base: skipped\")
                      (a (@ (href \"/docs/a/#nope\")) \"bad anchor\") (img (@ (src \"/docs/logo.png\")))
                      (img (@ (srcset \"/docs/logo.png 1x, /docs/gone.png 2x\") (alt \"x\")))))")
                   ("src/pages/a.ss" . "'(html (body (h2 (@ (id \"sec\"))) (a (@ (href \"../\")) \"up\") (a (@ (href \"../a/\")) \"self\")))")))])
@@ -708,11 +722,29 @@
             (map (lambda (p) (list (problem-file p) (problem-message p))) problems)
             '(("index.html" "duplicate id \"dup\"")
               ("index.html" "broken link /docs/missing/")
-              ("index.html" "broken link /a/")
               ("index.html" "link /docs/a/#nope: no id \"nope\" on /a/")
               ("index.html" "<img src=\"/docs/logo.png\"> has no alt attribute")
               ("index.html" "broken link /docs/gone.png")))
       (test "check leaves no output" (list (file-exists? (path-join root "dist")) (file-exists? (path-join root ".chezstro-cache/check"))) '(#f #f))))
+  ;; chezstro-xm6
+  (let ([root (make-project "check-keep" '(("src/pages/index.ss" . "\"x\"")
+                                           (".chezstro-cache/check/notes.txt" . "important")))])
+    (test-error "check refuses unmarked scratch" (check-site root) "not created by chezstro")
+    (test "and leaves it alone" (read-file-string (path-join root ".chezstro-cache/check/notes.txt")) "important"))
+  (let ([root (make-project "check-more"
+                '(("chezstro.config.ss" . "((redirects . ((\"/old\" . \"/gone/\") (\"/q\" . \"/?tab=1\"))))")
+                  ("public/a.jpg" . "x")
+                  ("src/pages/index.ss" . "'(img (@ (alt \"\") (srcset \"https://cdn.x/w_1,h_1/a.jpg 1x, /a.jpg 2x,/nope.jpg 3x\")))")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "srcset commas + redirect destinations"
+            (map problem-message problems)
+            '("broken link /nope.jpg" "broken link /gone/"))))
+  (let ([root (make-project "redir-utf8"
+                '(("chezstro.config.ss" . "((redirects . ((\"/old/[s]\" . \"/p/[s]/\"))))")
+                  ("src/pages/p/[s].ss" . "(define (get-static-paths) (list (static-path '((s . \"café\")))))\n\"p\"")))])
+    (build-site root)
+    (test "dynamic redirect file uses decoded path" (file-exists? (path-join root "dist/old/café/index.html")) #t)
+    (test "redirect target encoded" (contains? (read-file-string (path-join root "dist/old/café/index.html")) "/p/caf%C3%A9/") #t))
   (test-error "check surfaces schema errors"
     (check-site (make-project "check-schema"
                   '(("src/content/config.ss" . "(define-collection \"n\" (title string))")

@@ -57,25 +57,50 @@
            (let ([close (string-contains t "]:")])
              (and close (> close 1)
                   (not (string-index (substring t 1 close) #\]))
+                  (not (char=? (string-ref t 1) #\^))   ; chezstro-xm6: footnotes are not links
                   (let* ([label (substring t 1 close)]
                          [rest (string-trim (substring t (+ close 2) (string-length t)))])
+                    ;; chezstro-xm6: the destination (and optional title) must be
+                    ;; the whole rest of the line
                     (and (not (string=? rest ""))
-                         (let-values ([(href title end) (parse-link-dest (string-append "(" rest ")") 0)])
-                           (and href (list (normalize-label label) (unescape-link href) title))))))))))
+                         (let* ([wrapped (string-append "(" rest ")")]
+                                [n (string-length wrapped)])
+                           (let-values ([(href title end) (parse-link-dest wrapped 0)])
+                             (and href (= end n)
+                                  ;; anything after the destination must be a quoted title
+                                  (let* ([after (if (string-prefix? "<" rest)
+                                                    (let ([gt (string-index rest #\>)]) (if gt (substring rest (+ gt 1) (string-length rest)) ""))
+                                                    (let ([sp (let f ([j 0]) (cond [(>= j (string-length rest)) #f]
+                                                                                   [(char-whitespace? (string-ref rest j)) j]
+                                                                                   [else (f (+ j 1))]))])
+                                                      (if sp (substring rest sp (string-length rest)) "")))]
+                                         [after (string-trim after)])
+                                    (or (string=? after "")
+                                        (and title (>= (string-length after) 2)
+                                             (let ([o (string-ref after 0)] [c (string-ref after (- (string-length after) 1))])
+                                               (or (and (char=? o #\") (char=? c #\"))
+                                                   (and (char=? o #\') (char=? c #\'))
+                                                   (and (char=? o #\() (char=? c #\))))))))
+                                  (list (normalize-label label) (unescape-link href) title)))))))))))
 
   ;; Remove definitions (outside fenced code) and record them.
+  ;; chezstro-xm6: a definition cannot interrupt a paragraph: it must follow
+  ;; a blank line, the start, another definition, or a heading/rule line.
   (define (collect-link-definitions lines)
-    (let loop ([ls lines] [fence #f] [acc '()])
+    (let loop ([ls lines] [fence #f] [acc '()] [may-start? #t])
       (cond
         [(null? ls) (reverse acc)]
-        [fence (loop (cdr ls) (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence) (cons (car ls) acc))]
-        [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (cadr f) (caddr f)) (cons (car ls) acc)))]
-        [(link-definition (car ls))
+        [fence (loop (cdr ls) (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence) (cons (car ls) acc) #f)]
+        [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (cadr f) (caddr f)) (cons (car ls) acc) #f))]
+        [(and may-start? (link-definition (car ls)))
          => (lambda (d)
               (unless (hashtable-ref (link-refs) (car d) #f)   ; first definition wins
                 (hashtable-set! (link-refs) (car d) (cons (cadr d) (caddr d))))
-              (loop (cdr ls) #f acc))]
-        [else (loop (cdr ls) #f (cons (car ls) acc))])))
+              (loop (cdr ls) #f acc #t))]
+        [else
+         (let ([l (car ls)])
+           (loop (cdr ls) #f (cons l acc)
+                 (or (blank? l) (and (atx-heading l) #t) (and (setext-underline l) #t))))])))
 
   (define (setext-underline line)
     (let ([t (string-trim line)])
@@ -357,9 +382,15 @@
                 [head (guard (c [#t (mdx-fail "bad container opener: ~a" t)]) (read p))])
            (unless (and (pair? head) (symbol? (car head)))
              (mdx-fail "container opener must be an element like :::(Callout (@ (type \"tip\"))): ~a" t))
-           (let collect ([ls (cdr lines)] [body '()] [depth 0])
+           ;; chezstro-xm6: ::: inside fenced code does not count
+           (let collect ([ls (cdr lines)] [body '()] [depth 0] [fence #f])
              (cond
                [(null? ls) (mdx-fail "container ~a is never closed with :::" t)]
+               [fence
+                (collect (cdr ls) (cons (car ls) body) depth
+                         (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence))]
+               [(fence-start (car ls))
+                => (lambda (f) (collect (cdr ls) (cons (car ls) body) depth (cons (cadr f) (caddr f))))]
                [(and (container-close? (car ls)) (= depth 0))
                 (let ([node (append (mdx-value head) (parse-blocks (reverse body)))])
                   (loop (cdr ls) (cons node acc)))]
@@ -367,7 +398,8 @@
                 (collect (cdr ls) (cons (car ls) body)
                          (cond [(string-prefix? ":::(" (string-trim-left (car ls))) (+ depth 1)]
                                [(container-close? (car ls)) (- depth 1)]
-                               [else depth]))])))]
+                               [else depth])
+                         #f)])))]
         [(let-values ([(d rest) (mdx-block-expr lines)]) (and d (cons d rest)))
          => (lambda (r) (loop (cdr r) (cons (mdx-value (car r)) acc)))]
         [(fence-start (car lines))

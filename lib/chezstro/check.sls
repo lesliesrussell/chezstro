@@ -78,16 +78,6 @@
 
   ;; ------------------------------------------------------------ URLs
 
-  (define (percent-decode s)
-    (let ([n (string-length s)])
-      (let loop ([i 0] [bytes '()])
-        (cond
-          [(>= i n) (guard (c [#t s]) (utf8->string (u8-list->bytevector (reverse bytes))))]
-          [(and (char=? (string-ref s i) #\%) (< (+ i 2) n)
-                (string->number (substring s (+ i 1) (+ i 3)) 16))
-           => (lambda (b) (loop (+ i 3) (cons b bytes)))]
-          [else (loop (+ i 1) (append (reverse (bytevector->u8-list (string->utf8 (string (string-ref s i))))) bytes))]))))
-
   (define (has-scheme? u)
     (let loop ([i 0])
       (and (< i (string-length u))
@@ -159,6 +149,8 @@
            [ids-of (make-hashtable string-hash string=?)]
            [base (strip-trailing-slash (if (string? base) base "/"))]
            [problems '()])
+      (define (under-base? path)
+        (or (string=? base "/") (string=? path base) (string-prefix? (string-append base "/") path)))
       (define (problem! file fmt . args) (set! problems (cons (make-problem file (apply format fmt args)) problems)))
       ;; url path (with base) -> output-relative file, or #f
       (define (resolve path)
@@ -201,7 +193,7 @@
                   (for-each
                     (lambda (u)
                       (let-values ([(path frag) (internal-target page-url u site)])
-                        (when path
+                        (when (and path (under-base? path))   ; chezstro-xm6: other paths are not ours
                           (let ([target (resolve path)])
                             (cond
                               [(not target) (problem! f "broken link ~a" u)]
@@ -210,7 +202,8 @@
                                     (not (hashtable-ref (hashtable-ref ids-of target #f) frag #f)))
                                (problem! f "link ~a: no id \"~a\" on ~a" u frag (file->url target))])))))
                     (link-values tag attrs))))
-              (if refresh? '() (hashtable-ref tags-of f '())))))
+              ;; chezstro-xm6: redirect pages are checked too (their link is the destination)
+              (begin refresh? (hashtable-ref tags-of f '())))))
         html-files)
       (reverse problems)))
 
@@ -220,13 +213,26 @@
   ;; URL-valued attributes worth checking for a tag.
   (define (link-values tag attrs)
     (define (get k) (let ([v (alist-ref attrs k)]) (if v (list v) '())))
+    ;; chezstro-xm6: HTML srcset grammar: a URL runs to whitespace (it may
+    ;; contain commas); its descriptor runs to the next comma.
     (define (srcset k)
       (let ([v (alist-ref attrs k)])
-        (if v
-            (filter (lambda (s) (not (string=? s "")))
-                    (map (lambda (c) (let* ([c (string-trim c)] [sp (string-index c #\space)]) (if sp (substring c 0 sp) c)))
-                         (string-split v #\,)))
-            '())))
+        (if (not v)
+            '()
+            (let ([n (string-length v)])
+              (let loop ([i 0] [acc '()])
+                (let skip ([i i])
+                  (cond
+                    [(>= i n) (reverse acc)]
+                    [(or (char-whitespace? (string-ref v i)) (char=? (string-ref v i) #\,)) (skip (+ i 1))]
+                    [else
+                     (let* ([e (let f ([j i]) (if (and (< j n) (not (char-whitespace? (string-ref v j)))) (f (+ j 1)) j))]
+                            [url (let ([u (substring v i e)])
+                                   (if (string-suffix? "," u) (substring u 0 (- (string-length u) 1)) u))]
+                            [next (if (string-suffix? "," (substring v i e))
+                                      e
+                                      (let f ([j e]) (cond [(>= j n) n] [(char=? (string-ref v j) #\,) (+ j 1)] [else (f (+ j 1))])))])
+                       (loop next (cons url acc)))])))))))
     (case tag
       [(a area) (get 'href)]
       [(link) (if (member (alist-ref attrs 'rel "") '("canonical" "alternate" "preconnect" "dns-prefetch")) '() (get 'href))]
@@ -248,4 +254,5 @@
                  [site (alist-ref config 'site #f)])
             (values (check-output-dir scratch base (and (string? site) site))
                     (length (build-result-pages r)))))
-        (lambda () (when (file-directory? scratch) (remove-tree scratch)))))))
+        ;; chezstro-xm6: only delete what a build created (marker present)
+        (lambda () (when (file-exists? (path-join scratch ".chezstro-output")) (remove-tree scratch)))))))

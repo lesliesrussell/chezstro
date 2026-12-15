@@ -8,7 +8,8 @@
           path-join path-split-segments mkdir-p directory-walk
           read-file-string write-file-string read-file-bytes write-file-bytes
           copy-file copy-directory remove-tree file-mtime
-          alist-ref alist-ref* condition->string slugify)
+          alist-ref alist-ref* condition->string slugify
+          percent-decode)  ; chezstro-xm6
   (import (chezscheme))
 
   (define (string-prefix? pre s)
@@ -191,4 +192,15 @@
         (if (condition? c)
             (display-condition c p)
             (begin (display "non-condition raised: " p) (write c p))))))
+    ;; chezstro-xm6: "%C3%A9" -> "é" (invalid UTF-8 leaves s unchanged)
+  (define (percent-decode s)
+    (let* ([n (string-length s)]
+           [hex (lambda (c) (let ([v (char->integer (char-downcase c))])
+                              (cond [(<= 48 v 57) (- v 48)] [(<= 97 v 102) (- v 87)] [else #f])))])
+      (let loop ([i 0] [bytes '()])
+        (cond
+          [(>= i n) (guard (c [#t s]) (utf8->string (u8-list->bytevector (reverse bytes))))]
+          [(and (char=? (string-ref s i) #\%) (< (+ i 2) n) (hex (string-ref s (+ i 1))) (hex (string-ref s (+ i 2))))
+           (loop (+ i 3) (cons (+ (* 16 (hex (string-ref s (+ i 1)))) (hex (string-ref s (+ i 2)))) bytes))]
+          [else (loop (+ i 1) (append (reverse (bytevector->u8-list (string->utf8 (string (string-ref s i))))) bytes))]))))
   )

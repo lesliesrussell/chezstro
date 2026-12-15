@@ -464,7 +464,12 @@
   (define (yaml-value v emit!)
     (let* ([body (string-trim-left v)]
            [lead (substring v 0 (- (string-length v) (string-length body)))]
-           [cmt (string-contains body " #")]
+           ;; chezstro-xm6: a # inside a quoted value is not a comment
+           [cmt (let* ([q (and (> (string-length body) 0) (memv (string-ref body 0) '(#\" #\')) (string-ref body 0))]
+                       [qend (and q (string-index-from body q 1))]
+                       [from (if qend (+ qend 1) 0)]
+                       [c (string-contains (substring body from (string-length body)) " #")])
+                  (and c (+ c from)))]
            [val (if cmt (substring body 0 cmt) body)]
            [rest (if cmt (substring body cmt (string-length body)) "")]
            [core (string-trim val)])

@@ -222,7 +222,10 @@
       `(chez-island (@ (component ,name)
                        (client ,client)
                        ,@(if media `((media ,media)) '())
-                       (props ,(if (null? island-props) "{}" (json->string island-props))))
+                       (props ,(if (null? island-props) "{}" (json->string island-props)))
+                       ;; chezstro-xm6: transition-name / transition-persist on islands
+                       ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))
+                                                   (sxml-attrs node))))
          ,@(cond
              [(string=? client "only") '()]
              [(pair? (sxml-children node)) (expand-children (sxml-children node))]

@@ -11,6 +11,7 @@
   ;; works under any base path) and calling its default export (el, props).
   (define islands-runtime-js "// chezstro island runtime
 const style = document.createElement('style');
+style.setAttribute('data-chz-runtime', '');  // chezstro-xm6: the router keeps it
 style.textContent = 'chez-island{display:contents}';
 document.head.appendChild(style);
 
@@ -75,6 +76,9 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
 // hover prefetch and persistent elements. Opt-in per layout.
 const cache = new Map();
 let current = location.pathname + location.search;
+// Head nodes that came from server HTML; others (added by scripts, e.g. the
+// island runtime's style) are never removed.
+const managed = new WeakSet([...document.head.children].filter((el) => !el.hasAttribute('data-chz-runtime')));
 
 const eligible = (a) => {
   if (!a || !a.href || a.hasAttribute('download') || a.hasAttribute('data-chz-reload')) return null;
@@ -110,38 +114,50 @@ const syncHead = (doc) => {
   const keep = new Set();
   const existing = new Map();
   for (const el of document.head.children) existing.set(el.outerHTML, el);
+  let anchor = null; // keep the new page's order among managed nodes
   for (const el of [...doc.head.children]) {
     const found = existing.get(el.outerHTML);
-    if (found) { keep.add(found); continue; }
+    if (found && managed.has(found)) { keep.add(found); anchor = found; continue; }
     const node = el.tagName === 'SCRIPT' ? recreate(el) : el.cloneNode(true);
-    document.head.appendChild(node);
+    if (anchor) anchor.after(node); else document.head.prepend(node);
+    managed.add(node);
     keep.add(node);
+    anchor = node;
   }
-  for (const el of [...document.head.children]) if (!keep.has(el)) el.remove();
+  for (const el of [...document.head.children]) if (managed.has(el) && !keep.has(el)) el.remove();
 };
 
 const swap = (doc, url, push) => {
+  const carried = [];
   for (const el of document.querySelectorAll('[data-chz-persist]')) {
     const twin = doc.querySelector(`[data-chz-persist=\"${CSS.escape(el.getAttribute('data-chz-persist'))}\"]`);
-    if (twin) twin.replaceWith(el);
+    if (twin) { twin.replaceWith(el); carried.push(el); }
   }
   document.title = doc.title;
   syncHead(doc);
   document.body.replaceWith(document.adoptNode(doc.body));
-  for (const old of document.body.querySelectorAll('script')) old.replaceWith(recreate(old));
+  // scripts in persisted elements already ran; do not run them again
+  for (const old of document.body.querySelectorAll('script')) {
+    if (!carried.some((el) => el.contains(old))) old.replaceWith(recreate(old));
+  }
   if (push) history.pushState({ chz: true }, '', url);
   current = url.pathname + url.search;
   if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
   else if (push) scrollTo(0, 0);
 };
 
+let navSeq = 0;
 const navigate = async (url, push) => {
   document.dispatchEvent(new CustomEvent('chezstro:before-navigate', { detail: { url } }));
   let page;
+  const seq = ++navSeq; // a newer navigation wins
   try { page = await load(url); } catch { location.href = url.href; return; }
+  if (seq !== navSeq) return;
   if (!page.ok) cache.delete(url.pathname + url.search); // do not keep error pages
   const doc = new DOMParser().parseFromString(page.html, 'text/html');
-  if (!doc.querySelector('meta[name=\"chezstro-router\"]')) { location.href = page.url.href; return; }
+  if (!doc.querySelector('meta[name=\"chezstro-router\"]')) {
+    const full = new URL(page.url.href); full.hash = url.hash; location.href = full.href; return;
+  }
   const finalUrl = new URL(page.url.href); finalUrl.hash = url.hash;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (document.startViewTransition && !reduce) {
@@ -157,7 +173,8 @@ document.addEventListener('click', (e) => {
   const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
   const url = eligible(a);
   if (!url) return;
-  if (url.pathname + url.search === current && url.hash) return; // in-page anchor
+  // in-page anchors, including a bare href=\"#\"
+  if (url.pathname + url.search === current && (url.hash || a.getAttribute('href').trim().startsWith('#'))) return;
   e.preventDefault();
   navigate(url, true);
 });
