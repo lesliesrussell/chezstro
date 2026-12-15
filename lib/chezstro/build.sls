@@ -29,6 +29,7 @@
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
+          (chezstro deploy)  ; chezstro-r4d.5
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json))  ; chezstro-apz: json
 
@@ -661,6 +662,18 @@
                              framework-adapters))
                  (when (or router-used? (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js)))
+               ;; chezstro-r4d.5: host config for static deploys
+               (let ([targets (deploy-targets (config-ref 'deploy #f))])
+                 (when (pair? targets)
+                   (when (pair? (project-on-demand project))
+                     (fail "deploy ~a serves files only, but ~a render on demand; deploy with chezstro serve instead"
+                           (string-join (map symbol->string targets) ", ")
+                           (string-join (map (lambda (r) (string-append "src/pages/" (route-file r))) (project-on-demand project)) ", ")))
+                   (for-each (lambda (f) (write-file-string (path-join out-dir (car f)) (cdr f)))
+                             (deploy-files targets (parse-redirects (config-ref 'redirects '())) (config-ref 'base "/") fmt
+                                           (lambda (name)
+                                             (let ([f (path-join out-dir name)])
+                                               (and (file-exists? f) (read-file-string f))))))))
                ;; chezstro-x8u: build-done hooks (the sitemap is one)
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))

@@ -198,6 +198,29 @@ Pages get the import map as the first element of `<head>`. The adapters are
 arrive as the component's props. Every `client` directive works; an empty
 `visible` island hydrates when its position scrolls into view.
 
+### Deploying
+
+`chezstro build` writes plain files, so `dist/` can go to any static host.
+To write a host's configuration as well, name it in the config:
+
+```scheme
+(deploy . netlify)              ; or cloudflare, vercel, or a list: (netlify vercel)
+```
+
+| Target | Files in `dist/` |
+|---|---|
+| `netlify` | `_redirects` (rules end in `!`, so they win over the meta-refresh pages), `_headers` |
+| `cloudflare` | `_redirects`, `_headers` (Cloudflare Pages) |
+| `vercel` | `vercel.json`: `redirects`, `headers`, and `trailingSlash` (or `cleanUrls` with `(format . file)`) |
+
+Redirects come from the `redirects` config. `[param]` becomes `:param`, and
+`[...rest]` becomes `*`/`:splat` (or `:rest*` on Vercel). They are prefixed
+with `base`, and each source is listed with and without a trailing slash.
+Every target marks `_assets/*` immutable. A `_redirects` or `_headers` of
+your own in `public/` is kept, and your rules go first. A `public/vercel.json`
+is an error, because chezstro writes its own. On-demand pages need
+`chezstro serve`, so a build that has them fails with `deploy` set.
+
 ### On-demand rendering (SSR)
 
 Pages are prerendered by default. To render a page or endpoint for every
@@ -483,6 +506,8 @@ and its intrinsic size.
 | `lib/chezstro/components.sls` | component registry, slots, island expansion, style hoisting |
 | `lib/chezstro/css.sls` | CSS selector scoping |
 | `lib/chezstro/redirects.sls` | redirect config, pattern matching, redirect pages |
+| `lib/chezstro/deploy.sls` | `_redirects`, `_headers` and `vercel.json` for static hosts |
+| `lib/chezstro/scaffold.sls` | `chezstro new` templates and `chezstro add` config edits |
 | `lib/chezstro/highlight.sls` | build-time syntax highlighting and themes |
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |

@@ -5,7 +5,7 @@
         (chezstro frontmatter) (chezstro router) (chezstro components)
         (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
         (chezstro integrations) (chezstro request)
-        (chezstro scaffold))  ; chezstro-r4d.2
+        (chezstro scaffold) (chezstro deploy))  ; chezstro-r4d.2, chezstro-r4d.5
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -924,6 +924,39 @@
   (test "under a base" (static-cache-control "/docs/" "/docs/_assets/a.webp") "public, max-age=31536000, immutable")
   (test "pages revalidate" (static-cache-control "/" "/about/") "public, max-age=0, must-revalidate")
   (test "not a prefix match" (static-cache-control "/" "/x/_assets/a.webp") "public, max-age=0, must-revalidate"))
+
+;; ------------------------------------------------------------ deploy
+;; chezstro-r4d.5
+(group "deploy"
+  (test "targets" (map deploy-targets '(#f netlify "vercel" (cloudflare "vercel"))) '(() (netlify) (vercel) (cloudflare vercel)))
+  (test-error "unknown target" (deploy-targets 'heroku) "unknown deploy target")
+  (test "netlify params" (host-pattern "/blog/[slug]/" 'netlify #t) "/blog/:slug/")
+  (test "netlify splat" (list (host-pattern "/a/[...r]" 'netlify #t) (host-pattern "/b/[...r]" 'netlify #f)) '("/a/*" "/b/:splat"))
+  (test "vercel splat" (host-pattern "/a/[...r]" 'vercel #t) "/a/:r*")
+  (test "literal encoded, query kept" (host-pattern "/caf\x00e9; x/?q=a b#h" 'netlify #f) "/caf%C3%A9%20x/?q=a b#h")
+  (test "external kept" (host-pattern "https://x.dev/[a]" 'netlify #f) "https://x.dev/[a]")
+  (let* ([rs (parse-redirects '(("/old" . "/new/") ("/p/[s]" . ((destination . "/q/[s]") (status . 308)))))]
+         [none (lambda (name) #f)]
+         [files (deploy-files '(netlify) rs "/docs/" 'directory none)])
+    (test "netlify files" (map car files) '("_redirects" "_headers"))
+    (test "forced, base-prefixed, both slash forms"
+          (cdr (assoc "_redirects" files))
+          "# chezstro: generated from the redirects in chezstro.config.ss\n/docs/old /docs/new/ 301!\n/docs/old/ /docs/new/ 301!\n/docs/p/:s /docs/q/:s 308!\n/docs/p/:s/ /docs/q/:s 308!\n")
+    (test "headers under base" (and (string-contains (cdr (assoc "_headers" files)) "/docs/_assets/*\n  Cache-Control: public, max-age=31536000, immutable") #t) #t)
+    (test "cloudflare is not forced"
+          (and (string-contains (cdr (assoc "_redirects" (deploy-files '(cloudflare) rs "/" 'directory none))) "/old /new/ 301\n") #t) #t)
+    (test "user rules first"
+          (substring (cdr (assoc "_redirects" (deploy-files '(netlify) rs "/" 'directory (lambda (n) (and (string=? n "_redirects") "/mine /x 302"))))) 0 12)
+          "/mine /x 302")
+    (test "vercel" (cdr (assoc "vercel.json" (deploy-files '(vercel) (list (car rs)) "/" 'file none)))
+          "{\"redirects\":[{\"source\":\"/old\",\"destination\":\"/new/\",\"statusCode\":301},{\"source\":\"/old/\",\"destination\":\"/new/\",\"statusCode\":301}],\"headers\":[{\"source\":\"/_assets/(.*)\",\"headers\":[{\"key\":\"Cache-Control\",\"value\":\"public, max-age=31536000, immutable\"}]}],\"cleanUrls\":true}\n")
+    (test-error "vercel.json in public" (deploy-files '(vercel) rs "/" 'directory (lambda (n) "{}")) "public/vercel.json exists")
+    (test-error "one _redirects" (deploy-files '(netlify cloudflare) rs "/" 'directory none) "deploy to one of them"))
+  (test-error "on-demand pages can't deploy statically"
+    (build-site (make-project "deploy-ssr" '(("chezstro.config.ss" . "((deploy . netlify))") ("src/pages/x.ss" . "(define prerender #f) \"x\""))))
+    "serves files only")
+  (let ([r (build-site (make-project "deploy-ok" '(("chezstro.config.ss" . "((deploy . (netlify vercel)) (redirects . ((\"/a\" . \"/\"))))") ("src/pages/index.ss" . "\"x\""))))])
+    (test "written to dist" (map (lambda (f) (file-exists? (path-join (build-result-out-dir r) f))) '("_redirects" "_headers" "vercel.json")) '(#t #t #t))))
 
 ;; ------------------------------------------------------------ templates
 ;; chezstro-r4d.1
