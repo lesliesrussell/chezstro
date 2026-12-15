@@ -43,10 +43,22 @@
          (with-syntax ([(spec ...) (map field-spec #'(field ...))])
            #'(register-collection! 'name (list spec ...)))])))
 
+  ;; "YYYY-MM-DD", optionally followed by a time ("T..." or " ...").
   (define (date-string? v)
     (and (string? v) (>= (string-length v) 10)
          (for-all (lambda (i) (char-numeric? (string-ref v i))) '(0 1 2 3 5 6 8 9))
-         (char=? (string-ref v 4) #\-) (char=? (string-ref v 7) #\-)))
+         (char=? (string-ref v 4) #\-) (char=? (string-ref v 7) #\-)
+         (or (= (string-length v) 10) (memv (string-ref v 10) '(#\T #\space)))
+         (let ([y (string->number (substring v 0 4))]
+               [m (string->number (substring v 5 7))]
+               [d (string->number (substring v 8 10))])
+           (and (<= 1 m 12) (<= 1 d (days-in-month y m))))))
+
+  (define (days-in-month y m)
+    (case m
+      [(2) (if (and (= 0 (mod y 4)) (or (not (= 0 (mod y 100))) (= 0 (mod y 400)))) 29 28)]
+      [(4 6 9 11) 30]
+      [else 31]))
 
   (define (type-ok? type v)
     (cond

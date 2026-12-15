@@ -40,12 +40,15 @@
 
   (define heading-ids (make-parameter #f))
 
+  ;; base, base-1, base-2, ... skipping any id already used in the document.
   (define (unique-id base)
     (let* ([table (heading-ids)]
-           [base (if (string=? base "") "section" base)]
-           [n (hashtable-ref table base 0)])
-      (hashtable-set! table base (+ n 1))
-      (if (= n 0) base (string-append base "-" (number->string n)))))
+           [base (if (string=? base "") "section" base)])
+      (let loop ([n 0])
+        (let ([id (if (= n 0) base (string-append base "-" (number->string n)))])
+          (if (hashtable-ref table id #f)
+              (loop (+ n 1))
+              (begin (hashtable-set! table id #t) id))))))
 
   ;; ============================================================ blocks
 
@@ -140,24 +143,43 @@
                     [else #f]))]
                [else #f])))))
 
-  (define (html-block-start? line)
-    (let ([s (string-trim-left line)])
+  (define block-tags
+    '("address" "article" "aside" "base" "blockquote" "body" "caption" "center" "col"
+      "colgroup" "dd" "details" "dialog" "dir" "div" "dl" "dt" "fieldset" "figcaption"
+      "figure" "footer" "form" "frame" "frameset" "h1" "h2" "h3" "h4" "h5" "h6" "head"
+      "header" "hr" "html" "iframe" "legend" "li" "link" "main" "menu" "menuitem" "nav"
+      "noframes" "ol" "optgroup" "option" "p" "param" "pre" "script" "search" "section"
+      "style" "summary" "table" "tbody" "td" "template" "textarea" "tfoot" "th" "thead"
+      "title" "tr" "track" "ul"))
+
+  ;; Kind of HTML block a line starts: 'comment (ends at -->), 'block (ends at
+  ;; a blank line), 'lone (a line holding only one tag; cannot interrupt a
+  ;; paragraph), or #f. Lines starting with inline HTML stay paragraphs.
+  (define (html-block-kind line)
+    (let ([s (string-trim line)])
       (and (< (leading-spaces line) 4)
            (>= (string-length s) 2)
            (char=? (string-ref s 0) #\<)
-           (let ([c (string-ref s 1)])
-             (or (char=? c #\!) (char=? c #\?)
-                 ;; <tag or </tag followed by space, >, / or end of line
-                 ;; (so autolinks like <https://x> stay inline)
-                 (let* ([start (if (char=? c #\/) 2 1)]
-                        [n (string-length s)])
-                   (and (< start n) (char-alphabetic? (string-ref s start))
-                        (let loop ([j (+ start 1)])
-                          (cond [(>= j n) #t]
-                                [(or (char-alphabetic? (string-ref s j)) (char-numeric? (string-ref s j))
-                                     (char=? (string-ref s j) #\-))
-                                 (loop (+ j 1))]
-                                [else (and (memv (string-ref s j) '(#\space #\> #\/ #\tab)) #t)])))))))))
+           (cond
+             [(string-prefix? "<!--" s) 'comment]
+             [(memv (string-ref s 1) '(#\! #\?)) 'block]
+             [else
+              (let* ([start (if (char=? (string-ref s 1) #\/) 2 1)]
+                     [n (string-length s)]
+                     [end (let loop ([j start])
+                            (if (and (< j n) (or (char-alphabetic? (string-ref s j)) (char-numeric? (string-ref s j))
+                                                 (char=? (string-ref s j) #\-)))
+                                (loop (+ j 1)) j))]
+                     [name (string-downcase (substring s start end))])
+                (cond
+                  [(or (= end start) (not (char-alphabetic? (string-ref s start)))) #f]
+                  [(and (< end n) (not (memv (string-ref s end) '(#\space #\> #\/ #\tab)))) #f]
+                  [(member name block-tags) 'block]
+                  [(eqv? (scan-inline-tag s 0) n) 'lone]
+                  [else #f]))]))))
+
+  (define (html-block-start? line)
+    (let ([k (html-block-kind line)]) (and k (not (eq? k 'lone)))))
 
   (define (table-delimiter-row? line)
     (let ([s (string-trim line)])
@@ -239,11 +261,15 @@
                (collect (cdr ls) (cons (drop-spaces (car ls) 4) body))
                (let* ([body (let trim ([b body]) (if (and (pair? b) (blank? (car b))) (trim (cdr b)) b))])
                  (loop ls (cons `(pre (code ,(string-append (string-join (reverse body) "\n") "\n"))) acc)))))]
-        [(html-block-start? (car lines))
-         (let collect ([ls lines] [body '()])
-           (if (and (pair? ls) (not (blank? (car ls))))
-               (collect (cdr ls) (cons (car ls) body))
-               (loop ls (cons `(*raw* ,(string-append (string-join (reverse body) "\n") "\n")) acc))))]
+        [(html-block-kind (car lines))
+         => (lambda (kind)
+              (let collect ([ls lines] [body '()])
+                (cond
+                  [(and (eq? kind 'comment) (pair? ls) (string-contains (car ls) "-->"))
+                   (loop (cdr ls) (cons `(*raw* ,(string-append (string-join (reverse (cons (car ls) body)) "\n") "\n")) acc))]
+                  [(and (pair? ls) (or (eq? kind 'comment) (not (blank? (car ls)))))
+                   (collect (cdr ls) (cons (car ls) body))]
+                  [else (loop ls (cons `(*raw* ,(string-append (string-join (reverse body) "\n") "\n")) acc))])))]
         [(table-start? lines)
          (let* ([header (split-table-row (car lines))]
                 [aligns (map (lambda (cell)

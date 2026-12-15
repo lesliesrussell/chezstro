@@ -61,6 +61,8 @@
   (test "object" (json->string '((a . 1) (b . "x"))) "{\"a\":1,\"b\":\"x\"}")
   (test "array + literals" (json->string '(1 #t #f null)) "[1,true,false,null]")
   (test "escapes" (json->string "a\"b\n</script>") "\"a\\\"b\\n\\u003c/script\\u003e\"")
+  (test "string-headed lists are arrays" (json->string '(("a" "b") ("c" "d"))) "[[\"a\",\"b\"],[\"c\",\"d\"]]")
+  (test "non-finite -> null" (json->string (list +inf.0 +nan.0)) "[null,null]")
   (test "nested" (json->string '((xs . (1 2)) (o . ((k . "v"))))) "{\"xs\":[1,2],\"o\":{\"k\":\"v\"}}"))
 
 ;; ------------------------------------------------------------ frontmatter
@@ -78,6 +80,8 @@
   (let-values ([(fm body) (split-frontmatter "no frontmatter\n---\n")])
     (test "absent" fm '())
     (test "absent body" body "no frontmatter\n---\n"))
+  (test "quoted value with comment" (parse-scalar "\"Hello: world\" # c") "Hello: world")
+  (test "single-quoted with comment" (parse-scalar "'it''s' # c") "it's")
   (test "dates stay strings" (parse-scalar "2026-01-02") "2026-01-02")
   (test "list of maps" (parse-yaml "people:\n  - name: a\n    age: 1\n  - name: b\n") '((people ((name . "a") (age . 1)) ((name . "b"))))))
 
@@ -105,6 +109,9 @@
   (test "hr" (md "a\n\n***\n\nb") "<p>a</p><hr><p>b</p>")
   (test "html block" (md "<div class=\"x\">\n*raw*\n</div>") "<div class=\"x\">\n*raw*\n</div>\n")
   (test "table" (md "| a | b |\n|---|:-:|\n| 1 | 2 |") "<table><thead><tr><th>a</th><th style=\"text-align:center\">b</th></tr></thead><tbody><tr><td>1</td><td style=\"text-align:center\">2</td></tr></tbody></table>")
+  (test "ids skip used suffixes" (md "# A\n# A\n# A-1") "<h1 id=\"a\">A</h1><h1 id=\"a-1\">A</h1><h1 id=\"a-1-1\">A-1</h1>")
+  (test "inline tag starts paragraph" (md "<kbd>C</kbd> to *copy*") "<p><kbd>C</kbd> to <em>copy</em></p>")
+  (test "comment block ends at -->" (md "<!-- c -->\n*para*") "<!-- c -->\n<p><em>para</em></p>")
   (test "heading list" (markdown-headings (markdown->sxml "# T\n## A *b*\ntext\n### C"))
         '(((depth . 1) (slug . "t") (text . "T")) ((depth . 2) (slug . "a-b") (text . "A b")) ((depth . 3) (slug . "c") (text . "C")))))
 
@@ -128,6 +135,7 @@
   (test "underscore ignored" (file->route "_partial.ss") #f)
   (test "underscore dir ignored" (file->route "_lib/x.ss") #f)
   (test "other files ignored" (file->route "notes.txt") #f)
+  (test-error "params cannot escape" (out "blog/[slug].ss" '((slug . "../../x"))) "unsafe path")
   (test-error "missing param" (out "blog/[slug].ss" '()) "missing param slug"))
 
 ;; ------------------------------------------------------------ components
@@ -139,6 +147,10 @@
     `(Box (@ (title "inner")) (slot)))
   (define-component (Echo) `(i ,(length children) ,(prop-ref props 'x "none")))
   (define-component (Broken) (car '()))
+  (define-component (Icon) '(svg "I"))
+  (define-component (Shell) `(div (header (slot (@ (name "icon")))) (main (slot))))
+  (define-component (Fwd) `(Shell (slot (@ (name "icon") (slot "icon"))) (slot)))
+  (define-component (nav) `(nav (@ (class "n")) (slot)))
   (define (render x) (sxml->html (expand-sxml x)))
   (test "props + default + slot" (render '(Box (@ (title "T")) (p "body")))
         "<section class=\"plain\"><h2>T</h2><p>body</p><footer>default foot</footer></section>")
@@ -146,6 +158,11 @@
         "<section class=\"warn\"><h2>T</h2>x<footer><span>F</span></footer></section>")
   (test "slot forwarding" (render '(Wrap (b "deep")))
         "<section class=\"plain\"><h2>inner</h2><b>deep</b><footer>default foot</footer></section>")
+  (test "component fills named slot" (render '(Shell (Icon (@ (slot "icon"))) (p "b")))
+        "<div><header><svg>I</svg></header><main><p>b</p></main></div>")
+  (test "named slot forwarding" (render '(Fwd (Icon (@ (slot "icon"))) (p "b")))
+        "<div><header><svg>I</svg></header><main><p>b</p></main></div>")
+  (test "self-named component terminates" (render '(nav (a "x"))) "<nav class=\"n\"><a>x</a></nav>")
   (test "props/children bound" (render '(Echo (@ (x "y")) (a) (b))) "<i>2y</i>")
   (test "non-string props" (let ([v '(1 2 3)]) (render `(Echo (@ (x ,(length v)))))) "<i>03</i>")
   (parameterize ([page-islands (make-hashtable string-hash string=?)])
@@ -165,6 +182,8 @@
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
   (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
+  (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))
+  (test "base prefix is a whole segment" (resolve-request-path "examples/blog/dist" "/docsfoo/" "/docs") '(not-found . #f))
   (test "traversal" (resolve-request-path "examples/blog/dist" "/../../etc/passwd" "/") '(not-found . #f)))
 
 ;; ------------------------------------------------------------ builds
@@ -235,6 +254,30 @@
                   ("src/pages/index.ss" . "(format \"~a\" (map (lambda (e) (list (entry-id e) (entry-ref e 'n))) (get-collection \"posts\")))")))])
     (build-site root)
     (test "schema defaults + data entries" (read-file-string (path-join root "dist/index.html")) "((a 0) (b 5))"))
+  (test-error "schema: impossible date"
+    (build-site (make-project "baddate"
+                  '(("src/content/config.ss" . "(define-collection posts (date date))")
+                    ("src/content/posts/a.md" . "---\ndate: 2024-02-30\n---\n")
+                    ("src/pages/index.ss" . "(length (get-collection \"posts\"))"))))
+    "field `date` should be date")
+  (let ([root (make-project "scoped"
+                '(("src/layouts/Shell.ss" . "(define-component (Shell) '(b \"layout\"))")
+                  ("src/pages/a.ss" . "(define-component (Shell) '(i \"local\"))\n'(Shell)")
+                  ("src/pages/b.ss" . "'(Shell)")
+                  ("src/pages/c.ss" . "'(html (body (island (@ (component \"W\")))))")
+                  ("src/islands/W.js" . "export default () => {}")))])
+    (build-site root)
+    (test "page components are local" (read-file-string (path-join root "dist/b/index.html")) "<b>layout</b>")
+    (test "page component used locally" (read-file-string (path-join root "dist/a/index.html")) "<i>local</i>")
+    (test "doctype stays first without head"
+          (string-prefix? "<!DOCTYPE html><script" (read-file-string (path-join root "dist/c/index.html"))) #t))
+  (for-each
+    (lambda (dir)
+      (test-error (format "out-dir ~s refused" dir)
+        (build-site (make-project "unsafe2" `(("chezstro.config.ss" . ,(format "((out-dir . ~s))" dir)) ("src/pages/index.ss" . "\"x\""))))
+        "refusing to use out-dir"))
+    '("src/" "src/pages" "public/x" "./" "/tmp/x" ".git"))
+  (test "sources survive refused out-dir" (file-exists? (path-join tmp "unsafe2/src/pages/index.ss")) #t)
   (test-error "route collision"
     (build-site (make-project "collide"
                   '(("src/pages/a.ss" . "\"1\"") ("src/pages/a/index.ss" . "\"2\""))))

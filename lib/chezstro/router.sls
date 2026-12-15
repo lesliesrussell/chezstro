@@ -79,8 +79,15 @@
     (cond [(string? v) v] [(number? v) (number->string v)] [(symbol? v) (symbol->string v)]
           [(not v) ""] [else (format "~a" v)]))
 
-  ;; Concrete path segments for params (alist symbol -> value).
+  ;; Concrete path segments for params (alist symbol -> value). Params may
+  ;; not climb out of the output directory.
   (define (route-fill route params)
+    (let ([segs (route-fill* route params)])
+      (when (exists (lambda (s) (or (member s '("." "..")) (exists (lambda (c) (char<? c #\space)) (string->list s)))) segs)
+        (error 'router (format "~a: params ~s produce an unsafe path" (route-file route) params)))
+      segs))
+
+  (define (route-fill* route params)
     (filter (lambda (s) (not (string=? s "")))
             (apply append
                    (map (lambda (seg)

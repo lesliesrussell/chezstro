@@ -131,7 +131,8 @@
                      [(iso) (substring s 0 10)]
                      [(short) (format "~a ~a, ~a" (substring mn 0 3) d y)]
                      [(rfc822)
-                      (let ([wd (date-week-day (make-date 0 0 0 0 d m (string->number y) 0))])
-                        (format "~a, ~2,'0d ~a ~a 00:00:00 GMT" (vector-ref day-names wd) d (substring mn 0 3) y))]
+                      (guard (c [#t s]) ; impossible dates (Feb 30) stay as written
+                        (let ([wd (date-week-day (make-date 0 0 0 0 d m (string->number y) 0))])
+                          (format "~a, ~2,'0d ~a ~a 00:00:00 GMT" (vector-ref day-names wd) d (substring mn 0 3) y)))]
                      [else (format "~a ~a, ~a" mn d y)])))))]))
   )

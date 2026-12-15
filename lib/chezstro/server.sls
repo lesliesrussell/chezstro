@@ -80,16 +80,41 @@
                [n (c-send fd chunk (bytevector-length chunk) 0)])
           (when (> n 0) (loop (+ off n)))))))
 
-  ;; Read the request head (up to the blank line). #f on timeout/close.
+  ;; Read the request head (up to the blank line). #f on timeout/close or if
+  ;; the client takes longer than the per-connection deadline overall.
+  (define request-deadline-ms 2000)
+  (define max-head-bytes 16384)
+
+  (define (head-complete? chunks)
+    ;; look for CRLFCRLF in the bytes received so far
+    (let* ([bv (apply bytevector-append* (reverse chunks))] [n (bytevector-length bv)])
+      (let loop ([i 0])
+        (cond [(> (+ i 4) n) #f]
+              [(and (= (bytevector-u8-ref bv i) 13) (= (bytevector-u8-ref bv (+ i 1)) 10)
+                    (= (bytevector-u8-ref bv (+ i 2)) 13) (= (bytevector-u8-ref bv (+ i 3)) 10)) #t]
+              [else (loop (+ i 1))]))))
+
+  (define (bytevector-append* . bvs)
+    (let ([out (make-bytevector (apply + (map bytevector-length bvs)))])
+      (let loop ([bvs bvs] [off 0])
+        (if (null? bvs) out
+            (begin (bytevector-copy! (car bvs) 0 out off (bytevector-length (car bvs)))
+                   (loop (cdr bvs) (+ off (bytevector-length (car bvs)))))))))
+
   (define (read-request-head fd)
-    (let ([buf (make-bytevector 8192)])
-      (let loop ([acc ""])
-        (if (or (string-contains acc "\r\n\r\n") (> (string-length acc) 65536))
-            acc
-            (let ([n (c-recv fd buf 8192 0)])
-              (if (<= n 0)
-                  (and (> (string-length acc) 0) acc)
-                  (loop (string-append acc (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b))))))))))
+    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) request-deadline-ms)])
+      (let loop ([chunks '()] [total 0])
+        (cond
+          [(and (pair? chunks) (head-complete? chunks))
+           (utf8->string (apply bytevector-append* (reverse chunks)))]
+          [(or (> total max-head-bytes) (> (real-time) deadline)) #f]
+          [else
+           (let ([n (c-recv fd buf 4096 0)])
+             (if (<= n 0)
+                 #f
+                 (let ([b (make-bytevector n)])
+                   (bytevector-copy! buf 0 b 0 n)
+                   (loop (cons b chunks) (+ total n)))))]))))
 
   ;; ------------------------------------------------------------ HTTP
 
@@ -131,7 +156,16 @@
   ;; Map a decoded URL path to a file under out-dir.
   ;; -> (file . path) | (redirect . location) | (not-found . #f)
   (define (resolve-request-path out-dir path base)
-    (let* ([path (if (and (not (string=? base "/")) (string-prefix? (string-trim-right* base) path))
+    (if (exists (lambda (c) (or (char<? c #\space) (char=? c #\delete))) (string->list path))
+        '(not-found . #f)   ; NUL/CR/LF would reach libc or response headers
+        (resolve-clean-path out-dir path base)))
+
+  (define (under-base? base path)
+    (let ([b (string-trim-right* base)])
+      (or (string=? path b) (string-prefix? (string-append b "/") path))))
+
+  (define (resolve-clean-path out-dir path base)
+    (let* ([path (if (and (not (string=? base "/")) (under-base? base path))
                      (let ([rest (substring path (string-length (string-trim-right* base)) (string-length path))])
                        (if (string=? rest "") "/" rest))
                      path)]
@@ -171,14 +205,13 @@
 
   ;; ------------------------------------------------------------ watching
 
+  ;; Every watched file with its mtime: changes on edit, add, delete and rename.
   (define (watch-signature root)
-    ;; Sum of mtimes and count of files: changes on edit, add and delete.
     (let ([dirs (list (path-join root "src") (path-join root "public"))]
           [config (path-join root "chezstro.config.ss")])
-      (let ([files (append (apply append (map (lambda (d) (map (lambda (r) (path-join d r)) (directory-walk d))) dirs))
-                           (if (file-exists? config) (list config) '()))])
-        (cons (length files)
-              (fold-left (lambda (acc f) (+ acc (guard (c [#t 0]) (file-mtime f)))) 0 files)))))
+      (map (lambda (f) (cons f (guard (c [#t 0]) (file-mtime f))))
+           (append (apply append (map (lambda (d) (map (lambda (r) (path-join d r)) (directory-walk d))) dirs))
+                   (if (file-exists? config) (list config) '())))))
 
   (define (error-page message)
     (sxml->html
@@ -201,7 +234,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (let loop ()
         (let ([client (c-accept fd 0 0)])
           (when (>= client 0)
-            (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 2) 16)
+            (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
             (guard (c [#t (printf "  request error: ~a\n" (condition->string c))])
               (let ([head (read-request-head client)])
                 (when head

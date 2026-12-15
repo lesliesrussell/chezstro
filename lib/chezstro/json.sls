@@ -1,7 +1,7 @@
 #!chezscheme
 ;; chezstro-jvb
 ;; Minimal JSON writer, used to serialize island props for the client.
-;; Mapping: alist with symbol/string keys -> object, vector or list -> array,
+;; Mapping: alist with symbol keys -> object, vector or list -> array,
 ;; string -> string, number -> number, #t/#f -> true/false, 'null -> null.
 (library (chezstro json)
   (export json->string)
@@ -9,7 +9,7 @@
 
   (define (object-alist? x)
     (and (pair? x) (list? x)
-         (for-all (lambda (e) (and (pair? e) (or (symbol? (car e)) (string? (car e))))) x)))
+         (for-all (lambda (e) (and (pair? e) (symbol? (car e)))) x)))
 
   (define (write-json-string s p)
     (put-char p #\")
@@ -41,6 +41,7 @@
       [(string? x) (write-json-string x p)]
       [(symbol? x) (write-json-string (symbol->string x) p)]
       [(and (integer? x) (exact? x)) (put-string p (number->string x))]
+      [(and (real? x) (or (infinite? x) (nan? x))) (put-string p "null")]
       [(real? x) (put-string p (number->string (inexact x)))]
       [(vector? x) (write-json (vector->list x) p)]
       [(object-alist? x)

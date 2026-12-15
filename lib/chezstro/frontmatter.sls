@@ -99,8 +99,26 @@
     (let ([i (string-contains s " #")])
       (if (and i (not (quoted? s))) (string-trim-right (substring s 0 i)) s)))
 
+  ;; If s starts with a quoted string followed only by spaces and an optional
+  ;; `# comment`, return just the quoted part.
+  (define (strip-after-quote s)
+    (let ([n (string-length s)])
+      (if (not (quoted? s))
+          s
+          (let ([q (string-ref s 0)])
+            (let loop ([i 1])
+              (cond
+                [(>= i n) s]
+                [(and (char=? q #\") (char=? (string-ref s i) #\\)) (loop (+ i 2))]
+                [(char=? (string-ref s i) q)
+                 (if (and (char=? q #\') (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\'))
+                     (loop (+ i 2))
+                     (let ([rest (string-trim (substring s (+ i 1) n))])
+                       (if (or (string=? rest "") (string-prefix? "#" rest)) (substring s 0 (+ i 1)) s)))]
+                [else (loop (+ i 1))]))))))
+
   (define (parse-scalar raw)
-    (let ([s (strip-comment (string-trim raw))])
+    (let ([s (strip-comment (strip-after-quote (string-trim raw)))])
       (cond
         [(string=? s "") ""]
         [(and (>= (string-length s) 2) (char=? (string-ref s 0) #\")

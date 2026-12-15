@@ -88,7 +88,7 @@
           (unless form (fail "dynamic route needs (define (get-static-paths) ...)"))
           (let* ([env (copy-environment base-env #t)]
                  [_ (eval form env)]
-                 [paths ((eval 'get-static-paths env))])
+                 [paths (with-component-scope (lambda () ((eval 'get-static-paths env))))])
             (unless (list? paths) (fail "get-static-paths must return a list"))
             (map (lambda (p)
                    (let ([params (alist-ref p 'params)])
@@ -99,11 +99,15 @@
 
   ;; ------------------------------------------------------------ rendering
 
+  ;; Before </head>; failing that, right after a leading doctype (the
+  ;; parser then places it in the implied head), so the doctype stays first.
   (define (inject-before-head-close html snippet)
     (let ([i (string-contains html "</head>")])
-      (if i
-          (string-append (substring html 0 i) snippet (substring html i (string-length html)))
-          (string-append snippet html))))
+      (cond
+        [i (string-append (substring html 0 i) snippet (substring html i (string-length html)))]
+        [(string-prefix? "<!DOCTYPE html>" html)
+         (string-append "<!DOCTYPE html>" snippet (substring html 15 (string-length html)))]
+        [else (string-append snippet html)])))
 
   (define (finish-html html islands?)
     (let* ([html (if islands?
@@ -153,13 +157,17 @@
 
   ;; ------------------------------------------------------------ build
 
+  ;; The out dir is deleted before each build, so it must be a fresh
+  ;; subdirectory of the project that holds no sources.
   (define (safe-out-dir! root out-rel)
-    (when (or (not (string? out-rel)) (string=? (string-trim out-rel) "")
-              (member (string-trim out-rel) '("." "./" "src" "public" ".."))
-              (string-contains out-rel "..")
-              (string-prefix? "/" out-rel))
-      (fail "refusing to use out-dir ~s: it must be a subdirectory such as \"dist\"" out-rel))
-    (path-join root out-rel))
+    (let ([segs (and (string? out-rel) (path-split-segments (string-trim out-rel)))])
+      (when (or (not segs) (null? segs)
+                (string-prefix? "/" (string-trim out-rel))
+                (exists (lambda (s) (member s '("." ".."))) segs)
+                (member (car segs) '("src" "public" "node_modules" ".git" ".beads"))
+                (string-prefix? "." (car segs)))
+        (fail "refusing to use out-dir ~s: it must be a subdirectory such as \"dist\" outside src/ and public/" out-rel))
+      (path-join root (string-join segs "/"))))
 
   ;; Builds the project at root. Returns a build-result whose pages are
   ;; (url . output-relative-path) pairs in build order.
@@ -234,7 +242,9 @@
                                       (eval `(define url ,url) env)
                                       (let ([out (parameterize ([current-page (make-page-info file url params props)]
                                                                 [page-islands islands])
-                                                   (render-page-value (eval-forms forms env) route))])
+                                                   ;; components a page defines stay local to it
+                                                   (with-component-scope
+                                                     (lambda () (render-page-value (eval-forms forms env) route))))])
                                         (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                         (emit! route url (route-output-path route params fmt)
                                                (if (and (string? out) (not (eq? (route-kind route) 'endpoint)))

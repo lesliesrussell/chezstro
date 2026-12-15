@@ -22,18 +22,28 @@
 ;; server-rendered as the fallback (SSR + hydration).
 (library (chezstro components)
   (export define-component register-component! lookup-component reset-components!
-          component-names expand-sxml prop-ref)
+          component-names expand-sxml prop-ref with-component-scope)
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context))
 
   (define registry (make-eq-hashtable))
+  (define (registry-ref name) (hashtable-ref registry name #f))
 
   (define (register-component! name proc)
     (unless (procedure? proc) (error 'register-component! "component must be a procedure" name))
     (hashtable-set! registry name proc))
 
-  (define (lookup-component name) (hashtable-ref registry name #f))
+  (define (lookup-component name) (registry-ref name))
   (define (reset-components!) (hashtable-clear! registry))
   (define (component-names) (vector->list (hashtable-keys registry)))
+
+  ;; Run thunk; components it registers are discarded afterwards (so a page's
+  ;; own define-component does not leak into later pages).
+  (define (with-component-scope thunk)
+    (let ([saved (hashtable-copy registry #t)])
+      (dynamic-wind
+        void
+        thunk
+        (lambda () (set! registry saved)))))
 
   (define prop-ref
     (case-lambda
@@ -111,18 +121,25 @@
           (expand-children (sxml-children node)))))
 
   (define (call-component name proc node)
-    (let* ([children (expand-children (sxml-children node))]
+    (let* ([slots (map (lambda (g) (cons (car g) (expand-children (cdr g))))
+                       (partition-slots (sxml-children node)))]
+           [children (apply append (map cdr slots))]
            [out (guard (c [#t (raise (condition
                                        (make-message-condition
                                          (format "in component ~a: ~a" name (condition->string c)))
                                        (make-irritants-condition '())))])
                   (proc (attrs->props (sxml-attrs node)) children))])
-      (parameterize ([current-slots (partition-slots children)])
-        (expand-sxml out))))
+      (parameterize ([current-slots slots])
+        ;; A component whose output root has its own name, e.g. a `nav`
+        ;; component returning `(nav ...)`, means the plain element.
+        (if (and (sxml-element? out) (eq? (car out) name))
+            (expand-plain out)
+            (expand-sxml out)))))
 
   (define (expand-island node)
     (let* ([props (attrs->props (sxml-attrs node))]
            [name (let ([c (prop-ref props 'component)]) (if (symbol? c) (symbol->string c) c))]
+           [_ (unless (string? name) (error 'island "island needs (component \"Name\")" node))]
            [client (let ([c (prop-ref props 'client "load")]) (if (symbol? c) (symbol->string c) c))]
            [island-props (prop-ref props 'props '())]
            [media (prop-ref props 'media)]
@@ -152,9 +169,12 @@
           (let ([proc (lookup-component (car node))])
             (if proc
                 (call-component (car node) proc node)
-                (let ([attrs (sxml-attrs node)])
-                  `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs)))
-                    ,@(expand-children (sxml-children node))))))])]
+                (expand-plain node)))])]
       [(pair? node) (expand-children node)]
       [else node]))
+
+  (define (expand-plain node)
+    (let ([attrs (sxml-attrs node)])
+      `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs)))
+        ,@(expand-children (sxml-children node)))))
   )
