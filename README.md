@@ -97,6 +97,16 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
 
+### Markdown
+
+CommonMark-style:
+- **Headings:** ATX (`#`) and setext (underlined with `===` / `---`). Headings
+  get unique ids, and layouts receive them as `headings`.
+- **Links:** inline links, and reference links (`[text][ref]`, `[ref][]`,
+  `[ref]`, with `[ref]: /url "title"` definitions anywhere in the document).
+- **Blocks:** lists (loose and tight), blockquotes, GFM tables, raw HTML
+  blocks, and fenced code with syntax highlighting.
+
 ### Components in Markdown (`.mdx`)
 
 ```md

@@ -41,6 +41,48 @@
 
   (define heading-ids (make-parameter #f))
 
+  ;; chezstro-cda
+  ;; Link reference definitions: normalized label -> (href . title)
+  (define link-refs (make-parameter #f))
+
+  (define (normalize-label s)
+    (string-join (filter (lambda (w) (not (string=? w ""))) (string-split (string-downcase (string-trim s)) #\space)) " "))
+
+  ;; `[label]: dest "title"` -> (label href title) or #f
+  (define (link-definition line)
+    (let ([t (string-trim line)])
+      (and (< (leading-spaces line) 4)
+           (string-prefix? "[" t)
+           (let ([close (string-contains t "]:")])
+             (and close (> close 1)
+                  (not (string-index (substring t 1 close) #\]))
+                  (let* ([label (substring t 1 close)]
+                         [rest (string-trim (substring t (+ close 2) (string-length t)))])
+                    (and (not (string=? rest ""))
+                         (let-values ([(href title end) (parse-link-dest (string-append "(" rest ")") 0)])
+                           (and href (list (normalize-label label) (unescape-link href) title))))))))))
+
+  ;; Remove definitions (outside fenced code) and record them.
+  (define (collect-link-definitions lines)
+    (let loop ([ls lines] [fence #f] [acc '()])
+      (cond
+        [(null? ls) (reverse acc)]
+        [fence (loop (cdr ls) (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence) (cons (car ls) acc))]
+        [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (cadr f) (caddr f)) (cons (car ls) acc)))]
+        [(link-definition (car ls))
+         => (lambda (d)
+              (unless (hashtable-ref (link-refs) (car d) #f)   ; first definition wins
+                (hashtable-set! (link-refs) (car d) (cons (cadr d) (caddr d))))
+              (loop (cdr ls) #f acc))]
+        [else (loop (cdr ls) #f (cons (car ls) acc))])))
+
+  (define (setext-underline line)
+    (let ([t (string-trim line)])
+      (and (< (leading-spaces line) 4) (> (string-length t) 0)
+           (let ([c (string-ref t 0)])
+             (and (memv c '(#\= #\-)) (for-all (lambda (x) (char=? x c)) (string->list t))
+                  (if (char=? c #\=) 1 2))))))
+
   ;; base, base-1, base-2, ... skipping any id already used in the document.
   (define (unique-id base)
     (let* ([table (heading-ids)]
@@ -127,8 +169,10 @@
   ;; ============================================================ blocks
 
   (define (markdown->sxml text)
-    (parameterize ([heading-ids (make-hashtable string-hash string=?)])
-      (parse-blocks (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline)))))
+    (parameterize ([heading-ids (make-hashtable string-hash string=?)]
+                   [link-refs (make-hashtable string-hash string=?)])
+      (parse-blocks (collect-link-definitions
+                      (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline))))))
 
   (define (atx-heading line)
     ;; -> (level . text) or #f
@@ -391,10 +435,19 @@
                                acc))))))]
         [else
          (let collect ([ls (cdr lines)] [body (list (car lines))])
-           (if (and (pair? ls) (not (blank? (car ls))) (not (interrupts-paragraph? (car ls))))
-               (collect (cdr ls) (cons (car ls) body))
-               (let ([text (string-join (map string-trim-left (reverse body)) "\n")])
-                 (loop ls (cons `(p ,@(parse-inline (string-trim-right text))) acc)))))])))
+           (cond
+             ;; chezstro-cda: setext heading (text underlined with === or ---)
+             [(and (pair? ls) (setext-underline (car ls)))
+              => (lambda (level)
+                   (let* ([text (string-trim (string-join (map string-trim-left (reverse body)) "\n"))]
+                          [inl (parse-inline text)]
+                          [tag (if (= level 1) 'h1 'h2)])
+                     (loop (cdr ls) (cons `(,tag (@ (id ,(unique-id (slugify (sxml-text inl))))) ,@inl) acc))))]
+             [(and (pair? ls) (not (blank? (car ls))) (not (interrupts-paragraph? (car ls))))
+              (collect (cdr ls) (cons (car ls) body))]
+             [else
+              (let ([text (string-join (map string-trim-left (reverse body)) "\n")])
+                (loop ls (cons `(p ,@(parse-inline (string-trim-right text))) acc)))]))])))
 
   (define (same-list-type? m1 m2)
     (and (eq? (car m1) (car m2)) (char=? (cadddr m1) (cadddr m2))))
@@ -598,17 +651,30 @@
                  (let* ([img? (char=? c #\!)]
                         [ob (if img? (+ i 1) i)]
                         [cb (find-bracket-close s ob #\[ #\])])
-                   (if (and cb (< (+ cb 1) n) (char=? (string-ref s (+ cb 1)) #\())
-                       (let-values ([(href title end) (parse-link-dest s (+ cb 1))])
-                         (if href
-                             (let ([label (parse-inline (substring s (+ ob 1) cb))]
-                                   [href (unescape-link href)])
-                               (emit (if img?
-                                         `(img (@ (src ,href) (alt ,(sxml-text label)) ,@(if title `((title ,title)) '())))
-                                         `(a (@ (href ,href) ,@(if title `((title ,title)) '())) ,@label))
-                                     end))
-                             (loop (+ i 1) (cons c buf) acc)))
-                       (loop (+ i 1) (cons c buf) acc)))]
+                   (define (make-link href title end)
+                     (let ([label (parse-inline (substring s (+ ob 1) cb))])
+                       (emit (if img?
+                                 `(img (@ (src ,href) (alt ,(sxml-text label)) ,@(if title `((title ,title)) '())))
+                                 `(a (@ (href ,href) ,@(if title `((title ,title)) '())) ,@label))
+                             end)))
+                   (define (ref-link)
+                     ;; chezstro-cda: [text][label], [text][] and [text]
+                     (let* ([refs (link-refs)]
+                            [full (and cb (< (+ cb 1) n) (char=? (string-ref s (+ cb 1)) #\[)
+                                       (let ([e (string-index-from s #\] (+ cb 2))]) e))]
+                            [label (cond [(and full (> full (+ cb 2))) (substring s (+ cb 2) full)]
+                                         [else (substring s (+ ob 1) cb)])]
+                            [end (if full (+ full 1) (+ cb 1))]
+                            [def (and refs (hashtable-ref refs (normalize-label label) #f))])
+                       (and def (make-link (car def) (cdr def) end))))
+                   (cond
+                     [(and cb (< (+ cb 1) n) (char=? (string-ref s (+ cb 1)) #\())
+                      (let-values ([(href title end) (parse-link-dest s (+ cb 1))])
+                        (if href
+                            (make-link (unescape-link href) title end)
+                            (loop (+ i 1) (cons c buf) acc)))]
+                     [(and cb (ref-link)) => (lambda (x) x)]
+                     [else (loop (+ i 1) (cons c buf) acc)]))]
                 ;; autolinks and inline HTML
                 [(char=? c #\<)
                  (let-values ([(url end) (scan-autolink s i)])

@@ -113,6 +113,18 @@
   (test "ids skip used suffixes" (md "# A\n# A\n# A-1") "<h1 id=\"a\">A</h1><h1 id=\"a-1\">A</h1><h1 id=\"a-1-1\">A-1</h1>")
   (test "inline tag starts paragraph" (md "<kbd>C</kbd> to *copy*") "<p><kbd>C</kbd> to <em>copy</em></p>")
   (test "comment block ends at -->" (md "<!-- c -->\n*para*") "<!-- c -->\n<p><em>para</em></p>")
+  ;; chezstro-cda
+  (test "full reference link" (md "see [docs][d]\n\n[d]: /docs \"The docs\"") "<p>see <a href=\"/docs\" title=\"The docs\">docs</a></p>")
+  (test "collapsed + shortcut, case-insensitive" (md "[Foo][] and [foo]\n\n[FOO]: /f") "<p><a href=\"/f\">Foo</a> and <a href=\"/f\">foo</a></p>")
+  (test "reference image" (md "![alt][i]\n\n[i]: /a.png") "<p><img src=\"/a.png\" alt=\"alt\"></p>")
+  (test "definition before use, angle dest" (md "[x]: <a b.html>\n\n[x]") "<p><a href=\"a b.html\">x</a></p>")
+  (test "first definition wins" (md "[a]\n\n[a]: /1\n[a]: /2") "<p><a href=\"/1\">a</a></p>")
+  (test "undefined ref stays text" (md "[nope] and [x][nope]") "<p>[nope] and [x][nope]</p>")
+  (test "definition in code fence kept" (contains? (md "```\n[a]: /x\n```\n\n[a]") "[a]: /x</span></code></pre><p>[a]</p>") #t)
+  (test "setext h1" (md "Title\n=====") "<h1 id=\"title\">Title</h1>")
+  (test "setext h2 multi-line" (md "Sub *t*\nmore\n---\n\npara") "<h2 id=\"sub-t-more\">Sub <em>t</em>\nmore</h2><p>para</p>")
+  (test "lone --- still a rule" (md "a\n\n---") "<p>a</p><hr>")
+  (test "setext in headings list" (map (lambda (h) (alist-ref h 'depth)) (markdown-headings (markdown->sxml "A\n=\n\nB\n-"))) '(1 2))
   ;; chezstro-kzs
   (test "braces are text in plain markdown" (md "a {(b)} c") "<p>a {(b)} c</p>")
   (parameterize ([mdx-enabled? #t]
