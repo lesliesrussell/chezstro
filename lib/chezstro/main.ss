@@ -18,6 +18,7 @@ Usage:
   chezstro add <name>... [dir]  set up sitemap, react, preact, vue, svelte,
                                 solid, or a src/integrations/*.ss file
   chezstro routes [dir]         list the routes in src/pages
+  chezstro info [dir]           versions, install location and project settings
   chezstro check [dir]          build to a scratch dir and report broken
                                 links, missing anchors and alt text
 
@@ -33,6 +34,7 @@ Options for new:
   --add <name>    run chezstro add afterwards (repeatable)
 
 Options for dev, preview and serve:
+  --open        (dev) open the browser once the server is up
   --port <n>    port to listen on (default $PORT, else 4321)
   --host <ip>   address to bind (default $HOST, else 127.0.0.1;
                 IPv6 too: ::1, ::)
@@ -290,6 +292,38 @@ Options for dev, preview and serve:
     (unless (project-root? root) (die "~a is not a chezstro project (no chezstro.config.ss or src/pages/)" root))
     (report-additions root names)))
 
+;; chezstro-r4d.7
+;; ---------------------------------------------------------------- info
+(define (run-info dir)
+  (let* ([home (or (getenv "CHEZSTRO_HOME") "?")]
+         [chez (let* ([v (scheme-version)] [p "Chez Scheme Version "])
+                 (if (string-prefix? p v) (substring v (string-length p) (string-length v)) v))]
+         [config (load-config dir)]
+         [show (lambda (label value) (printf "  ~13a ~a\n" label value))]
+         [none (lambda (v) (if (or (not v) (null? v)) "none" v))]
+         [list-of (lambda (xs) (if (null? xs) "none" (string-join (map (lambda (x) (format "~a" x)) xs) ", ")))])
+    (printf "\n")
+    (show "chezstro" version)
+    (show "Chez Scheme" (format "~a (~a)" chez (machine-type)))
+    (show "installed at" home)
+    (show "reference" (path-join home "README.md"))
+    (printf "\n")
+    (show "project" dir)
+    (show "title" (none (alist-ref config 'title #f)))
+    (show "site" (none (alist-ref config 'site #f)))
+    (show "base" (alist-ref config 'base "/"))
+    (show "output" (alist-ref config 'output 'static))
+    (show "adapter" (none (alist-ref config 'adapter #f)))
+    (show "deploy" (let ([d (alist-ref config 'deploy #f)]) (if (list? d) (list-of d) (none d))))
+    (show "integrations" (list-of (alist-ref config 'integrations '())))
+    (show "import map" (list-of (map car (alist-ref config 'import-map '()))))
+    (show "locales" (let ([i (alist-ref config 'i18n #f)]) (if i (list-of (alist-ref i 'locales '())) "none")))
+    (guard (c [#t (show "routes" (format "(the project did not load: ~a)" (car (string-split (condition->string c) #\newline))))])
+      (let ([routes (discover-routes (path-join dir "src" "pages"))]
+            [project (open-project dir #f)])
+        (show "routes" (format "~a (~a on demand)" (length routes) (length (project-on-demand project))))))
+    (printf "\n")))
+
 ;; Quote a path for display in a shell command only when it needs it.
 (define (shell-arg s)
   (if (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\/)))) (string->list s))
@@ -304,8 +338,10 @@ Options for dev, preview and serve:
           [(or (alist-ref opts 'version) (string=? cmd "version")) (printf "chezstro ~a\n" version)]
           [(or (alist-ref opts 'help) (member cmd '("help" "-h"))) (usage)]
           [(string=? cmd "build") (run-build (project-dir rest))]
-          [(string=? cmd "dev")
-           (serve-dev (project-dir rest) (host-opt opts) (port-opt opts))]
+          [(string=? cmd "dev")   ; chezstro-r4d.7: --open, and hotkeys in a terminal
+           (serve-dev (project-dir rest) (host-opt opts) (port-opt opts)
+                      (cons 'open (and (alist-ref opts 'open) #t)) (cons 'hotkeys (tty?)))]
+          [(string=? cmd "info") (run-info (project-dir rest))]  ; chezstro-r4d.7
           [(member cmd '("preview" "serve"))   ; chezstro-px0
            (serve-preview (project-dir rest) (host-opt opts) (port-opt opts) cmd)]
           [(string=? cmd "routes") (run-routes (project-dir rest))]

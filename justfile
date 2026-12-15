@@ -28,6 +28,12 @@ preview site=example *args:
 new dir *args:
     {{ chezstro }} new {{ dir }} {{ args }}
 
+# chezstro-r4d.7
+# Show versions, the install location and a site's settings
+[group('dev')]
+info site=example:
+    {{ chezstro }} info {{ site }}
+
 # List a site's routes
 [group('dev')]
 routes site=example:

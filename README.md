@@ -28,8 +28,13 @@ bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
 bin/chezstro add react sitemap my-site  # edit the config for you (see below)
 bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
+bin/chezstro info my-site     # versions, where chezstro lives, the project's settings
 bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
+
+In a terminal, `dev` takes one-letter commands: `o` + enter opens the browser,
+`r` rebuilds now, `q` quits, `h` lists them. `dev --open` opens the browser
+when the server starts.
 
 `check` builds into a scratch directory, which it then deletes, and leaves
 `dist/` alone. Schema and page errors fail it, just as they fail a build. It

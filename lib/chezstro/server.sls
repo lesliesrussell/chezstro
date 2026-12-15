@@ -8,6 +8,7 @@
   (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
           parse-size http-date static-cache-control  ; chezstro-r4d.4
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
+          browse-url  ; chezstro-r4d.7
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -38,6 +39,8 @@
     (lock-object bv)
     (dynamic-wind void thunk (lambda () (unlock-object bv))))
   (define (c-recv fd bv n flags) (with-locked bv (lambda () (c-recv* fd bv n flags))))
+  ;; chezstro-r4d.7: the dev hotkey thread waits on the terminal
+  (define c-read* (foreign-procedure __collect_safe "read" (int u8* size_t) ssize_t))
   (define (c-send fd bv n flags) (with-locked bv (lambda () (c-send* fd bv n flags))))
   (define c-close (foreign-procedure "close" (int) int))
   (define c-signal (foreign-procedure "signal" (int uptr) uptr))
@@ -692,7 +695,35 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               [else (list 500 "text/plain; charset=utf-8"
                           (format "integration ~a: dev-request must return #f or (status content-type body)" (car (car hooks))))])))))
 
-  (define (serve-dev root host port)
+;; chezstro-r4d.7
+  ;; ------------------------------------------------------------ dev conveniences
+  (define (browse-url url)
+    (system (format "~a '~a' >/dev/null 2>&1 &" (if macos? "open" "xdg-open")
+                    (string-replace-all url "'" "%27"))))
+
+  ;; The URL to open in a browser: wildcard binds are reached via localhost.
+  (define (browse-address host port base)
+    (format "http://~a:~a~a" (if (member host '("::" "0.0.0.0")) "localhost" (host-for-url host)) port base))
+
+  ;; One command per line on stdin: o(pen), r(ebuild), q(uit), h(elp).
+  (define (start-hotkeys! actions)
+    (fork-thread
+      (lambda ()
+        (let ([buf (make-bytevector 256)])
+          (let loop ([acc '()])
+            (let ([n (with-locked buf (lambda () (c-read* 0 buf 256)))])
+              (when (> n 0)
+                (let scan ([i 0] [acc acc])
+                  (cond
+                    [(= i n) (loop acc)]
+                    [(= (bytevector-u8-ref buf i) 10)
+                     (let* ([line (string-downcase (string-trim (utf8->string (u8-list->bytevector (reverse acc)))))]
+                            [a (and (> (string-length line) 0) (assv (string-ref line 0) actions))])
+                       (when a ((cdr a)))
+                       (scan (+ i 1) '()))]
+                    [else (scan (+ i 1) (cons (bytevector-u8-ref buf i) acc))])))))))))
+
+  (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
     (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
           [project #f])   ; chezstro-px0
       (define (rebuild!)
@@ -708,7 +739,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (set! redirects (parse-redirects (alist-ref config 'redirects '())))
             (configure-body-limit! config)   ; chezstro-r4d.4
             (set! last-error #f)
-            (printf "  built ~a pages in ~ams\n" (length (build-result-pages r)) (build-result-millis r))))
+            (let ([n (length (build-result-pages r))])   ; chezstro-r4d.7
+              (printf "  built ~a page~a in ~ams\n" n (if (= n 1) "" "s") (build-result-millis r)))))
         (flush-output-port (current-output-port)))
       (define (maybe-rebuild!)
         (with-mutex render-lock   ; chezstro-8y4: one build at a time
@@ -733,6 +765,17 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (log-request method raw-path 500 start))
                    (serve-request client method raw-path headers body out-dir base start redirects project))])))
         (lambda (port)
-          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" (host-for-url host) port base)
+          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n" (host-for-url host) port base)
+          ;; chezstro-r4d.7
+          (let ([url (browse-address host port base)])
+            (when (alist-ref options 'hotkeys #f)
+              (printf "  press o + enter to open the browser, r to rebuild, q to quit\n")
+              (start-hotkeys!
+                (list (cons #\o (lambda () (browse-url url)))
+                      (cons #\r (lambda () (with-mutex render-lock (rebuild!))))
+                      (cons #\q (lambda () (printf "  bye\n") (exit 0)))
+                      (cons #\h (lambda () (printf "  o: open ~a   r: rebuild now   q: quit\n" url) (flush-output-port (current-output-port)))))))
+            (when (alist-ref options 'open #f) (browse-url url)))
+          (newline)
           (flush-output-port (current-output-port))))))
   )
