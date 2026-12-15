@@ -13,6 +13,6 @@
       (lambda (lib) (eval `(import ,lib)))
       '((chezstro util) (chezstro html) (chezstro json) (chezstro frontmatter)
         (chezstro markdown) (chezstro context) (chezstro components) (chezstro content)
-        (chezstro router) (chezstro runtime) (chezstro api) (chezstro build) (chezstro server)))))
+        (chezstro router) (chezstro runtime) (chezstro css) (chezstro api) (chezstro build) (chezstro server)))))
 (printf "lint: ~a warning(s)\n" warned)
 (exit (if (= warned 0) 0 1))

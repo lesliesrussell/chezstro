@@ -3,7 +3,7 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro server))
+        (chezstro context) (chezstro build) (chezstro server) (chezstro css))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -182,6 +182,38 @@
   (test-error "component errors name the component" (render '(div (Broken))) "in component Broken")
   (reset-components!))
 
+;; ------------------------------------------------------------ scoped css
+;; chezstro-7ua
+(group "css"
+  (define (sc css) (scope-css css "x"))
+  (define w ":where([data-cs-x])")
+  (define-component (Styled) `(div (p "a") (Plain (b "slot")) (style "p { c: d }")))
+  (define-component (Plain) `(section (slot)))
+  (define-component (Glob) `(i (style (@ (global)) "body { m: 0 }")))
+  (define-component (Inl) `(i (style (@ (inline)) "i { k: v }")))
+  (define (render x)
+    (parameterize ([page-styles (make-style-collector)])
+      (let ([html (sxml->html (expand-sxml x))])
+        (cons html (collected-styles (page-styles))))))
+  (test "compound + combinator" (sc ".a b > c { x: y }") (string-append ".a" w " b" w " > c" w " {" " x: y }"))
+  (test "selector list" (sc "a, b{}") (string-append "a" w ", b" w " {}"))
+  (test "pseudo-element" (sc "p::before, li:after {}") (string-append "p" w "::before, li" w ":after {}"))
+  (test "pseudo-class kept before scope" (sc "a:hover:not(.x, .y) {}") (string-append "a:hover:not(.x, .y)" w " {}"))
+  (test ":global" (sc ":global(body) .c, :global(.dark) {}") (string-append "body .c" w ", .dark {}"))
+  (test "media recursion" (sc "@media (min-width: 1px) { a { } }") (string-append "@media (min-width: 1px) {\na" w " { }\n}"))
+  (test "keyframes untouched" (sc "@keyframes k { from { o: 0 } }") "@keyframes k { from { o: 0 } }")
+  (test "statement at-rule" (sc "@import url(a.css);") "@import url(a.css);")
+  (test "comments and strings" (sc "/* a { */ a { content: \"}\" }") (string-append "a" w " { content: \"}\" }"))
+  (test "scope ids are stable and lowercase" (scope-id 'Card) (string-downcase (scope-id "Card")))
+  (let* ([id (symbol->string (scope-attr-name (scope-id 'Styled)))]
+         [r (render '(Styled))])
+    (test "template tagged, nested output not"
+          (car r) (format "<div ~a><p ~a>a</p><section><b ~a>slot</b></section></div>" id id id))
+    (test "style hoisted and scoped" (cdr r) (list (format "p:where([~a]) { c: d }" id))))
+  (test "dedup across instances" (length (cdr (render '((Styled) (Styled))))) 1)
+  (test "global style unscoped, nothing tagged" (render '(Glob)) '("<i></i>" "body { m: 0 }"))
+  (test "inline style left in place" (render '(Inl)) '("<i><style inline>i { k: v }</style></i>")))
+
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
@@ -214,7 +246,9 @@
     (test "sitemap" (contains? (page "sitemap.xml") "<loc>https://example.com/blog/islands/</loc>") #t)
     (test "public copied" (file-exists? (path-join out "styles.css")) #t)
     (test "island js copied" (file-exists? (path-join out "_islands/Counter.js")) #t)
-    (test "active nav" (contains? (page "blog/index.html") "<a href=\"/blog/\" class=\"active\">") #t))
+    (test "component css hoisted" (and (contains? (page "index.html") "<style>") (contains? (page "index.html") ":where([data-cs-")) #t)
+    (test "unused component css absent" (contains? (page "404.html") "post-card") #f)
+    (test "active nav" (contains? (page "blog/index.html") "<a href=\"/blog/\" class=\"active\" data-cs-") #t))
 
   (let ([root (make-project "minimal"
                 '(("src/pages/index.ss" . "(define who \"world\")\n`(html (body (h1 \"Hello \" ,who) (p ,url)))")

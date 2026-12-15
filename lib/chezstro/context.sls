@@ -4,6 +4,7 @@
 (library (chezstro context)
   (export current-root current-config current-dev? current-page
           config-ref src-path page-islands note-island!
+          page-styles make-style-collector note-style! collected-styles
           make-page-info page-info? page-info-file page-info-url page-info-params page-info-props)
   (import (chezscheme) (chezstro util))
 
@@ -26,6 +27,21 @@
   (define (note-island! name)
     (let ([t (page-islands)])
       (when t (hashtable-set! t name #t))))
+
+  ;; chezstro-7ua
+  ;; Component CSS collected while rendering the current page: deduplicated,
+  ;; in first-use order, injected into <head> by the builder.
+  (define page-styles (make-parameter #f))
+
+  (define (make-style-collector) (cons (make-hashtable string-hash string=?) '()))
+
+  (define (note-style! css)
+    (let ([c (page-styles)])
+      (when (and c (not (hashtable-ref (car c) css #f)))
+        (hashtable-set! (car c) css #t)
+        (set-cdr! c (cons css (cdr c))))))
+
+  (define (collected-styles c) (if c (reverse (cdr c)) '()))
 
   (define config-ref
     (case-lambda

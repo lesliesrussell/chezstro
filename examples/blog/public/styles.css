@@ -19,33 +19,16 @@ code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 3px; }
 pre { background: var(--ink); color: var(--paper); padding: 1rem; border-radius: 6px; overflow-x: auto; }
 pre code { background: none; padding: 0; }
 
-.site-header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 1.5rem 0; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
-.brand { font-weight: 700; font-size: 1.2rem; text-decoration: none; color: var(--ink); }
-.site-header nav { display: flex; gap: 1rem; }
-.site-header nav a { color: var(--muted); text-decoration: none; }
-.site-header nav a.active { color: var(--ink); border-bottom: 2px solid var(--accent); }
 .site-footer { margin: 4rem 0 2rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9rem; }
 
 .hero h1 { font-size: 2.6rem; line-height: 1.1; margin: 2.5rem 0 0.75rem; }
 .hero em { color: var(--accent); }
 .hero p { color: var(--muted); font-size: 1.1rem; }
 
-.counter { display: inline-flex; align-items: center; gap: 0.6rem; margin: 1rem 0; padding: 0.5rem 0.9rem; border: 1px solid var(--rule); border-radius: 999px; background: #fff; }
-.counter span { color: var(--muted); font-size: 0.9rem; }
-.counter button { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--rule); background: var(--paper); font-size: 1.1rem; cursor: pointer; }
-.counter button:hover { border-color: var(--accent); }
-.counter output { min-width: 2ch; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
-chez-island:not([hydrated]) .counter button { opacity: 0.5; }
 
 .post-list { list-style: none; padding: 0; }
-.post-card { padding: 1rem 0; border-bottom: 1px solid var(--rule); }
-.post-card h3 { margin: 0; }
-.post-card a { text-decoration: none; }
-.post-card p { margin: 0.25rem 0 0; }
 .meta { color: var(--muted); font-size: 0.9rem; }
 
-.tags { list-style: none; padding: 0; display: flex; gap: 0.5rem; flex-wrap: wrap; }
-.tags a { font-size: 0.85rem; text-decoration: none; background: var(--code-bg); padding: 0.1rem 0.5rem; border-radius: 999px; }
 .post header h1 { font-size: 2.2rem; line-height: 1.15; margin-bottom: 0.25rem; }
 .toc { border-left: 3px solid var(--accent); padding: 0.25rem 1rem; margin: 1.5rem 0; font-size: 0.95rem; }
 .toc ul { margin: 0.25rem 0 0; padding-left: 1rem; }

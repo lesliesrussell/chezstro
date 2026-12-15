@@ -109,8 +109,14 @@
          (string-append "<!DOCTYPE html>" snippet (substring html 15 (string-length html)))]
         [else (string-append snippet html)])))
 
-  (define (finish-html html islands?)
-    (let* ([html (if islands?
+  (define (finish-html html islands? styles)
+    (let* ([html (if (null? styles)
+                     html
+                     ;; chezstro-7ua: hoisted component styles
+                     (inject-before-head-close
+                       html
+                       (string-append "<style>" (string-replace-all (string-join styles "\n") "</style" "<\\/style") "</style>")))]
+           [html (if islands?
                      (inject-before-head-close
                        html
                        (format "<script type=\"module\" src=\"~a\"></script>"
@@ -230,15 +236,17 @@
                              [(html)
                               (when (route-dynamic? route) (fail "dynamic routes are not supported for .html pages"))
                               (emit! route (route-url route '() fmt) (route-output-path route '() fmt)
-                                     (finish-html (read-file-string file) #f))]
+                                     (finish-html (read-file-string file) #f '()))]
                              [(markdown)
                               (when (route-dynamic? route) (fail "dynamic routes are not supported for .md pages"))
                               (let ([url (route-url route '() fmt)]
-                                    [islands (make-hashtable string-hash string=?)])
-                                (let ([html (parameterize ([page-islands islands]) (render-markdown-page file url))])
+                                    [islands (make-hashtable string-hash string=?)]
+                                    [styles (make-style-collector)])
+                                (let ([html (parameterize ([page-islands islands] [page-styles styles])
+                                              (render-markdown-page file url))])
                                   (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                   (emit! route url (route-output-path route '() fmt)
-                                         (finish-html html (> (hashtable-size islands) 0)))))]
+                                         (finish-html html (> (hashtable-size islands) 0) (collected-styles styles)))))]
                              [else
                               (let ([forms (read-forms file)])
                                 (when (null? forms) (fail "page is empty"))
@@ -248,19 +256,21 @@
                                            [props (alist-ref sp 'props)]
                                            [url (route-url route params fmt)]
                                            [env (copy-environment base-env #t)]
-                                           [islands (make-hashtable string-hash string=?)])
+                                           [islands (make-hashtable string-hash string=?)]
+                                           [styles (make-style-collector)])
                                       (eval `(define params ',params) env)
                                       (eval `(define props ',props) env)
                                       (eval `(define url ,url) env)
                                       (let ([out (parameterize ([current-page (make-page-info file url params props)]
-                                                                [page-islands islands])
+                                                                [page-islands islands]
+                                                                [page-styles styles])
                                                    ;; components a page defines stay local to it
                                                    (with-component-scope
                                                      (lambda () (render-page-value (eval-forms forms env) route))))])
                                         (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                         (emit! route url (route-output-path route params fmt)
                                                (if (and (string? out) (not (eq? (route-kind route) 'endpoint)))
-                                                   (finish-html out (> (hashtable-size islands) 0))
+                                                   (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
                                                    out)))))
                                   (route-static-paths route forms base-env)))])))))
                    (discover-routes pages-dir)))

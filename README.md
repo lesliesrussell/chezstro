@@ -60,6 +60,8 @@ src/islands/           client JS for islands
 | `rss.xml.js` endpoint | `rss.xml.ss`: return a string, or SXML (rendered as XML) |
 | `.astro` components | `(define-component (Card title [href "#"]) ...)` used as `(Card (@ (title "x")) children...)` |
 | `<slot />`, `<slot name="x" />` | `(slot)`, `(slot (@ (name "x")) fallback...)`; fill with `(@ (slot "x"))` on a child |
+| `<style>` in a component (scoped) | `(style "...")` in a component's template: scoped and moved into `<head>` |
+| `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
@@ -88,6 +90,24 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
 
+### Scoped CSS
+
+```scheme
+(define-component (Card title)
+  `(article (h2 ,title) (slot)
+     (style "h2 { color: tomato }  :global(.dark) h2 { color: salmon }")))
+```
+
+A `(style ...)` element in a component's template is removed from the
+template. Its CSS is scoped to that component and added, once per page, to a
+single `<style>` in `<head>`. Each element in the template, including slot
+content written there, gets a `data-cs-<id>` attribute. Each selector gets
+`:where([data-cs-<id>])`, so specificity doesn't change, and bare rules such as
+`a { }` can't leak into other components. `@media`, `@supports`,
+`@container` and `@layer` blocks are scoped; `@keyframes` and `@font-face` are
+not. Pages only carry CSS for the components they render. Styles written
+directly in a page aren't touched.
+
 ### Content collections
 
 Markdown files with frontmatter, or `.ss` files holding a single alist, under
@@ -109,7 +129,8 @@ SXML), `json->string`, `alist-ref`, `config-ref`, `dev-mode?`, plus all of
 | `lib/chezstro/html.sls` | SXML to HTML/XML serializer |
 | `lib/chezstro/markdown.sls` | Markdown (CommonMark subset + GFM tables/strikethrough) to SXML |
 | `lib/chezstro/frontmatter.sls` | YAML-subset frontmatter |
-| `lib/chezstro/components.sls` | component registry, slots, island expansion |
+| `lib/chezstro/components.sls` | component registry, slots, island expansion, style hoisting |
+| `lib/chezstro/css.sls` | CSS selector scoping |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
 | `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment |
@@ -119,7 +140,7 @@ SXML), `json->string`, `alist-ref`, `config-ref`, `dev-mode?`, plus all of
 ## Development
 
 ```sh
-just test        # 110 tests; `just test markdown` filters by group
+just test        # all tests; `just test markdown` filters by group
 just lint        # compile all libraries; any warning fails
 just check       # lint, test, build the example
 just dev         # serve examples/blog
@@ -127,4 +148,4 @@ just dev         # serve examples/blog
 
 Known limits: the dev server is single-threaded, with a 2 s read timeout per
 connection, and IPv4 only. Markdown has no reference-style links or setext
-headings. There is no scoped CSS or image pipeline yet.
+headings. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block.

@@ -23,7 +23,7 @@
 (library (chezstro components)
   (export define-component register-component! lookup-component reset-components!
           component-names expand-sxml prop-ref with-component-scope)
-  (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context))
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css))
 
   (define registry (make-eq-hashtable))
   (define (registry-ref name) (hashtable-ref registry name #f))
@@ -125,13 +125,77 @@
                                        (make-message-condition
                                          (format "in component ~a: ~a" name (condition->string c)))
                                        (make-irritants-condition '())))])
-                  (proc (attrs->props (sxml-attrs node)) children))])
+                  (proc (attrs->props (sxml-attrs node)) children))]
+           [out (apply-component-styles name out)])
       (parameterize ([current-slots slots])
         ;; A component whose output root has its own name, e.g. a `nav`
         ;; component returning `(nav ...)`, means the plain element.
         (if (and (sxml-element? out) (eq? (car out) name))
             (expand-plain out)
             (expand-sxml out)))))
+
+  ;; chezstro-7ua
+  ;; ------------------------------------------------------------ scoped CSS
+  ;;
+  ;; (style "css") anywhere in a component's own template is removed, scoped
+  ;; to that component and hoisted into the page <head>. Every element of the
+  ;; template (including slot content written there, but not the output of
+  ;; nested components) gets the component's data-cs-<id> attribute.
+  ;; (style (@ (global)) ...) is hoisted unscoped; (style (@ (inline)) ...)
+  ;; stays where it is, untouched.
+
+  (define (style-text node)
+    (apply string-append (map (lambda (c) (if (string? c) c (format "~a" c))) (sxml-children node))))
+
+  ;; -> (values tree-without-styles list-of-(global? . css))
+  (define (extract-styles tree)
+    (let ([found '()])
+      (define (walk node)
+        (cond
+          [(sxml-element? node)
+           (case (car node)
+             [(*raw* *comment* *doctype* @) node]
+             [(style)
+              (if (sxml-attr node 'inline)
+                  node
+                  (begin (set! found (cons (cons (and (sxml-attr node 'global) #t) (style-text node)) found))
+                         #f))]
+             [else (rebuild node (sxml-attrs node) (map walk (sxml-children node)))])]
+          [(pair? node) (map walk node)]
+          [else node]))
+      (let ([t (walk tree)]) (values t (reverse found)))))
+
+  (define (rebuild node attrs children)
+    `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs))) ,@children))
+
+  (define (tag-template tree attr self)
+    (define (walk node root?)
+      (cond
+        [(sxml-element? node)
+         (case (car node)
+           [(*raw* *comment* *doctype* @ style) node]
+           [(slot island) (rebuild node (sxml-attrs node) (map (lambda (c) (walk c #f)) (sxml-children node)))]
+           [else
+            (let ([children (map (lambda (c) (walk c #f)) (sxml-children node))])
+              (if (and (lookup-component (car node)) (not (and root? (eq? (car node) self))))
+                  (rebuild node (sxml-attrs node) children)   ; nested component: tag only its slot content
+                  (rebuild node (append (sxml-attrs node) (list (list attr #t))) children)))])]
+        [(pair? node) (map (lambda (c) (walk c root?)) node)]
+        [else node]))
+    (walk tree #t))
+
+  (define (apply-component-styles name out)
+    (let-values ([(out styles) (extract-styles out)])
+      (if (null? styles)
+          out
+          (let* ([id (scope-id name)]
+                 [scoped? (exists (lambda (s) (not (car s))) styles)]
+                 [css (map (lambda (s) (if (car s) (cdr s) (scope-css (cdr s) id))) styles)])
+            (let ([out (if scoped? (tag-template out (scope-attr-name id) name) out)])
+              (if (page-styles)
+                  (begin (for-each note-style! css) out)
+                  ;; no page collector (rendering outside a build): keep inline
+                  (list `(style ,(string-join css "\n")) out)))))))
 
   (define (expand-island node)
     (let* ([props (attrs->props (sxml-attrs node))]

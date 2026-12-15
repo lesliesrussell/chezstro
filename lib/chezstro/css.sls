@@ -1,0 +1,163 @@
+#!chezscheme
+;; chezstro-7ua
+;; Scoped CSS. Every compound selector of every rule gets
+;; `:where([data-cs-<id>])` appended (before any pseudo-element), so the rule
+;; only matches elements of one component's template, without changing
+;; specificity. `:global(sel)` opts a part of a selector out of scoping.
+;; Rules inside @media/@supports/@container/@layer blocks are scoped too;
+;; @keyframes, @font-face and other at-rules are left as written.
+(library (chezstro css)
+  (export scope-css scope-id scope-attr-name)
+  (import (chezscheme) (chezstro util))
+
+  ;; Stable short id for a component name (FNV-1a, 32 bit).
+  (define (scope-id name)
+    (let loop ([bs (bytevector->u8-list (string->utf8 (if (symbol? name) (symbol->string name) name)))]
+               [h #x811c9dc5])
+      (if (null? bs)
+          (string-downcase (number->string h 36))
+          (loop (cdr bs) (mod (* (logxor h (car bs)) #x01000193) #x100000000)))))
+
+  (define (scope-attr-name id) (string->symbol (string-append "data-cs-" id)))
+
+  (define (strip-comments css)
+    (let loop ([start 0] [acc '()])
+      (let ([i (string-contains css "/*" start)])
+        (if (not i)
+            (apply string-append (reverse (cons (substring css start (string-length css)) acc)))
+            (let ([e (string-contains css "*/" (+ i 2))])
+              (loop (if e (+ e 2) (string-length css)) (cons (substring css start i) acc)))))))
+
+  ;; Index of the `}` matching the `{` at i (strings respected).
+  (define (block-end css i)
+    (let ([n (string-length css)])
+      (let loop ([j (+ i 1)] [depth 0] [q #f])
+        (cond
+          [(>= j n) n]
+          [q (loop (+ j (if (char=? (string-ref css j) #\\) 2 1)) depth (if (char=? (string-ref css j) q) #f q))]
+          [(memv (string-ref css j) '(#\" #\')) (loop (+ j 1) depth (string-ref css j))]
+          [(char=? (string-ref css j) #\{) (loop (+ j 1) (+ depth 1) #f)]
+          [(char=? (string-ref css j) #\}) (if (= depth 0) j (loop (+ j 1) (- depth 1) #f))]
+          [else (loop (+ j 1) depth #f)]))))
+
+  ;; Next index at or after i of one of chars, outside strings; or n.
+  (define (scan-to css i chars)
+    (let ([n (string-length css)])
+      (let loop ([j i] [q #f])
+        (cond
+          [(>= j n) n]
+          [q (loop (+ j (if (char=? (string-ref css j) #\\) 2 1)) (if (char=? (string-ref css j) q) #f q))]
+          [(memv (string-ref css j) '(#\" #\')) (loop (+ j 1) (string-ref css j))]
+          [(memv (string-ref css j) chars) j]
+          [else (loop (+ j 1) #f)]))))
+
+  ;; Split s on ch at nesting depth 0 (parens, brackets, strings).
+  (define (split-top s ch)
+    (let ([n (string-length s)])
+      (let loop ([i 0] [start 0] [depth 0] [q #f] [acc '()])
+        (cond
+          [(>= i n) (reverse (cons (substring s start n) acc))]
+          [q (loop (+ i (if (char=? (string-ref s i) #\\) 2 1)) start depth (if (char=? (string-ref s i) q) #f q) acc)]
+          [else
+           (let ([c (string-ref s i)])
+             (cond
+               [(memv c '(#\" #\')) (loop (+ i 1) start depth c acc)]
+               [(memv c '(#\( #\[)) (loop (+ i 1) start (+ depth 1) #f acc)]
+               [(memv c '(#\) #\])) (loop (+ i 1) start (max 0 (- depth 1)) #f acc)]
+               [(and (= depth 0) (char=? c ch)) (loop (+ i 1) (+ i 1) depth #f (cons (substring s start i) acc))]
+               [else (loop (+ i 1) start depth #f acc)]))]))))
+
+  ;; Tokenize a selector into compounds and combinators: list of
+  ;; (compound . "x") and (comb . " > ").
+  (define (selector-parts sel)
+    (let ([n (string-length sel)])
+      (let loop ([i 0] [start 0] [depth 0] [acc '()])
+        (define (push-compound acc)
+          (if (> i start) (cons (cons 'compound (substring sel start i)) acc) acc))
+        (cond
+          [(>= i n) (reverse (push-compound acc))]
+          [else
+           (let ([c (string-ref sel i)])
+             (cond
+               [(memv c '(#\( #\[)) (loop (+ i 1) start (+ depth 1) acc)]
+               [(memv c '(#\) #\])) (loop (+ i 1) start (max 0 (- depth 1)) acc)]
+               [(and (= depth 0) (or (char-whitespace? c) (memv c '(#\> #\+ #\~))))
+                ;; consume the whole combinator run
+                (let cl ([j i] [sym #f])
+                  (if (and (< j n) (or (char-whitespace? (string-ref sel j)) (memv (string-ref sel j) '(#\> #\+ #\~))))
+                      (cl (+ j 1) (or sym (and (memv (string-ref sel j) '(#\> #\+ #\~)) (string-ref sel j))))
+                      (loop j j 0 (cons (cons 'comb (if sym (string #\space sym #\space) " ")) (push-compound acc)))))]
+               [else (loop (+ i 1) start depth acc)]))]))))
+
+  (define legacy-pseudo-elements '(":before" ":after" ":first-line" ":first-letter"))
+
+  (define (scope-compound compound tag)
+    (cond
+      [(and (string-prefix? ":global(" compound) (string-suffix? ")" compound))
+       (substring compound 8 (- (string-length compound) 1))]
+      [else
+       (let ([pe (or (string-contains compound "::")
+                     (let loop ([ps legacy-pseudo-elements])
+                       (cond [(null? ps) #f]
+                             [(let ([k (string-contains compound (car ps))])
+                                (and k (not (and (> k 0) (char=? (string-ref compound (- k 1)) #\:))) k))
+                              => (lambda (k) k)]
+                             [else (loop (cdr ps))])))])
+         (if pe
+             (string-append (substring compound 0 pe) tag (substring compound pe (string-length compound)))
+             (string-append compound tag)))]))
+
+  (define (scope-selector sel tag)
+    (let ([sel (string-trim sel)])
+      (if (and (string-prefix? ":global(" sel) (string-suffix? ")" sel)
+               (= (length (selector-parts sel)) 1))
+          (substring sel 8 (- (string-length sel) 1))
+          (apply string-append
+                 (map (lambda (p) (if (eq? (car p) 'comb) (cdr p) (scope-compound (cdr p) tag)))
+                      (selector-parts sel))))))
+
+  (define (scope-selector-list prelude tag)
+    (string-join (map (lambda (s) (scope-selector s tag)) (split-top prelude #\,)) ", "))
+
+  (define scoping-at-rules '("@media" "@supports" "@container" "@layer" "@scope" "@document"))
+
+  (define (scope-rules css tag)
+    (let ([n (string-length css)])
+      (let loop ([i 0] [acc '()])
+        (let ([i (let skip ([i i]) (if (and (< i n) (char-whitespace? (string-ref css i))) (skip (+ i 1)) i))])
+          (cond
+            [(>= i n) (string-join (reverse acc) "\n")]
+            [(char=? (string-ref css i) #\@)
+             (let ([stop (scan-to css i '(#\{ #\;))])
+               (if (or (>= stop n) (char=? (string-ref css stop) #\;))
+                   (loop (min n (+ stop 1)) (cons (substring css i (min n (+ stop 1))) acc))
+                   (let* ([end (block-end css stop)]
+                          [prelude (string-trim (substring css i stop))]
+                          [name (car (string-split prelude #\space))]
+                          [body (substring css (+ stop 1) end)])
+                     (loop (min n (+ end 1))
+                           (cons (if (member (string-downcase name) scoping-at-rules)
+                                     (string-append prelude " {\n" (scope-rules body tag) "\n}")
+                                     (string-append prelude " {" body "}"))
+                                 acc)))))]
+            [else
+             (let ([stop (scan-to css i '(#\{))])
+               (if (>= stop n)
+                   (string-join (reverse acc) "\n")   ; trailing garbage dropped
+                   (let ([end (block-end css stop)])
+                     (loop (min n (+ end 1))
+                           (cons (string-append (scope-selector-list (substring css i stop) tag)
+                                                " {" (substring css (+ stop 1) end) "}")
+                                 acc)))))])))))
+
+  (define cache (make-hashtable string-hash string=?))
+
+  ;; Scope css to elements carrying the attribute data-cs-<id>.
+  (define (scope-css css id)
+    (let ([key (string-append id "\x0;" css)])
+      (or (hashtable-ref cache key #f)
+          (let ([out (scope-rules (strip-comments css)
+                                  (string-append ":where([" (symbol->string (scope-attr-name id)) "])"))])
+            (hashtable-set! cache key out)
+            out))))
+  )
