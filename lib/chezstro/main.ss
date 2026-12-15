@@ -1,7 +1,8 @@
 ;; chezstro-jvb
 ;; chezstro command line: new | build | dev | preview | routes
 (import (chezscheme)
-        (chezstro util) (chezstro build) (chezstro router) (chezstro server) (chezstro check))
+        (chezstro util) (chezstro build) (chezstro router) (chezstro server) (chezstro check)
+        (chezstro scaffold))  ; chezstro-r4d.2
 
 (define version "0.1.0")
 
@@ -9,7 +10,7 @@
   (display "chezstro — an Astro-style static site generator in Chez Scheme
 
 Usage:
-  chezstro new <dir>            scaffold a project (from examples/blog)
+  chezstro new [dir] [opts]     create a project (asks questions in a terminal)
   chezstro build [dir]          build the site into dist/
   chezstro dev [dir] [opts]     serve with rebuild-on-save and live reload
   chezstro preview [dir] [opts] serve the built dist/ (and on-demand pages)
@@ -18,7 +19,17 @@ Usage:
   chezstro check [dir]          build to a scratch dir and report broken
                                 links, missing anchors and alt text
 
-Options:
+Options for new:
+  --template <t>  basics (default), blog, docs, minimal, ssr; a directory;
+                  or a git repo: user/repo[/sub/dir][#ref], github:, gitlab:,
+                  bitbucket:, or an https://, ssh://, git@ or file:// URL
+  --title <s>     site title (default: from the directory name)
+  --git, --no-git initialise a git repository with a first commit
+  -y, --yes       accept every default without asking
+  --dry-run       list the files that would be created
+  --no-ai         don't write AGENTS.md
+
+Options for dev, preview and serve:
   --port <n>    port to listen on (default 4321)
   --host <ip>   address to bind (default 127.0.0.1; IPv6 too: ::1, ::)
 "))
@@ -31,15 +42,25 @@ Options:
     (exit 1)))
 
 ;; Split argv into positional args and an alist of --options.
+;; chezstro-r4d.2: flags in boolean-flags never take a value; --name=value
+;; works; -y is --yes; repeated options (--add a --add b) all appear in the alist.
+(define boolean-flags '(yes no-git git dry-run no-ai help version open))
+
 (define (parse-args args)
   (let loop ([args args] [pos '()] [opts '()])
     (cond
-      [(null? args) (values (reverse pos) opts)]
+      [(null? args) (values (reverse pos) (reverse opts))]
+      [(member (car args) '("-y")) (loop (cdr args) pos (cons '(yes . #t) opts))]
+      [(member (car args) '("-h")) (loop (cdr args) pos (cons '(help . #t) opts))]
       [(string-prefix? "--" (car args))
-       (let ([name (string->symbol (substring (car args) 2 (string-length (car args))))])
-         (if (and (pair? (cdr args)) (not (string-prefix? "--" (cadr args))))
-             (loop (cddr args) pos (cons (cons name (cadr args)) opts))
-             (loop (cdr args) pos (cons (cons name #t) opts))))]
+       (let* ([arg (substring (car args) 2 (string-length (car args)))]
+              [eq (string-index arg #\=)])
+         (if eq
+             (loop (cdr args) pos (cons (cons (string->symbol (substring arg 0 eq)) (substring arg (+ eq 1) (string-length arg))) opts))
+             (let ([name (string->symbol arg)])
+               (if (and (not (memq name boolean-flags)) (pair? (cdr args)) (not (string-prefix? "--" (cadr args))))
+                   (loop (cddr args) pos (cons (cons name (cadr args)) opts))
+                   (loop (cdr args) pos (cons (cons name #t) opts))))))]
       [else (loop (cdr args) (cons (car args) pos) opts)])))
 
 (define (project-dir pos)
@@ -86,20 +107,121 @@ Options:
                         (if (route-dynamic? r) "  (dynamic)" "")))
               routes)))
 
-(define (run-new pos)
-  (when (null? pos) (die "usage: chezstro new <dir>"))
-  (let* ([dest (car pos)]
-         [home (or (getenv "CHEZSTRO_HOME") (die "CHEZSTRO_HOME is not set; run via bin/chezstro"))]
-         [template (path-join home "examples" "blog")])
-    (when (and (file-exists? dest) (pair? (directory-list dest)))
-      (die "~a exists and is not empty" dest))
-    (for-each (lambda (rel)
-                ;; chezstro-7n4: keep .gitignore, skip build output and caches
-                (unless (or (string-prefix? "dist/" rel) (string-prefix? ".chezstro-cache/" rel)
-                            (and (string-prefix? "." (path-last rel)) (not (string=? (path-last rel) ".gitignore"))))
-                  (copy-file (path-join template rel) (path-join dest rel))))
-              (directory-walk template))
-    (printf "\n  ✓ created ~a\n\n  next:\n    cd ~a\n    chezstro dev\n\n" dest dest)))
+;; chezstro-r4d.2
+;; ---------------------------------------------------------------- new
+(define (tty?) (zero? (system "test -t 0 && test -t 1")))
+(define (have-git?) (zero? (system "command -v git >/dev/null 2>&1")))
+(define (inside-git-work-tree? dir)
+  (zero? (system (format "git -C ~a rev-parse --is-inside-work-tree >/dev/null 2>&1" (shell-quote dir)))))
+
+(define (ask question default)
+  (printf "  ~a ~a " question (if (string=? default "") "›" (format "(~a) ›" default)))
+  (flush-output-port (current-output-port))
+  (let ([line (get-line (current-input-port))])
+    (if (eof-object? line)
+        (begin (newline) default)
+        (let ([t (string-trim line)]) (if (string=? t "") default t)))))
+
+(define (ask-yes question default)
+  (let ([a (string-downcase (ask question (if default "Y/n" "y/N")))])
+    (cond [(member a '("y" "yes")) #t] [(member a '("n" "no")) #f] [else default])))
+
+(define (ask-template)
+  (printf "\n  Which template?\n")
+  (let loop ([ts builtin-templates] [i 1])
+    (unless (null? ts)
+      (printf "    ~a. ~8a ~a\n" i (car (car ts)) (caddr (car ts)))
+      (loop (cdr ts) (+ i 1))))
+  (let* ([a (ask "Number, name, path or user/repo" "basics")]
+         [n (string->number a)])
+    (if (and n (integer? n) (<= 1 n (length builtin-templates)))
+        (car (list-ref builtin-templates (- n 1)))
+        a)))
+
+(define (parent-dir p)
+  (let ([segs (filter (lambda (s) (not (string=? s ""))) (string-split p #\/))])
+    (cond [(<= (length segs) 1) (if (string-prefix? "/" p) "/" ".")]
+          [else (string-append (if (string-prefix? "/" p) "/" "")
+                               (string-join (reverse (cdr (reverse segs))) "/"))])))
+
+;; Resolve a template name to a directory, calling k with it. Git templates
+;; are cloned into a temporary directory that is removed afterwards.
+(define (with-template home spec k)
+  (define (check dir what)
+    (unless (file-directory? dir) (die "template ~a not found" what))
+    (unless (file-directory? (path-join dir "src/pages"))
+      (die "~a doesn't look like a chezstro project (no src/pages/)" what))
+    dir)
+  (cond
+    [(builtin-template-dir home spec) => (lambda (dir) (k (check dir spec)))]
+    [(file-directory? spec) (k (check spec spec))]
+    [(parse-git-spec spec)
+     => (lambda (g)
+          (unless (have-git?) (die "git is needed to fetch ~a" spec))
+          (let ([tmp (path-join (or (getenv "TMPDIR") "/tmp")
+                                (format "chezstro-template-~a-~a" (time-second (current-time)) (random 1000000)))])
+            (dynamic-wind
+              void
+              (lambda ()
+                (printf "  fetching ~a~a ...\n" (car g) (if (cadr g) (string-append " #" (cadr g)) ""))
+                (unless (zero? (system (format "git clone --quiet --depth 1 ~a -- ~a ~a"
+                                               (if (cadr g) (string-append "--branch " (shell-quote (cadr g))) "")
+                                               (shell-quote (car g)) (shell-quote tmp))))
+                  (die "could not clone ~a" (car g)))
+                (k (check (if (caddr g) (path-join tmp (caddr g)) tmp) spec)))
+              (lambda () (when (file-exists? tmp) (remove-tree tmp))))))]
+    [else
+     (die "unknown template ~s; try one of: ~a, a directory, or user/repo"
+          spec (string-join (map car builtin-templates) ", "))]))
+
+(define (run-new pos opts)
+  (let* ([home (or (getenv "CHEZSTRO_HOME") (die "CHEZSTRO_HOME is not set; run via bin/chezstro"))]
+         [interactive? (and (not (alist-ref opts 'yes)) (not (alist-ref opts 'dry-run)) (tty?))]
+         [_ (when interactive? (printf "\n  (λ) chezstro new\n\n"))]
+         [dest (cond [(pair? pos) (car pos)]
+                     [interactive? (ask "Where should the project go?" "./my-site")]
+                     [else (die "usage: chezstro new <dir> [--template name] (see chezstro help)")])]
+         [_ (when (and (file-exists? dest) (not (file-directory? dest))) (die "~a is a file" dest))]
+         [_ (when (and (file-directory? dest) (pair? (directory-list dest))) (die "~a exists and is not empty" dest))]
+         [template (let ([t (alist-ref opts 'template)])
+                     (cond [(string? t) t]
+                           [t (die "--template needs a name")]
+                           [interactive? (ask-template)]
+                           [else "basics"]))]
+         [title (let ([t (alist-ref opts 'title)]) (if (string? t) t (title-from-dir dest)))]
+         [git? (cond [(alist-ref opts 'no-git) #f]
+                     [(alist-ref opts 'git) (or (have-git?) (die "--git: git is not installed"))]
+                     [(not (have-git?)) #f]
+                     [(inside-git-work-tree? (parent-dir dest))
+                      (when interactive? (printf "  (already inside a git repository: not running git init)\n"))
+                      #f]
+                     [interactive? (ask-yes "Initialise a git repository?" #t)]
+                     [else (and (alist-ref opts 'yes) #t)])])
+    (with-template home template
+      (lambda (dir)
+        (let ([plan (plan-project dir `((title . ,title) (template . ,template) (no-ai . ,(alist-ref opts 'no-ai #f))))])
+          (if (alist-ref opts 'dry-run)
+              (begin
+                (printf "\n  would create ~a from ~a (~a):\n" dest template (plural (length plan) "file"))
+                (for-each (lambda (item) (printf "    ~a~a\n" (car item) (if (eq? (cadr item) 'write) "  (generated)" ""))) plan)
+                (when git? (printf "  would run git init and commit\n"))
+                (newline))
+              (begin
+                (apply-plan! dest plan)
+                (printf "\n  ✓ created ~a from the ~a template (~a)\n" dest template (plural (length plan) "file"))
+                (when git?
+                  (if (zero? (system (format "cd ~a && git init -q && git add -A && git commit -q -m ~a >/dev/null 2>&1"
+                                             (shell-quote dest) (shell-quote "Initial commit from chezstro"))))
+                      (printf "  ✓ initialised a git repository\n")
+                      (printf "  ! git init or the first commit failed; run git yourself in ~a\n" dest)))
+                (printf "\n  next:\n    cd ~a\n    chezstro dev        # http://127.0.0.1:4321/\n\n" (shell-arg dest))
+                (printf "  then open src/pages/ and start editing.\n\n"))))))))
+
+;; Quote a path for display in a shell command only when it needs it.
+(define (shell-arg s)
+  (if (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\/)))) (string->list s))
+      s
+      (shell-quote s)))
 
 (define (main args)
   (let-values ([(pos opts) (parse-args args)])
@@ -115,7 +237,7 @@ Options:
            (serve-preview (project-dir rest) (alist-ref opts 'host "127.0.0.1") (port-opt opts))]
           [(string=? cmd "routes") (run-routes (project-dir rest))]
           [(string=? cmd "check") (run-check (project-dir rest))]
-          [(string=? cmd "new") (run-new rest)]
+          [(string=? cmd "new") (run-new rest opts)]
           [else (usage) (exit 1)])))))
 
 (main (cdr (command-line)))

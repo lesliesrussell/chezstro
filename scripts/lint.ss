@@ -14,6 +14,7 @@
       '((chezstro util) (chezstro html) (chezstro json) (chezstro frontmatter)
         (chezstro markdown) (chezstro context) (chezstro components) (chezstro content)
         (chezstro router) (chezstro runtime) (chezstro css) (chezstro images) (chezstro highlight) (chezstro api) (chezstro build) (chezstro server)
-        (chezstro redirects) (chezstro check) (chezstro i18n) (chezstro integrations)))))  ; chezstro-s5o, chezstro-dx4, chezstro-x8u
+        (chezstro redirects) (chezstro check) (chezstro i18n) (chezstro integrations)
+        (chezstro scaffold)))))  ; chezstro-s5o, chezstro-dx4, chezstro-x8u, chezstro-r4d.2
 (printf "lint: ~a warning(s)\n" warned)
 (exit (if (= warned 0) 0 1))

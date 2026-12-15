@@ -21,7 +21,7 @@ Requires Chez Scheme 10 (`brew install chezscheme`; the binary may be called
 `chez` or `scheme`; set `CHEZ=` to override). There are no other dependencies.
 
 ```sh
-bin/chezstro new my-site      # scaffold from examples/blog
+bin/chezstro new my-site      # asks for a template; --template blog -y to skip
 bin/chezstro dev my-site      # http://127.0.0.1:4321, rebuild-on-save + live reload
 bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
@@ -48,6 +48,42 @@ The output directory is deleted and rebuilt on every build. To protect your
 files, chezstro only deletes a directory it created, marked by a
 `.chezstro-output` file. It refuses `out-dir` values inside `src/` or `public/`,
 or ones that point at an existing file.
+
+## Creating a project
+
+`chezstro new` asks where the project should go, which template to start
+from, and whether to run `git init`. Pass options to skip the questions; with
+no terminal attached it uses the defaults.
+
+| Template | What you get |
+|---|---|
+| `basics` (default) | A welcome page that tours the project: where things live, the commands, next steps with code, links to Scheme docs |
+| `blog` | `examples/blog`: collections, tags, pagination, RSS, an island, i18n, view transitions |
+| `docs` | Docs from a Markdown collection: sectioned sidebar, "on this page", previous/next |
+| `minimal` | One page |
+| `ssr` | `(output . server)`: a cookie-backed form, a JSON endpoint, one prerendered page |
+
+```sh
+chezstro new my-site --template docs --git -y
+chezstro new my-site --template ada/site-template        # GitHub repo (main branch)
+chezstro new my-site --template ada/mono/sites/blog#v2   # sub directory at a ref
+chezstro new my-site --template gitlab:ada/site          # also bitbucket:, https://, git@, file://
+chezstro new my-site --template ../another-site          # any local chezstro project
+chezstro new my-site --dry-run                           # list the files, write nothing
+```
+
+| Option | |
+|---|---|
+| `--template <t>` | a built-in name, a directory, or a git repository (cloned with `git clone --depth 1`) |
+| `--title <s>` | the `title` in `chezstro.config.ss` (default: from the directory name) |
+| `--git` / `--no-git` | `git init` plus a first commit. With `-y` the default is yes, unless the directory is already inside a git repository |
+| `-y`, `--yes` | accept every default |
+| `--dry-run` | print the plan |
+| `--no-ai` | skip `AGENTS.md` |
+
+The copy leaves out `dist/`, caches, `.git` and dotfiles other than
+`.gitignore`. It writes a `README.md` (unless the template has one), a
+`.gitignore`, and an `AGENTS.md` that explains the project to coding agents.
 
 ## Project layout
 

@@ -4,7 +4,8 @@
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
         (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
-        (chezstro integrations) (chezstro request))
+        (chezstro integrations) (chezstro request)
+        (chezstro scaffold))  ; chezstro-r4d.2
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -921,6 +922,48 @@
               (list (map problem-message problems) pages)
               (list '() (cdr t)))))
     '(("basics" . 2) ("minimal" . 1) ("docs" . 6) ("ssr" . 2))))
+
+;; ------------------------------------------------------------ scaffold
+;; chezstro-r4d.2
+(group "scaffold"
+  (test "user/repo" (parse-git-spec "ada/site") '("https://github.com/ada/site.git" #f #f))
+  (test "sub dir + ref" (parse-git-spec "ada/mono/sites/blog#v2") '("https://github.com/ada/mono.git" "v2" "sites/blog"))
+  (test "gitlab" (parse-git-spec "gitlab:ada/site") '("https://gitlab.com/ada/site.git" #f #f))
+  (test "url + ref" (parse-git-spec "https://git.example.org/x.git#main") '("https://git.example.org/x.git" "main" #f))
+  (test "file url" (parse-git-spec "file:///srv/t") '("file:///srv/t" #f #f))
+  (test "relative path is not git" (parse-git-spec "./a/b") #f)
+  (test "bare name is not git" (parse-git-spec "basics") #f)
+  (test "no .. in sub dir" (parse-git-spec "ada/site/../../etc") #f)
+  (test "no shell chars" (parse-git-spec "ada/site;rm") #f)
+  (test "title from dir" (map title-from-dir '("my-cool_site" "a/b/blog/" "x")) '("My cool site" "Blog" "X"))
+  (test "set title keeps the rest"
+        (set-config-title ";; c\n((title . \"Old \\\"q\\\"\") (base . \"/\"))" "New \"t\"")
+        ";; c\n((title . \"New \\\"t\\\"\") (base . \"/\"))")
+  (test "no title" (set-config-title "((base . \"/\"))" "x") #f)
+  (test "shell-quote" (shell-quote "it's") "'it'\\''s'")
+  (let ([root (make-project "tpl"
+                '(("chezstro.config.ss" . ";; keep me\n((title . \"T\"))")
+                  ("src/pages/index.ss" . "\"x\"")
+                  ("README.md" . "mine")
+                  ("dist/index.html" . "old") (".chezstro-cache/x" . "c") (".git/HEAD" . "h")
+                  (".env" . "SECRET=1") (".gitignore" . "dist/") ("src/.DS_Store" . "")))])
+    (test "template files skip output, caches, VCS and dotfiles"
+          (sort string<? (template-files root))
+          '(".gitignore" "README.md" "chezstro.config.ss" "src/pages/index.ss"))
+    (let ([plan (plan-project root '((title . "Site") (template . "t") (no-ai . #f)))])
+      (test "plan" (map (lambda (i) (list (car i) (cadr i))) plan)
+            '((".gitignore" copy) ("README.md" copy) ("chezstro.config.ss" write) ("src/pages/index.ss" copy) ("AGENTS.md" write)))
+      (test "config personalised" (caddr (assoc "chezstro.config.ss" plan)) ";; keep me\n((title . \"Site\"))")
+      (let ([dest (path-join tmp "tpl-out")])
+        (remove-tree dest)
+        (apply-plan! dest plan)
+        (test "applied" (map (lambda (f) (file-exists? (path-join dest f))) '("AGENTS.md" "README.md" ".env" "dist")) '(#t #t #f #f))))
+    (test "no-ai, generated README"
+          (map car (plan-project (make-project "tpl2" '(("src/pages/index.ss" . "1")))
+                                 '((title . "S") (template . "t") (no-ai . #t))))
+          '("src/pages/index.ss" ".gitignore" "README.md")))
+  (for-each (lambda (t) (test (string-append "builtin " (car t)) (file-directory? (builtin-template-dir "." (car t))) #t))
+            builtin-templates))
 
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))

@@ -22,10 +22,11 @@ dev site=example *args:
 preview site=example *args:
     {{ chezstro }} preview {{ site }} {{ args }}
 
-# Scaffold a new project from the example site
+# chezstro-r4d.2
+# Create a project (e.g. `just new my-site --template docs -y`)
 [group('dev')]
-new dir:
-    {{ chezstro }} new {{ dir }}
+new dir *args:
+    {{ chezstro }} new {{ dir }} {{ args }}
 
 # List a site's routes
 [group('dev')]
