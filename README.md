@@ -150,8 +150,10 @@ request, put `(define prerender #f)` in it. To make that the default, set
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders
 on-demand routes from `src/`, so deploy the whole project. Static files and
 redirects win over on-demand routes. Request bodies are limited to 1 MiB.
-Header values can't contain CR or LF. The server is single-threaded; for
-production, run it behind a reverse proxy. `chezstro check` treats links to
+Header values can't contain CR or LF. The server handles up to 64
+connections at once, each on its own thread. Static files are served in
+parallel, and on-demand rendering runs one request at a time. For production,
+run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
 
 ### Integrations
@@ -394,9 +396,8 @@ just check       # lint, test, check-site, build the example
 just dev         # serve examples/blog
 ```
 
-Known limits: the dev server is single-threaded, with a 2 s read timeout per
-connection, and IPv4 only. Markdown has no reference-style links or setext
-headings. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block. Scoped styles are
+Known limits: the server has a 2 s read timeout per request head and is
+IPv4 only. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block. Scoped styles are
 combined into one sheet, so put `@import` in `public/` CSS instead. Without
 ImageMagick, JPEGs with EXIF rotation are served unresized, because `cwebp`
 and `sips` don't rotate pixels.

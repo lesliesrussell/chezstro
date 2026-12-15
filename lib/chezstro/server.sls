@@ -25,9 +25,17 @@
   (define c-setsockopt (foreign-procedure "setsockopt" (int int int u8* int) int))
   (define c-bind (foreign-procedure "bind" (int u8* int) int))
   (define c-listen (foreign-procedure "listen" (int int) int))
-  (define c-accept (foreign-procedure "accept" (int uptr uptr) int))
-  (define c-recv (foreign-procedure "recv" (int u8* size_t int) ssize_t))
-  (define c-send (foreign-procedure "send" (int u8* size_t int) ssize_t))
+  ;; chezstro-8y4: calls that block are __collect_safe, so a thread waiting
+  ;; in accept/recv/send does not stop the others from collecting. Their
+  ;; buffers are locked so the collector cannot move them meanwhile.
+  (define c-accept (foreign-procedure __collect_safe "accept" (int uptr uptr) int))
+  (define c-recv* (foreign-procedure __collect_safe "recv" (int u8* size_t int) ssize_t))
+  (define c-send* (foreign-procedure __collect_safe "send" (int u8* size_t int) ssize_t))
+  (define (with-locked bv thunk)
+    (lock-object bv)
+    (dynamic-wind void thunk (lambda () (unlock-object bv))))
+  (define (c-recv fd bv n flags) (with-locked bv (lambda () (c-recv* fd bv n flags))))
+  (define (c-send fd bv n flags) (with-locked bv (lambda () (c-send* fd bv n flags))))
   (define c-close (foreign-procedure "close" (int) int))
   (define c-signal (foreign-procedure "signal" (int uptr) uptr))
 
@@ -286,8 +294,33 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   ;; ------------------------------------------------------------ servers
 
   (define (log-request method path code start)
-    (printf "  ~a ~a ~a ~ams\n" method path code (- (real-time) start))
-    (flush-output-port (current-output-port)))
+    (with-mutex log-lock   ; chezstro-8y4
+      (printf "  ~a ~a ~a ~ams\n" method path code (- (real-time) start))
+      (flush-output-port (current-output-port))))
+
+  ;; chezstro-8y4
+  ;; One thread per connection (at most max-connections at once), so a slow
+  ;; client cannot hold up others. Building and rendering touch global state
+  ;; and run under render-lock; static files are served concurrently.
+  (define max-connections 64)
+  (define render-lock (make-mutex))
+  (define log-lock (make-mutex))
+  (define slots-lock (make-mutex))
+  (define slots-free (make-condition))
+  (define active-connections 0)
+
+  (define (acquire-slot!)
+    (with-mutex slots-lock
+      (let wait ()
+        (when (>= active-connections max-connections)
+          (condition-wait slots-free slots-lock)
+          (wait)))
+      (set! active-connections (+ active-connections 1))))
+
+  (define (release-slot!)
+    (with-mutex slots-lock
+      (set! active-connections (- active-connections 1))
+      (condition-signal slots-free)))
 
   (define (serve-loop host port handler banner)
     (let-values ([(fd port) (open-listener host port)])
@@ -295,8 +328,18 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (let loop ()
         (let ([client (c-accept fd 0 0)])
           (when (>= client 0)
+            (acquire-slot!)
+            (fork-thread
+              (lambda ()
+                (dynamic-wind
+                  void
+                  (lambda () (handle-connection client handler))
+                  (lambda () (c-close client) (release-slot!))))))
+          (loop)))))
+
+  (define (handle-connection client handler)
             (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
-            (guard (c [#t (printf "  request error: ~a\n" (condition->string c))])
+            (guard (c [#t (with-mutex log-lock (printf "  request error: ~a\n" (condition->string c)))])
               (let ([req (read-request-head client)])
                 (cond
                   [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
@@ -307,9 +350,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                      (if (< (length parts) 2)
                          (respond client 400 "text/plain" "bad request" #f)
                          ;; chezstro-px0: headers and body for on-demand pages
-                         (handler client (car parts) (cadr parts) (parse-headers head) (cdr req))))])))
-            (c-close client))
-          (loop)))))
+                         (handler client (car parts) (cadr parts) (parse-headers head) (cdr req))))]))))
 
   ;; chezstro-9ms: configured redirects answer before files are looked up.
   (define (redirect-for redirects path base)
@@ -389,7 +430,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                 (printf "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))
                                 (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
                                           500 '(("Content-Type" . "text/html; charset=utf-8"))))])
-                  (render-on-demand project route params req))]
+                  (with-mutex render-lock (render-on-demand project route params req)))]   ; chezstro-8y4
            [hs (response-headers res)]
            [type (let ([h (find (lambda (h) (string-ci=? (car h) "content-type")) hs)])
                    (if h (cdr h) (mime-type path)))]
@@ -456,7 +497,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (printf "  built ~a pages in ~ams\n" (length (build-result-pages r)) (build-result-millis r))))
         (flush-output-port (current-output-port)))
       (define (maybe-rebuild!)
-        (unless (equal? signature (watch-signature root)) (rebuild!)))
+        (with-mutex render-lock   ; chezstro-8y4: one build at a time
+          (unless (equal? signature (watch-signature root)) (rebuild!))))
       (rebuild!)
       (serve-loop host port
         (lambda (client method raw-path headers body)
@@ -466,7 +508,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (maybe-rebuild!)
                (respond client 200 "text/plain" (number->string build-id) #f)]
               ;; chezstro-x8u
-              [(begin (maybe-rebuild!) (and (not last-error) (dev-middleware method raw-path)))
+              [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)
                     (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                     (log-request method raw-path (car r) start))]
