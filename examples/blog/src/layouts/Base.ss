@@ -2,7 +2,7 @@
 ;; The site shell. Pages pass a title; children fill the default slot and
 ;; anything marked (@ (slot "head")) lands in <head>.
 (define-component (Base title [description "A site built with chezstro."])
-  `(html (@ (lang "en"))
+  `(html (@ (lang ,(current-locale)))  ; chezstro-dx4
      (head
        (meta (@ (charset "utf-8")))
        (meta (@ (name "viewport") (content "width=device-width, initial-scale=1")))

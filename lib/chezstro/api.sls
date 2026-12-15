@@ -13,6 +13,8 @@
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url
+    ;; i18n (chezstro-dx4)
+    current-locale locale-url i18n-locales i18n-default-locale strip-locale
     ;; images (chezstro-7n4)
     image-url image-size
     ;; syntax highlighting (chezstro-9yf)
@@ -25,7 +27,8 @@
     string-trim string-replace-all read-file-string src-path)
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
-          (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight))
+          (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight)
+          (chezstro i18n))
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))
@@ -92,6 +95,19 @@
                                acc)))))))]))
 
   ;; Prefix an absolute path with the configured base ("/" by default).
+  ;; chezstro-dx4
+  ;; Locale of the page being rendered (#f when i18n is not configured).
+  (define (current-locale) (url-locale (current-url)))
+
+  ;; Base-aware URL of path in locale; without path, the current page in
+  ;; that locale (for language switchers).
+  (define locale-url
+    (case-lambda
+      [(locale) (locale-url locale (current-url))]
+      [(locale path)
+       (unless (i18n-enabled?) (error 'locale-url "no i18n section in chezstro.config.ss"))
+       (href (localize-path locale path))]))
+
   (define (href path)
     (let ([base (config-ref 'base "/")])
       (if (and (string-prefix? "/" path) (not (string=? base "/")))

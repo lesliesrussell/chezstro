@@ -24,7 +24,8 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
-          (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects))
+          (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
+          (chezstro i18n))
 
   (define default-config
     '((site . #f)
@@ -261,6 +262,7 @@
                   [router-used? #f]
                   [pages '()])
              (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
+             (validate-i18n!)  ; chezstro-dx4
              (reset-components!)
              (reset-content!)
              ;; chezstro-7n4
@@ -383,7 +385,35 @@
                                            (when m (write-redirect! (fill-pattern src m) u))))
                                        built))
                            (write-redirect! src dest))))
-                   (parse-redirects (config-ref 'redirects '()))))
+                   (parse-redirects (config-ref 'redirects '())))
+                 ;; chezstro-dx4: i18n fallbacks and the prefixed root
+                 (when (i18n-enabled?)
+                   (let ([built-urls (let ([h (make-hashtable string-hash string=?)])
+                                       (for-each (lambda (p) (hashtable-set! h (car p) #t)) built)
+                                       h)])
+                     (define (free? url)
+                       (and (not (hashtable-ref built-urls url #f))
+                            (let ([segs (path-split-segments url)])
+                              (not (exists (lambda (rel) (hashtable-ref written rel #f))
+                                           (if (null? segs)
+                                               '("index.html")
+                                               (let ([j (string-join segs "/")])
+                                                 (list j (string-append j ".html") (string-append j "/index.html")))))))))
+                     (for-each
+                       (lambda (fb)
+                         (for-each
+                           (lambda (p)
+                             (when (and (string-suffix? ".html" (cdr p))
+                                        (not (member (cdr p) '("404.html" "500.html")))
+                                        (equal? (url-locale (car p)) (cdr fb)))
+                               (let ([target (localize-path (car fb) (strip-locale (car p)))])
+                                 (when (free? target)
+                                   (hashtable-set! built-urls target #t)
+                                   (write-redirect! target (car p))))))
+                           built))
+                       (i18n-fallbacks))
+                     (when (and (i18n-prefix-default?) (free? "/"))
+                       (write-redirect! "/" (localize-path (i18n-default-locale) "/"))))))
                ;; islands
                (let ([islands-dir (src-path "islands")])
                  (vector-for-each
@@ -407,12 +437,28 @@
                           [urls (filter (lambda (p) (and (string-suffix? ".html" (cdr p))
                                                          (not (member (cdr p) '("404.html" "500.html")))))
                                         (reverse pages))])
+                     (define (abs u) (string-append site (if (string=? base "/") u (path-join base u))))
+                     ;; chezstro-dx4: hreflang alternates between translations
+                     (define groups
+                       (let ([h (make-hashtable string-hash string=?)])
+                         (when (i18n-enabled?)
+                           (for-each (lambda (p)
+                                       (let ([k (strip-locale (car p))])
+                                         (hashtable-set! h k (cons (cons (url-locale (car p)) (car p)) (hashtable-ref h k '())))))
+                                     urls))
+                         h))
+                     (define (alternates u)
+                       (let ([g (if (i18n-enabled?) (reverse (hashtable-ref groups (strip-locale u) '())) '())])
+                         (if (< (length g) 2)
+                             '()
+                             (map (lambda (lp) `(xhtml:link (@ (rel "alternate") (hreflang ,(car lp)) (href ,(abs (cdr lp))))))
+                                  g))))
                      (write-file-string
                        (path-join out-dir "sitemap.xml")
                        (sxml->xml
-                         `(urlset (@ (xmlns "http://www.sitemaps.org/schemas/sitemap/0.9"))
-                            ,@(map (lambda (p)
-                                     `(url (loc ,(string-append site (if (string=? base "/") (car p) (path-join base (car p)))))))
+                         `(urlset (@ (xmlns "http://www.sitemaps.org/schemas/sitemap/0.9")
+                                     ,@(if (i18n-enabled?) '((xmlns:xhtml "http://www.w3.org/1999/xhtml")) '()))
+                            ,@(map (lambda (p) `(url (loc ,(abs (car p))) ,@(alternates (car p))))
                                    urls))))))))
              (make-build-result (reverse pages) out-dir
                                 (- (real-time) start)))))]))

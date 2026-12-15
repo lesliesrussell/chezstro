@@ -608,6 +608,41 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-dx4
+  (let* ([cfg "((site . \"https://ex.com\") (base . \"/b\") (i18n . ((locales \"en\" \"fr\" \"pt-br\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))"]
+         [page "`(html (@ (lang ,(current-locale))) (body (a (@ (href ,(locale-url \"fr\")))) (a (@ (href ,(locale-url \"en\")))) (a (@ (href ,(locale-url \"pt-br\" \"/about/\"))))))"]
+         [root (make-project "i18n"
+                 `(("chezstro.config.ss" . ,cfg)
+                   ("src/pages/index.ss" . ,page)
+                   ("src/pages/about.ss" . ,page)
+                   ("src/pages/fr/index.ss" . ,page)
+                   ("src/pages/pt-br/about.ss" . ,page)))])
+    (define (out rel) (read-file-string (path-join root "dist" rel)))
+    (build-site root)
+    (test "default locale page" (contains? (out "about/index.html") "<html lang=\"en\"><body><a href=\"/b/fr/about/\"></a><a href=\"/b/about/\"></a><a href=\"/b/pt-br/about/\"></a>") #t)
+    (test "prefixed locale page" (contains? (out "fr/index.html") "<html lang=\"fr\"><body><a href=\"/b/fr/\"></a><a href=\"/b/\"></a>") #t)
+    (test "fallback redirect" (contains? (out "fr/about/index.html") "url=/b/about/") #t)
+    (test "no fallback without mapping" (file-exists? (path-join root "dist/pt-br/index.html")) #f)
+    (test "sitemap hreflang"
+          (let ([sm (out "sitemap.xml")])
+            (list (contains? sm "xmlns:xhtml=\"http://www.w3.org/1999/xhtml\"")
+                  (contains? sm "<url><loc>https://ex.com/b/about/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://ex.com/b/about/\"/><xhtml:link rel=\"alternate\" hreflang=\"pt-br\" href=\"https://ex.com/b/pt-br/about/\"/></url>")
+                  (contains? sm "fr/about")))
+          '(#t #t #f)))
+  (let ([root (make-project "i18n-prefix"
+                '(("chezstro.config.ss" . "((i18n . ((locales \"en\" \"de\") (default-locale . \"en\") (prefix-default-locale . #t))))")
+                  ("src/pages/en/index.ss" . "`(p ,(current-locale) ,(locale-url \"de\"))")))])
+    (build-site root)
+    (test "prefixed default locale" (contains? (read-file-string (path-join root "dist/en/index.html")) "<p>en/de/</p>") #t)
+    (test "root redirects to default locale" (contains? (read-file-string (path-join root "dist/index.html")) "url=/en/") #t))
+  (test-error "default-locale must be listed"
+    (build-site (make-project "i18n-bad" '(("chezstro.config.ss" . "((i18n . ((locales \"en\") (default-locale . \"fr\"))))")
+                                          ("src/pages/index.ss" . "\"x\""))))
+    "must be one of")
+  (test-error "unknown locale in locale-url"
+    (build-site (make-project "i18n-bad2" '(("chezstro.config.ss" . "((i18n . ((locales \"en\") (default-locale . \"en\"))))")
+                                           ("src/pages/index.ss" . "(locale-url \"xx\" \"/\")"))))
+    "unknown locale")
   ;; chezstro-s5o
   (test "scan-tags skips script bodies and comments"
         (map car (scan-tags "<!-- <a href=x> --><p id=a class='b c'>t</p><script>\"<a href=y>\"</script><img src=\"a&amp;b.png\" alt>"))

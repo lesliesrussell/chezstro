@@ -83,6 +83,7 @@ src/assets/            images processed by Image / Picture
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
+| `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -107,6 +108,30 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 `default function (element, props)`. The ~1 KB island runtime is linked only on
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### Internationalization
+
+```scheme
+;; chezstro.config.ss
+(i18n . ((locales "en" "fr" "pt-br")
+         (default-locale . "en")
+         (prefix-default-locale . #f)      ; #t: English under /en/, / redirects there
+         (fallback . (("fr" . "en")))))    ; missing /fr/... pages redirect to English
+```
+
+Put translated pages under `src/pages/<locale>/`; the default locale lives at
+the root. In pages, layouts and components:
+
+- `(current-locale)` is the locale of the page being rendered, e.g. for
+  `(html (@ (lang ,(current-locale))))`.
+- `(locale-url "fr" "/about/")` gives `/fr/about/`, including `base`.
+  `(locale-url "fr")` gives the current page in French, for language switchers.
+- `(i18n-locales)`, `(i18n-default-locale)` and `(strip-locale url)` are also
+  available.
+
+`sitemap.xml` lists every translation of a page as
+`<xhtml:link rel="alternate" hreflang=...>`. To localize collections, use
+locale folders such as `src/content/blog/fr/` and filter on `entry-id`.
 
 ### Drafts
 
