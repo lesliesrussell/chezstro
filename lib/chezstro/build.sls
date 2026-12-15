@@ -86,6 +86,9 @@
                     (with-file-context file (lambda () (eval-forms (read-forms file) env))))))
               (directory-walk dir)))
 
+  (define (route-format)
+    (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f)))
+
   (define (static-paths-form? form)
     (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
          (or (eq? (cadr form) 'get-static-paths)
@@ -98,7 +101,10 @@
           (unless form (fail "dynamic route needs (define (get-static-paths) ...)"))
           (let* ([env (copy-environment base-env #t)]
                  [_ (eval form env)]
-                 [paths (with-component-scope (lambda () ((eval 'get-static-paths env))))])
+                 [paths (parameterize ([current-route
+                                        (cons (route-file route)
+                                              (lambda (params) (route-url route params (route-format))))])
+                          (with-component-scope (lambda () ((eval 'get-static-paths env)))))])
             (unless (list? paths) (fail "get-static-paths must return a list"))
             (map (lambda (p)
                    (let ([params (alist-ref p 'params)])

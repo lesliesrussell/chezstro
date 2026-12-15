@@ -56,6 +56,7 @@ src/assets/            images processed by Image / Picture
 | `about.md` with `layout:` | same: frontmatter `layout: Post` names a component; it receives frontmatter, `headings` and `url` as props |
 | `[slug].astro` + `getStaticPaths` | `[slug].ss` + `(define (get-static-paths) (list (static-path '((slug . "a")) '((k . v))) ...))` |
 | `[...path].astro` | `[...path].ss` (rest param; `""` maps to the parent route) |
+| `paginate()` | `(paginate items page-size [extra-params] [extra-props])` in `get-static-paths` of a `[page]` / `[...page]` route; `(prop 'page)` holds `data`, `current-page`, `last-page`, `url` (`prev`/`next`/`first`/`last`) |
 | `Astro.params` / `Astro.props` | `params` / `props` (alists), or `(param 'slug)` / `(prop 'title)` |
 | `Astro.url` | `url`, `(current-url)` |
 | `rss.xml.js` endpoint | `rss.xml.ss`: return a string, or SXML (rendered as XML) |

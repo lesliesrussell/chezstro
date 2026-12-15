@@ -11,7 +11,7 @@
     entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
     entry-ref render-entry entry-headings
     ;; page context
-    param prop current-url current-file static-path config-ref dev-mode?
+    param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url
     ;; images (chezstro-7n4)
     image-url image-size
@@ -49,6 +49,47 @@
     (case-lambda
       [(params) (static-path params '())]
       [(params props) `((params . ,params) (props . ,props))]))
+
+  ;; chezstro-6a7
+  ;; (paginate items page-size [extra-params] [extra-props]) inside
+  ;; get-static-paths of a route with a `page` param. With [...page] the first
+  ;; page is the bare route (/blog/), later ones /blog/2/; with [page] every
+  ;; page is numbered (/blog/1/). Each page gets the prop `page`:
+  ;;   ((data . items-on-this-page) (start . i) (end . j) (size . n)
+  ;;    (total . count) (current-page . k) (last-page . m)
+  ;;    (url . ((current . u) (prev . u|#f) (next . u|#f) (first . u) (last . u))))
+  (define paginate
+    (case-lambda
+      [(items size) (paginate items size '() '())]
+      [(items size extra-params) (paginate items size extra-params '())]
+      [(items size extra-params extra-props)
+       (let ([route (or (current-route) (error 'paginate "call paginate inside get-static-paths"))])
+         (unless (and (integer? size) (> size 0)) (error 'paginate "page size must be a positive integer" size))
+         (let* ([file (car route)]
+                [rest? (and (string-contains file "[...page]") #t)]
+                [_ (unless (or rest? (string-contains file "[page]"))
+                     (error 'paginate (format "~a has no [page] or [...page] parameter" file)))]
+                [total (length items)]
+                [last-page (max 1 (quotient (+ total size -1) size))]
+                [param-of (lambda (k) (if (and rest? (= k 1)) "" (number->string k)))]
+                [url-of (lambda (k) (href ((cdr route) (cons (cons 'page (param-of k)) extra-params))))])
+           (let loop ([k 1] [rest items] [acc '()])
+             (if (> k last-page)
+                 (reverse acc)
+                 (let* ([n (min size (length rest))]
+                        [data (list-head rest n)]
+                        [start (* (- k 1) size)]
+                        [page `((data . ,data) (start . ,start) (end . ,(max start (- (+ start n) 1)))
+                                (size . ,size) (total . ,total) (current-page . ,k) (last-page . ,last-page)
+                                (url . ((current . ,(url-of k))
+                                        (prev . ,(and (> k 1) (url-of (- k 1))))
+                                        (next . ,(and (< k last-page) (url-of (+ k 1))))
+                                        (first . ,(url-of 1))
+                                        (last . ,(url-of last-page)))))])
+                   (loop (+ k 1) (list-tail rest n)
+                         (cons (static-path (cons (cons 'page (param-of k)) extra-params)
+                                            (cons (cons 'page page) extra-props))
+                               acc)))))))]))
 
   ;; Prefix an absolute path with the configured base ("/" by default).
   (define (href path)

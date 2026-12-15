@@ -301,7 +301,7 @@
   (let* ([r (build-site "examples/blog")]
          [out (build-result-out-dir r)]
          [page (lambda (rel) (read-file-string (path-join out rel)))])
-    (test "page count" (length (build-result-pages r)) 11)
+    (test "page count" (length (build-result-pages r)) 12)
     (test "home has island runtime" (contains? (page "index.html") "/_chezstro/islands.js") #t)
     (test "post has no JS" (contains? (page "blog/hello-world/index.html") "<script") #f)
     (test "drafts excluded" (file-exists? (path-join out "blog/unfinished/index.html")) #f)
@@ -446,6 +446,31 @@
     (let ([html (read-file-string (path-join root "dist/index.html"))])
       (test "Code component" (contains? html "<span class=\"k\">let</span>") #t)
       (test "theme none emits no css" (contains? html "<style>") #f)))
+  ;; chezstro-6a7: pagination
+  (let ([root (make-project "paged"
+                '(("chezstro.config.ss" . "((base . \"/docs\"))")
+                  ("src/pages/list/[...page].ss" . "(define (get-static-paths) (paginate (iota 5) 2))
+(define p (prop 'page))
+(format \"~a|~a|~a|~a|~a|~a\" (alist-ref p 'data) (alist-ref p 'current-page) (alist-ref p 'last-page)
+        (alist-ref* p 'url 'prev) (alist-ref* p 'url 'next) (alist-ref p 'start))")
+                  ("src/pages/num/[page].ss" . "(define (get-static-paths) (paginate '(a b c) 2 '() '((extra . 1))))
+(format \"~a ~a\" (alist-ref* (prop 'page) 'url 'current) (prop 'extra))")
+                  ("src/pages/t/[tag]/[...page].ss" . "(define (get-static-paths) (paginate '(x) 5 '((tag . \"red\"))))
+(alist-ref* (prop 'page) 'url 'first)")
+                  ("src/pages/empty/[...page].ss" . "(define (get-static-paths) (paginate '() 3))
+(format \"~a\" (alist-ref (prop 'page) 'last-page))")))])
+    (define (out rel) (read-file-string (path-join root "dist" rel)))
+    (build-site root)
+    (test "first page at bare route" (out "list/index.html") "(0 1)|1|3|#f|/docs/list/2/|0")
+    (test "middle page" (out "list/2/index.html") "(2 3)|2|3|/docs/list/|/docs/list/3/|2")
+    (test "last page partial" (out "list/3/index.html") "(4)|3|3|/docs/list/2/|#f|4")
+    (test "[page] numbers page 1 + extra props" (out "num/1/index.html") "/docs/num/1/ 1")
+    (test "[page] page 2" (out "num/2/index.html") "/docs/num/2/ 1")
+    (test "extra params" (out "t/red/index.html") "/docs/t/red/")
+    (test "empty list still has one page" (out "empty/index.html") "1"))
+  (test-error "paginate needs a page param"
+    (build-site (make-project "nopage" '(("src/pages/[x].ss" . "(define (get-static-paths) (paginate '(1) 1))\n\"\""))))
+    "has no [page] or [...page] parameter")
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")
