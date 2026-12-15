@@ -13,6 +13,8 @@
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url
+    ;; integrations (chezstro-x8u)
+    integration
     ;; i18n (chezstro-dx4)
     current-locale locale-url i18n-locales i18n-default-locale strip-locale
     ;; images (chezstro-7n4)
@@ -21,14 +23,16 @@
     highlight-code code-block
     ;; rendering helpers
     raw md md-inline class-list json->string sxml->html sxml-text markdown-headings
+    sxml-attrs sxml-attr sxml-children  ; chezstro-x8u: for transform hooks
     ;; data helpers
     alist-ref alist-ref* sort-by take format-date slugify
     string-prefix? string-suffix? string-contains string-split string-join
-    string-trim string-replace-all read-file-string src-path)
+    string-trim string-replace-all read-file-string src-path
+    path-join write-file-string directory-walk)  ; chezstro-x8u: for integrations
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
           (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight)
-          (chezstro i18n))
+          (chezstro i18n) (chezstro integrations))
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

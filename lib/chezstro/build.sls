@@ -25,7 +25,7 @@
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
-          (chezstro i18n))
+          (chezstro i18n) (chezstro integrations))
 
   (define default-config
     '((site . #f)
@@ -232,6 +232,39 @@
 
   (define build-marker ".chezstro-output")
 
+  ;; chezstro-x8u
+  ;; chezstro.config.ss (integrations . ("src/integrations/x.ss" "sitemap")).
+  ;; The built-in sitemap is added unless listed or (sitemap . #f).
+  (define (load-integrations root)
+    (let* ([specs (config-ref 'integrations '())]
+           [_ (unless (list? specs) (fail "integrations must be a list of files or built-in names"))]
+           [env #f]
+           [loaded
+            (map (lambda (spec)
+                   (cond
+                     [(and (string? spec) (string-suffix? ".ss" spec))
+                      (let ([file (path-join root spec)])
+                        (unless (file-exists? file) (fail "integration file ~a does not exist" spec))
+                        (unless env (set! env (fresh-base-env)))
+                        (let ([v (with-file-context file (lambda () (eval-forms (read-forms file) env)))])
+                          (unless (integration? v)
+                            (fail "~a must evaluate to (integration \"name\" 'hook proc ...)" spec))
+                          v))]
+                     [(or (string? spec) (symbol? spec))
+                      (let ([name (if (symbol? spec) (symbol->string spec) spec)])
+                        (or (builtin-integration name) (fail "unknown built-in integration ~s" name)))]
+                     [else (fail "bad integrations entry ~s" spec)]))
+                 specs)])
+      (if (and (config-ref 'sitemap #t)
+               (not (exists (lambda (i) (string=? (integration-name i) "sitemap")) loaded)))
+          (append loaded (list sitemap-integration))
+          loaded)))
+
+  ;; np: (integration-name . proc). Errors name the integration.
+  (define (run-hook np . args)
+    (guard (c [#t (fail "integration ~a:\n  ~a" (car np) (string-replace-all (condition->string c) "\n" "\n  "))])
+      (apply (cdr np) args)))
+
   ;; chezstro-s5o: an absolute directory to build into instead of out-dir
   ;; (used by `chezstro check`); still guarded by the marker file.
   (define build-out-dir-override (make-parameter #f))
@@ -246,8 +279,20 @@
               [config (load-config root)])
          (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f]
                         [highlighting? (and (alist-ref config 'highlight #t) #t)]
-                        [markdown-evaluator #f])
-           (let* ([out-dir (let ([o (build-out-dir-override)])
+                        [markdown-evaluator #f]
+                        [markdown-transforms '()])   ; chezstro-x8u
+           (let* ([integrations (load-integrations root)]   ; chezstro-x8u
+                  [_ (begin
+                       (for-each (lambda (np)
+                                   (let ([c (run-hook np (current-config))])
+                                     (unless (and (list? c) (for-all pair? c))
+                                       (fail "integration ~a: config hook must return the config alist" (car np)))
+                                     (current-config c)))
+                                 (integration-procs integrations 'config))
+                       (highlighting? (and (config-ref 'highlight #t) #t))
+                       (markdown-transforms (map cdr (integration-procs integrations 'transform-markdown))))]
+                  [html-transforms (integration-procs integrations 'transform-html)]
+                  [out-dir (let ([o (build-out-dir-override)])
                              (if o
                                  (begin (when (and (file-directory? o) (pair? (directory-list o))
                                                    (not (file-exists? (path-join o build-marker))))
@@ -284,6 +329,8 @@
                (remove-tree out-dir)
                (mkdir-p out-dir)
                (write-file-string (path-join out-dir build-marker) "Created by chezstro; deleted and rebuilt on every build.\n")
+               ;; chezstro-x8u
+               (for-each (lambda (np) (run-hook np out-dir)) (integration-procs integrations 'build-start))
                ;; public/ first; pages may not overwrite it silently
                (let ([public (path-join root "public")])
                  (for-each (lambda (rel)
@@ -295,7 +342,16 @@
                                 (when prev
                                   (fail "~a: output ~a already produced by ~a" (route-file route) out-rel prev)))
                               (hashtable-set! written out-rel (path-join "src/pages" (route-file route)))
-                              (let ([dest (path-join out-dir out-rel)])
+                              (let ([dest (path-join out-dir out-rel)]
+                                    ;; chezstro-x8u: transform-html hooks
+                                    [content (if (and (string? content) (string-suffix? ".html" out-rel))
+                                                 (fold-left (lambda (html np)
+                                                              (let ([r (run-hook np html url)])
+                                                                (unless (string? r)
+                                                                  (fail "integration ~a: transform-html must return a string" (car np)))
+                                                                r))
+                                                            content html-transforms)
+                                                 content)])
                                 (if (bytevector? content) (write-file-bytes dest content) (write-file-string dest content)))
                               (when (and (string? content) (string-contains content "_chezstro/router.js"))
                                 (set! router-used? #t))
@@ -429,37 +485,10 @@
                    (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js))
                  (when router-used?
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js)))
-               ;; sitemap
-               (let ([site (config-ref 'site #f)])
-                 (when (and site (config-ref 'sitemap #t) (not (hashtable-ref written "sitemap.xml" #f)))
-                   (let* ([site (if (string-suffix? "/" site) (substring site 0 (- (string-length site) 1)) site)]
-                          [base (config-ref 'base "/")]
-                          [urls (filter (lambda (p) (and (string-suffix? ".html" (cdr p))
-                                                         (not (member (cdr p) '("404.html" "500.html")))))
-                                        (reverse pages))])
-                     (define (abs u) (string-append site (if (string=? base "/") u (path-join base u))))
-                     ;; chezstro-dx4: hreflang alternates between translations
-                     (define groups
-                       (let ([h (make-hashtable string-hash string=?)])
-                         (when (i18n-enabled?)
-                           (for-each (lambda (p)
-                                       (let ([k (strip-locale (car p))])
-                                         (hashtable-set! h k (cons (cons (url-locale (car p)) (car p)) (hashtable-ref h k '())))))
-                                     urls))
-                         h))
-                     (define (alternates u)
-                       (let ([g (if (i18n-enabled?) (reverse (hashtable-ref groups (strip-locale u) '())) '())])
-                         (if (< (length g) 2)
-                             '()
-                             (map (lambda (lp) `(xhtml:link (@ (rel "alternate") (hreflang ,(car lp)) (href ,(abs (cdr lp))))))
-                                  g))))
-                     (write-file-string
-                       (path-join out-dir "sitemap.xml")
-                       (sxml->xml
-                         `(urlset (@ (xmlns "http://www.sitemaps.org/schemas/sitemap/0.9")
-                                     ,@(if (i18n-enabled?) '((xmlns:xhtml "http://www.w3.org/1999/xhtml")) '()))
-                            ,@(map (lambda (p) `(url (loc ,(abs (car p))) ,@(alternates (car p))))
-                                   urls))))))))
+               ;; chezstro-x8u: build-done hooks (the sitemap is one)
+               (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
+                         (integration-procs integrations 'build-done))
+               (set-active-integrations! integrations))
              (make-build-result (reverse pages) out-dir
                                 (- (real-time) start)))))]))
   )

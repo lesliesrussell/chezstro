@@ -9,4 +9,6 @@
  ;; redirect to English
  (i18n . ((locales "en" "fr")
           (default-locale . "en")
-          (fallback . (("fr" . "en"))))))
+          (fallback . (("fr" . "en")))))
+ ;; chezstro-x8u: plugins, run in order; "sitemap" is built in
+ (integrations . ("src/integrations/external-links.ss" "sitemap")))

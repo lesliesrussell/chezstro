@@ -5,9 +5,10 @@
 ;; under src/, public/ or the config changes, shows build errors in the
 ;; browser, and reloads open pages. `chezstro preview` serves a finished build.
 (library (chezstro server)
-  (export serve-dev serve-preview mime-type decode-url-path resolve-request-path)
+  (export serve-dev serve-preview mime-type decode-url-path resolve-request-path
+          dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
-          (chezstro redirects))
+          (chezstro redirects) (chezstro integrations))
 
   ;; ------------------------------------------------------------ libc
 
@@ -193,7 +194,9 @@
   (define (status-text code)
     (case code [(200) "OK"] [(301) "Moved Permanently"] [(302) "Found"] [(303) "See Other"]
                [(307) "Temporary Redirect"] [(308) "Permanent Redirect"] [(400) "Bad Request"] [(404) "Not Found"]
-               [(405) "Method Not Allowed"] [(500) "Internal Server Error"] [else "OK"]))
+               [(405) "Method Not Allowed"] [(500) "Internal Server Error"]
+               ;; chezstro-x8u: any status a dev-request hook returns
+               [else (cond [(< code 300) "OK"] [(< code 400) "Redirect"] [(< code 500) "Client Error"] [else "Server Error"])]))
 
   (define (respond fd code type body head? . extra-headers)
     (let* ([body (if (string? body) (string->utf8 body) body)]
@@ -308,6 +311,23 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           (printf "\n  chezstro preview  http://~a:~a~a\n\n" host port base)
           (flush-output-port (current-output-port))))))
 
+  ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
+  ;; -> (status content-type body) or #f
+  (define (dev-middleware method raw-path)
+    (let loop ([hooks (integration-procs (active-integrations) 'dev-request)])
+      (if (null? hooks)
+          #f
+          (let ([r (guard (c [#t (list 500 "text/html; charset=utf-8"
+                                       (error-page (format "integration ~a (dev-request):\n~a" (car (car hooks)) (condition->string c))))])
+                     ((cdr (car hooks)) method raw-path))])
+            (cond
+              [(not r) (loop (cdr hooks))]
+              [(and (list? r) (= (length r) 3) (fixnum? (car r)) (<= 100 (car r) 599)
+                    (string? (cadr r)) (or (string? (caddr r)) (bytevector? (caddr r))))
+               r]
+              [else (list 500 "text/plain; charset=utf-8"
+                          (format "integration ~a: dev-request must return #f or (status content-type body)" (car (car hooks))))])))))
+
   (define (serve-dev root host port)
     (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()])
       (define (rebuild!)
@@ -333,6 +353,11 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               [(string-prefix? "/__chezstro/build-id" raw-path)
                (maybe-rebuild!)
                (respond client 200 "text/plain" (number->string build-id) #f)]
+              ;; chezstro-x8u
+              [(begin (maybe-rebuild!) (and (not last-error) (dev-middleware method raw-path)))
+               => (lambda (r)
+                    (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
+                    (log-request method raw-path (car r) start))]
               [(not (member method '("GET" "HEAD")))
                (respond client 405 "text/plain" "method not allowed" #f)]
               [else

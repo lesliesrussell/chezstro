@@ -3,7 +3,8 @@
 (import (chezscheme)
         (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
         (chezstro frontmatter) (chezstro router) (chezstro components)
-        (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects))
+        (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
+        (chezstro integrations))
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -608,6 +609,48 @@
     (test "drafts shown in dev" (file-exists? (path-join dev "dist/b/index.html")) #t)
     (build-site always)
     (test "drafts opt-in" (file-exists? (path-join always "dist/b/index.html")) #t))
+  ;; chezstro-x8u
+  (let* ([plugin "(integration \"probe\"
+                    'config (lambda (c) (cons '(site . \"https://hooked.example\") c))
+                    'build-start (lambda (out) (write-file-string (path-join out \"started.txt\") \"yes\"))
+                    'transform-markdown (lambda (nodes) (append nodes '((p \"appended\"))))
+                    'transform-html (lambda (html url) (string-replace-all html \"</body>\" (string-append \"<!-- \" url \" --></body>\")))
+                    'build-done (lambda (out pages) (write-file-string (path-join out \"pages.txt\") (format \"~a\" (length pages))))
+                    'dev-request (lambda (m p) (and (string=? p \"/api/ping\") (list 200 \"application/json\" \"{}\"))))"]
+         [second "(integration \"second\" 'transform-html (lambda (html url) (string-append html \"<!-- second -->\")))"]
+         [root (make-project "plugins"
+                 `(("chezstro.config.ss" . "((integrations . (\"src/integrations/probe.ss\" \"src/integrations/second.ss\")))")
+                   ("src/integrations/probe.ss" . ,plugin)
+                   ("src/integrations/second.ss" . ,second)
+                   ("src/pages/index.md" . "# Hi")
+                   ("src/pages/data.json.ss" . "\"{}\"")))])
+    (define (out rel) (read-file-string (path-join root "dist" rel)))
+    (build-site root)
+    (test "config hook (site set -> sitemap written)" (contains? (out "sitemap.xml") "https://hooked.example/") #t)
+    (test "build-start + build-done" (list (out "started.txt") (out "pages.txt")) '("yes" "2"))
+    (test "transform-markdown" (contains? (out "index.html") "<p>appended</p>") #t)
+    (test "transform-html runs in order" (contains? (out "index.html") "<!-- / --></body></html><!-- second -->") #t)
+    (test "transform-html only on html" (out "data.json") "{}")
+    (test "dev-request middleware" (list (dev-middleware "GET" "/api/ping") (dev-middleware "GET" "/x"))
+          '((200 "application/json" "{}") #f)))
+  (let ([root (make-project "nositemap" '(("chezstro.config.ss" . "((site . \"https://e.x\") (sitemap . #f))")
+                                          ("src/pages/index.ss" . "\"x\"")))])
+    (build-site root)
+    (test "sitemap opt-out" (file-exists? (path-join root "dist/sitemap.xml")) #f))
+  (test-error "unknown hook" (integration "x" 'bogus (lambda () 1)) "unknown hook")
+  (test-error "hook must be a procedure" (integration "x" 'build-done 5) "must be a procedure")
+  (test-error "file must return an integration"
+    (build-site (make-project "badplug" '(("chezstro.config.ss" . "((integrations . (\"p.ss\")))") ("p.ss" . "42")
+                                          ("src/pages/index.ss" . "\"x\""))))
+    "must evaluate to")
+  (test-error "hook errors name the integration"
+    (build-site (make-project "throwplug" '(("chezstro.config.ss" . "((integrations . (\"p.ss\")))")
+                                            ("p.ss" . "(integration \"boom\" 'build-start (lambda (o) (error 'x \"kaput\")))")
+                                            ("src/pages/index.ss" . "\"x\""))))
+    "integration boom")
+  (test-error "unknown built-in" (build-site (make-project "unkplug" '(("chezstro.config.ss" . "((integrations . (\"nope\")))")
+                                                                    ("src/pages/index.ss" . "\"x\""))))
+    "unknown built-in")
   ;; chezstro-dx4
   (let* ([cfg "((site . \"https://ex.com\") (base . \"/b\") (i18n . ((locales \"en\" \"fr\" \"pt-br\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))"]
          [page "`(html (@ (lang ,(current-locale))) (body (a (@ (href ,(locale-url \"fr\")))) (a (@ (href ,(locale-url \"en\")))) (a (@ (href ,(locale-url \"pt-br\" \"/about/\"))))))"]

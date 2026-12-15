@@ -84,6 +84,7 @@ src/assets/            images processed by Image / Picture
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
+| Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -108,6 +109,37 @@ island (SSR plus hydration). `src/islands/Counter.js` exports
 `default function (element, props)`. The ~1 KB island runtime is linked only on
 pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 `media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### Integrations
+
+```scheme
+;; src/integrations/external-links.ss
+(integration "external-links"
+  'transform-markdown
+  (lambda (nodes) (map mark-external-links nodes)))
+```
+
+```scheme
+;; chezstro.config.ss
+(integrations . ("src/integrations/external-links.ss" "sitemap"))
+```
+
+Each entry is either a file, evaluated in the page environment and ending in
+an `integration` value, or the name of a built-in. Hooks run in list order:
+
+| hook | called with | returns |
+|---|---|---|
+| `config` | the config alist | the new config alist |
+| `build-start` | out-dir | — |
+| `transform-markdown` | the SXML nodes of every Markdown render | nodes |
+| `transform-html` | each `.html` page and its URL | html string |
+| `build-done` | out-dir, `(url . file)` pages | — |
+| `dev-request` | method and raw path (`chezstro dev` only) | `#f` or `(status content-type body)` |
+
+The sitemap is the built-in `"sitemap"` integration. It's added automatically
+unless you list it yourself or set `(sitemap . #f)`. An error inside a hook is
+reported with the integration's name. Keep integration files under `src/` so
+`chezstro dev` reloads them. `dev-request` gets no request body.
 
 ### Internationalization
 

@@ -7,7 +7,8 @@
 ;; HTML (passed through raw), hard line breaks and entities.
 (library (chezstro markdown)
   (export markdown->sxml markdown-headings sxml-text
-          mdx-enabled? markdown-evaluator markdown-frontmatter)
+          mdx-enabled? markdown-evaluator markdown-frontmatter
+          markdown-transforms)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro highlight))
 
   ;; ============================================================ helpers
@@ -168,11 +169,19 @@
 
   ;; ============================================================ blocks
 
+  ;; chezstro-x8u: procedures nodes -> nodes run on every result (integrations)
+  (define markdown-transforms (make-parameter '()))
+
   (define (markdown->sxml text)
-    (parameterize ([heading-ids (make-hashtable string-hash string=?)]
-                   [link-refs (make-hashtable string-hash string=?)])
-      (parse-blocks (collect-link-definitions
-                      (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline))))))
+    (let ([nodes (parameterize ([heading-ids (make-hashtable string-hash string=?)]
+                                [link-refs (make-hashtable string-hash string=?)])
+                   (parse-blocks (collect-link-definitions
+                                   (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline)))))])
+      (fold-left (lambda (ns f)
+                   (let ([r (f ns)])
+                     (unless (list? r) (error 'transform-markdown "a transform-markdown hook must return a list of nodes" r))
+                     r))
+                 nodes (markdown-transforms))))
 
   (define (atx-heading line)
     ;; -> (level . text) or #f
