@@ -30,6 +30,11 @@ bin/chezstro routes my-site   # list routes
 
 `dev` and `preview` take `--port` (default 4321) and `--host` (default 127.0.0.1).
 
+The output directory is deleted and rebuilt on every build. To protect your
+files, chezstro only deletes a directory it created, marked by a
+`.chezstro-output` file. It refuses `out-dir` values inside `src/` or `public/`,
+or ones that point at an existing file.
+
 ## Project layout
 
 ```

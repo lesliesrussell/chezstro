@@ -91,19 +91,6 @@
     (let ([attrs (filter (lambda (a) (not (eq? (car a) 'slot))) (sxml-attrs node))])
       `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs))) ,@(sxml-children node))))
 
-  ;; Partition expanded children into ((name . nodes) ...); "default" for the rest.
-  (define (partition-slots children)
-    (let loop ([cs children] [named '()] [default '()])
-      (cond
-        [(null? cs) (cons (cons "default" (reverse default)) (reverse named))]
-        [(slot-name-of (car cs))
-         => (lambda (n)
-              (let ([existing (assoc n named)] [node (strip-slot-attr (car cs))])
-                (if existing
-                    (begin (set-cdr! existing (append (cdr existing) (list node))) (loop (cdr cs) named default))
-                    (loop (cdr cs) (cons (list n node) named) default))))]
-        [else (loop (cdr cs) named (cons (car cs) default))])))
-
   (define (flatten-fragment nodes)
     ;; expanded children may contain fragments; keep them as a flat list
     (apply append
@@ -121,9 +108,19 @@
           (expand-children (sxml-children node)))))
 
   (define (call-component name proc node)
-    (let* ([slots (map (lambda (g) (cons (car g) (expand-children (cdr g))))
-                       (partition-slots (sxml-children node)))]
-           [children (apply append (map cdr slots))]
+    ;; Expand each child once, in document order, remembering its slot.
+    (let* ([tagged (map (lambda (c)
+                          (let ([n (slot-name-of c)])
+                            (cons (or n "default") (expand-children (list (if n (strip-slot-attr c) c))))))
+                        (flatten-fragment (sxml-children node)))]
+           [children (apply append (map cdr tagged))]
+           [slots (fold-left (lambda (acc t)
+                               (let ([g (assoc (car t) acc)])
+                                 (if g
+                                     (begin (set-cdr! g (append (cdr g) (cdr t))) acc)
+                                     (append acc (list (cons (car t) (cdr t)))))))
+                             (list (cons "default" '()))
+                             tagged)]
            [out (guard (c [#t (raise (condition
                                        (make-message-condition
                                          (format "in component ~a: ~a" name (condition->string c)))

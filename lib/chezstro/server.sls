@@ -85,13 +85,15 @@
   (define request-deadline-ms 2000)
   (define max-head-bytes 16384)
 
+  ;; Has the blank line ending the head arrived? (CRLFCRLF, or LFLF from
+  ;; bare-LF clients.)
   (define (head-complete? chunks)
-    ;; look for CRLFCRLF in the bytes received so far
     (let* ([bv (apply bytevector-append* (reverse chunks))] [n (bytevector-length bv)])
+      (define (at i b) (and (< i n) (= (bytevector-u8-ref bv i) b)))
       (let loop ([i 0])
-        (cond [(> (+ i 4) n) #f]
-              [(and (= (bytevector-u8-ref bv i) 13) (= (bytevector-u8-ref bv (+ i 1)) 10)
-                    (= (bytevector-u8-ref bv (+ i 2)) 13) (= (bytevector-u8-ref bv (+ i 3)) 10)) #t]
+        (cond [(>= i n) #f]
+              [(and (at i 13) (at (+ i 1) 10) (at (+ i 2) 13) (at (+ i 3) 10)) #t]
+              [(and (at i 10) (at (+ i 1) 10)) #t]
               [else (loop (+ i 1))]))))
 
   (define (bytevector-append* . bvs)

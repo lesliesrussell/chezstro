@@ -164,10 +164,21 @@
       (when (or (not segs) (null? segs)
                 (string-prefix? "/" (string-trim out-rel))
                 (exists (lambda (s) (member s '("." ".."))) segs)
-                (member (car segs) '("src" "public" "node_modules" ".git" ".beads"))
+                (member (string-downcase (car segs)) '("src" "public" "node_modules" ".git" ".beads"))
                 (string-prefix? "." (car segs)))
         (fail "refusing to use out-dir ~s: it must be a subdirectory such as \"dist\" outside src/ and public/" out-rel))
-      (path-join root (string-join segs "/"))))
+      (let ([dir (path-join root (string-join segs "/"))])
+        ;; Only ever delete a directory chezstro itself created (marker file),
+        ;; so a typo or case-insensitive filesystem cannot wipe real files.
+        (cond
+          [(and (file-exists? dir) (not (file-directory? dir)))
+           (fail "refusing to use out-dir ~s: it is an existing file" out-rel)]
+          [(and (file-directory? dir) (pair? (directory-list dir))
+                (not (file-exists? (path-join dir build-marker))))
+           (fail "refusing to use out-dir ~s: it exists, is not empty, and was not created by chezstro (delete it yourself if it is safe to)" out-rel)])
+        dir)))
+
+  (define build-marker ".chezstro-output")
 
   ;; Builds the project at root. Returns a build-result whose pages are
   ;; (url . output-relative-path) pairs in build order.
@@ -195,6 +206,7 @@
                (load-source-dir base-env (src-path "layouts"))
                (remove-tree out-dir)
                (mkdir-p out-dir)
+               (write-file-string (path-join out-dir build-marker) "Created by chezstro; deleted and rebuilt on every build.\n")
                ;; public/ first; pages may not overwrite it silently
                (let ([public (path-join root "public")])
                  (for-each (lambda (rel)
