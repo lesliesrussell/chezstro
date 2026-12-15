@@ -195,6 +195,9 @@
                   (for-each
                     (lambda (u)
                       (let-values ([(path frag) (internal-target page-url u site)])
+                        ;; chezstro-hxn: a base-less link to one of our pages is a mistake
+                        (when (and path (not (under-base? path)) (resolve (string-append base path)))
+                          (problem! f "link ~a is missing the base ~a (did you mean ~a?)" u base (string-append base path)))
                         (when (and path (under-base? path))   ; chezstro-xm6: other paths are not ours
                           (let ([target (resolve path)])
                             (cond

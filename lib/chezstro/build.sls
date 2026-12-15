@@ -123,7 +123,13 @@
                   (lambda ()
                     (let ([value (eval-forms (read-forms file) env)])
                       (if (response? value)
-                          value
+                          ;; chezstro-hxn: keep cookies/headers set before returning
+                          (let ([own (response-headers value)])
+                            (response (response-body value) (response-status value)
+                                      (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie")
+                                                                      (not (exists (lambda (o) (string-ci=? (car o) (car h))) own))))
+                                                      (response-state-headers state))
+                                              own)))
                           (let* ([out (render-page-value value route)]
                                  [out (if (and html? (string? out))
                                           (fold-left (lambda (html np)
@@ -143,6 +149,8 @@
     (sort-routes-for-matching
       (filter (lambda (r)
                 (and (memq (route-kind r) '(page endpoint))
+                     ;; chezstro-hxn: error pages are always files the server can send
+                     (not (member (route-segments r) '(("404") ("500"))))
                      (on-demand-page? (read-forms (path-join pages-dir (route-file r))))))
               (discover-routes pages-dir))))
 
@@ -400,7 +408,8 @@
                                      (current-config c)))
                                  (integration-procs integrations 'config))
                        (highlighting? (and (config-ref 'highlight #t) #t))
-                       (markdown-transforms (map cdr (integration-procs integrations 'transform-markdown))))]
+                       (markdown-transforms (map (lambda (np) (lambda (nodes) (run-hook np nodes)))   ; chezstro-hxn
+                                                 (integration-procs integrations 'transform-markdown))))]
                   [html-transforms (integration-procs integrations 'transform-html)]
                   [out-dir (let ([o (build-out-dir-override)])
                              (if o
@@ -577,6 +586,8 @@
                                        h)])
                      (define (free? url)
                        (and (not (hashtable-ref built-urls url #f))
+                            ;; chezstro-hxn: an on-demand page answers there
+                            (not (exists (lambda (rt) (route-match rt url fmt)) (project-on-demand project)))
                             (let ([segs (path-split-segments url)])
                               (not (exists (lambda (rel) (hashtable-ref written rel #f))
                                            (if (null? segs)

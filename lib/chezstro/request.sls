@@ -60,7 +60,10 @@
 
   (define (check-header who name value)
     (unless (valid-header-name? name) (error who "invalid header name" name))
-    (unless (valid-header-value? value) (error who "header values may not contain CR, LF or NUL" value)))
+    (unless (valid-header-value? value) (error who "header values may not contain CR, LF or NUL" value))
+    ;; chezstro-hxn: the server owns message framing
+    (when (member (string-downcase name) '("content-length" "transfer-encoding" "connection" "keep-alive" "upgrade" "trailer"))
+      (error who "the server sets this header itself" name)))
 
   ;; ------------------------------------------------------------ decoding
 
@@ -124,7 +127,7 @@
              (and (pair? parts)
                   (let* ([p (string-trim (car parts))] [eq (string-index p #\=)])
                     (if (and eq (string=? (substring p 0 eq) name))
-                        (url-decode (substring p (+ eq 1) (string-length p)))
+                        (percent-decode (substring p (+ eq 1) (string-length p)))   ; chezstro-hxn: + is literal
                         (loop (cdr parts)))))))))
 
   (define (request-body)

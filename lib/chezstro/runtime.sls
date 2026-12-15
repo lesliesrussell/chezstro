@@ -173,7 +173,7 @@ const navigate = async (url, push, scroll) => {
   document.dispatchEvent(new CustomEvent('chezstro:before-navigate', { detail: { url } }));
   let page;
   const seq = ++navSeq; // a newer navigation wins
-  try { page = await load(url); } catch { location.href = url.href; return; }
+  try { page = await load(url); } catch { if (seq === navSeq) location.href = url.href; return; }
   if (seq !== navSeq) return;
   if (!page.ok) cache.delete(url.pathname + url.search); // do not keep error pages
   const doc = new DOMParser().parseFromString(page.html, 'text/html');

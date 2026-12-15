@@ -97,5 +97,13 @@
         (fail "unknown locale ~s (configured: ~s)" locale (i18n-locales)))
       (if (and (equal? locale (i18n-default-locale)) (not (i18n-prefix-default?)))
           path
-          (string-append "/" locale (if (string=? path "/") "/" path)))))
+          (string-append "/" locale
+                         (cond [(not (string=? path "/")) path]
+                               ;; chezstro-hxn: src/pages/fr/index.ss is /fr.html in file format
+                               [(file-format?) ".html"]
+                               [else "/"])))))
+
+  (define (file-format?)
+    (let* ([c (current-config)] [f (and (list? c) (let ([p (assq 'format c)]) (and p (cdr p))))])
+      (and f (string=? (if (symbol? f) (symbol->string f) f) "file"))))
   )

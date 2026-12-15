@@ -90,7 +90,8 @@
     (let loop ([ls lines] [fence #f] [acc '()] [may-start? #t])
       (cond
         [(null? ls) (reverse acc)]
-        [fence (loop (cdr ls) (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence) (cons (car ls) acc) #f)]
+        [fence (let ([closed? (fence-end? (car ls) (car fence) (cdr fence))])
+                 (loop (cdr ls) (if closed? #f fence) (cons (car ls) acc) closed?))]   ; chezstro-hxn
         [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (cadr f) (caddr f)) (cons (car ls) acc) #f))]
         [(and may-start? (link-definition (car ls)))
          => (lambda (d)
