@@ -1,0 +1,125 @@
+# chezstro
+
+An [Astro](https://astro.build)-style static site generator written in
+[Chez Scheme](https://cisco.github.io/ChezScheme/). Pages are S-expressions,
+components are procedures, and pages ship **zero JavaScript** unless they use an
+interactive island.
+
+```scheme
+;; src/pages/index.ss
+(define posts (sort-by 'date (get-collection "blog") string>?))
+
+`(Base (@ (title "Home"))
+   (h1 "Hello from Scheme")
+   (island (@ (component "Counter") (client "visible") (props ((start . 3)))))
+   (ul ,@(map (lambda (p) `(PostCard (@ (post ,p)))) posts)))
+```
+
+## Quick start
+
+Requires Chez Scheme 10 (`brew install chezscheme`; the binary may be called
+`chez` or `scheme`; set `CHEZ=` to override). There are no other dependencies.
+
+```sh
+bin/chezstro new my-site      # scaffold from examples/blog
+bin/chezstro dev my-site      # http://127.0.0.1:4321, rebuild-on-save + live reload
+bin/chezstro build my-site    # -> my-site/dist
+bin/chezstro preview my-site  # serve dist/ as-is
+bin/chezstro routes my-site   # list routes
+```
+
+`dev` and `preview` take `--port` (default 4321) and `--host` (default 127.0.0.1).
+
+## Project layout
+
+```
+chezstro.config.ss     ((site . "https://example.com") (base . "/") (out-dir . "dist") (format . directory))
+public/                copied verbatim
+src/pages/             file-based routes
+src/layouts/           components (loaded before pages)
+src/components/        components (loaded before pages)
+src/content/           content collections; config.ss holds schemas
+src/islands/           client JS for islands
+```
+
+## Concepts, mapped from Astro
+
+| Astro | chezstro |
+|---|---|
+| `src/pages/about.astro` | `src/pages/about.ss`: forms evaluated top to bottom; the **last value** is the page (SXML) |
+| `about.md` with `layout:` | same: frontmatter `layout: Post` names a component; it receives frontmatter, `headings` and `url` as props |
+| `[slug].astro` + `getStaticPaths` | `[slug].ss` + `(define (get-static-paths) (list (static-path '((slug . "a")) '((k . v))) ...))` |
+| `[...path].astro` | `[...path].ss` (rest param; `""` maps to the parent route) |
+| `Astro.params` / `Astro.props` | `params` / `props` (alists), or `(param 'slug)` / `(prop 'title)` |
+| `Astro.url` | `url`, `(current-url)` |
+| `rss.xml.js` endpoint | `rss.xml.ss`: return a string, or SXML (rendered as XML) |
+| `.astro` components | `(define-component (Card title [href "#"]) ...)` used as `(Card (@ (title "x")) children...)` |
+| `<slot />`, `<slot name="x" />` | `(slot)`, `(slot (@ (name "x")) fallback...)`; fill with `(@ (slot "x"))` on a child |
+| `class:list` | `(class-list "a" (cons active? "on") #f)` |
+| `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
+| `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
+| `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
+| `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
+
+### Pages
+
+SXML is `(tag (@ (attr value) ...) child ...)`. Strings are escaped; use
+`(raw "<b>html</b>")` to insert HTML verbatim. An `html` root element gets a
+doctype. Attribute values may be strings, numbers, `#t` (bare attribute), `#f`
+(omitted) or lists (joined with spaces). Any element whose tag names a
+registered component is replaced by the component's output, so components
+compose like markup.
+
+### Islands
+
+```scheme
+`(island (@ (component "Counter") (client "visible") (props ((start . 3)))))
+```
+
+renders `<chez-island component="Counter" client="visible" props='{"start":3}'>`.
+If a Scheme component called `Counter` exists, it is server-rendered inside the
+island (SSR plus hydration). `src/islands/Counter.js` exports
+`default function (element, props)`. The ~1 KB island runtime is linked only on
+pages that contain an island. `client` is one of `load`, `idle`, `visible`,
+`media` (with `(media "(max-width: 600px)")`) or `only` (no server render).
+
+### Content collections
+
+Markdown files with frontmatter, or `.ss` files holding a single alist, under
+`src/content/<name>/`. Schemas in `src/content/config.ss` validate fields and
+fill defaults. Types: `string number integer boolean date symbol any list
+(list T)`. Builds fail with the file and field on bad content.
+
+### Helpers available to pages
+
+`href` (applies `base`), `site-url`, `format-date` (`'long 'short 'iso
+'rfc822`), `sort-by`, `take`, `slugify`, `md` / `md-inline` (Markdown string to
+SXML), `json->string`, `alist-ref`, `config-ref`, `dev-mode?`, plus all of
+`(chezscheme)`.
+
+## How it works
+
+| Module | Role |
+|---|---|
+| `lib/chezstro/html.sls` | SXML to HTML/XML serializer |
+| `lib/chezstro/markdown.sls` | Markdown (CommonMark subset + GFM tables/strikethrough) to SXML |
+| `lib/chezstro/frontmatter.sls` | YAML-subset frontmatter |
+| `lib/chezstro/components.sls` | component registry, slots, island expansion |
+| `lib/chezstro/content.sls` | collections and schemas |
+| `lib/chezstro/router.sls` | file-based routing |
+| `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment |
+| `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
+| `lib/chezstro/main.ss` | CLI |
+
+## Development
+
+```sh
+just test        # 110 tests; `just test markdown` filters by group
+just lint        # compile all libraries; any warning fails
+just check       # lint, test, build the example
+just dev         # serve examples/blog
+```
+
+Known limits: the dev server is single-threaded, with a 2 s read timeout per
+connection, and IPv4 only. Markdown has no reference-style links or setext
+headings. There is no scoped CSS or image pipeline yet.

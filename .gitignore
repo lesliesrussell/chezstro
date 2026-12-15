@@ -5,3 +5,12 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# chezstro-jvb: build output
+dist/
+tests/.tmp/
+*.so
+*.wpo
+
+# chezstro-jvb: local agent state
+.omc/

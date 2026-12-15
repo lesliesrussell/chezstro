@@ -1,0 +1,160 @@
+#!chezscheme
+;; chezstro-jvb
+;; Components, slots and islands.
+;;
+;; A component is a procedure (props children) -> SXML registered under a
+;; symbol. Anywhere in a page's SXML, an element whose tag names a registered
+;; component is replaced by the component's output, Astro-style:
+;;
+;;   (define-component (Card title [href "#"])
+;;     `(a (@ (class "card") (href ,href)) (h2 ,title) (slot)))
+;;
+;;   `(Card (@ (title "Docs") (href "/docs/")) (p "Read the docs"))
+;;
+;; Attribute values are passed through as Scheme values (not just strings),
+;; so `(Card (@ (items ,some-list)))` works. Children fill `(slot)`; children
+;; carrying `(@ (slot "name"))` fill `(slot (@ (name "name")))`. Slot
+;; children act as fallback content when nothing is provided.
+;;
+;; `(island (@ (component "Counter") (client "visible") (props ,alist)) fallback ...)`
+;; renders a <chez-island> that the client runtime hydrates with
+;; src/islands/Counter.js. If a Scheme component named Counter exists it is
+;; server-rendered as the fallback (SSR + hydration).
+(library (chezstro components)
+  (export define-component register-component! lookup-component reset-components!
+          component-names expand-sxml prop-ref)
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context))
+
+  (define registry (make-eq-hashtable))
+
+  (define (register-component! name proc)
+    (unless (procedure? proc) (error 'register-component! "component must be a procedure" name))
+    (hashtable-set! registry name proc))
+
+  (define (lookup-component name) (hashtable-ref registry name #f))
+  (define (reset-components!) (hashtable-clear! registry))
+  (define (component-names) (vector->list (hashtable-keys registry)))
+
+  (define prop-ref
+    (case-lambda
+      [(props key) (prop-ref props key #f)]
+      [(props key default)
+       (let ([p (assq key props)]) (if p (cdr p) default))]))
+
+  ;; (define-component (Name field [field default] ...) body ...)
+  ;; Inside body, `props` (alist) and `children` (list) are also bound.
+  (define-syntax define-component
+    (lambda (x)
+      (syntax-case x ()
+        [(k (name field ...) body0 body ...)
+         (with-syntax ([props (datum->syntax #'k 'props)]
+                       [children (datum->syntax #'k 'children)]
+                       [((var default) ...)
+                        (map (lambda (f)
+                               (syntax-case f ()
+                                 [(v d) #'(v d)]
+                                 [v (identifier? #'v) #'(v #f)]))
+                             #'(field ...))])
+           ;; A single definition (registering as a side effect) so it is
+           ;; also valid inside internal bodies.
+           #'(define name
+               (let ([proc (lambda (props children)
+                             (let* ([var (prop-ref props 'var default)] ...)
+                               body0 body ...))])
+                 (register-component! 'name proc)
+                 proc)))])))
+
+  ;; ------------------------------------------------------------ expansion
+
+  ;; Slots of the component whose output is being expanded: alist name -> nodes.
+  (define current-slots (make-parameter #f))
+
+  (define (attrs->props attrs)
+    (map (lambda (a) (cons (car a) (if (null? (cdr a)) #t (cadr a)))) attrs))
+
+  (define (slot-name-of node)
+    (and (sxml-element? node)
+         (let ([v (sxml-attr node 'slot)])
+           (and v (if (symbol? v) (symbol->string v) v)))))
+
+  (define (strip-slot-attr node)
+    (let ([attrs (filter (lambda (a) (not (eq? (car a) 'slot))) (sxml-attrs node))])
+      `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs))) ,@(sxml-children node))))
+
+  ;; Partition expanded children into ((name . nodes) ...); "default" for the rest.
+  (define (partition-slots children)
+    (let loop ([cs children] [named '()] [default '()])
+      (cond
+        [(null? cs) (cons (cons "default" (reverse default)) (reverse named))]
+        [(slot-name-of (car cs))
+         => (lambda (n)
+              (let ([existing (assoc n named)] [node (strip-slot-attr (car cs))])
+                (if existing
+                    (begin (set-cdr! existing (append (cdr existing) (list node))) (loop (cdr cs) named default))
+                    (loop (cdr cs) (cons (list n node) named) default))))]
+        [else (loop (cdr cs) named (cons (car cs) default))])))
+
+  (define (flatten-fragment nodes)
+    ;; expanded children may contain fragments; keep them as a flat list
+    (apply append
+           (map (lambda (n) (if (and (pair? n) (not (symbol? (car n)))) (flatten-fragment n) (list n)))
+                (filter (lambda (n) (not (or (not n) (null? n) (eq? n (void))))) nodes))))
+
+  (define (expand-children children) (flatten-fragment (map expand-sxml children)))
+
+  (define (expand-slot node)
+    (let* ([name (let ([n (sxml-attr node 'name)]) (cond [(not n) "default"] [(symbol? n) (symbol->string n)] [else n]))]
+           [slots (current-slots)]
+           [filled (and slots (assoc name slots))])
+      (if (and filled (pair? (cdr filled)))
+          (cdr filled)  ; already expanded in the caller's context
+          (expand-children (sxml-children node)))))
+
+  (define (call-component name proc node)
+    (let* ([children (expand-children (sxml-children node))]
+           [out (guard (c [#t (raise (condition
+                                       (make-message-condition
+                                         (format "in component ~a: ~a" name (condition->string c)))
+                                       (make-irritants-condition '())))])
+                  (proc (attrs->props (sxml-attrs node)) children))])
+      (parameterize ([current-slots (partition-slots children)])
+        (expand-sxml out))))
+
+  (define (expand-island node)
+    (let* ([props (attrs->props (sxml-attrs node))]
+           [name (let ([c (prop-ref props 'component)]) (if (symbol? c) (symbol->string c) c))]
+           [client (let ([c (prop-ref props 'client "load")]) (if (symbol? c) (symbol->string c) c))]
+           [island-props (prop-ref props 'props '())]
+           [media (prop-ref props 'media)]
+           [ssr (lookup-component (string->symbol (or name "")))])
+      (unless (string? name) (error 'island "island needs (component \"Name\")" node))
+      (unless (member client '("load" "idle" "visible" "media" "only"))
+        (error 'island "client must be load, idle, visible, media or only" client))
+      (note-island! name)
+      `(chez-island (@ (component ,name)
+                       (client ,client)
+                       ,@(if media `((media ,media)) '())
+                       (props ,(if (null? island-props) "{}" (json->string island-props))))
+         ,@(cond
+             [(string=? client "only") '()]
+             [(pair? (sxml-children node)) (expand-children (sxml-children node))]
+             [ssr (list (call-component name ssr `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) island-props)))))]
+             [else '()]))))
+
+  (define (expand-sxml node)
+    (cond
+      [(sxml-element? node)
+       (case (car node)
+         [(*raw* *comment* *doctype*) node]
+         [(slot) (let ([r (expand-slot node)]) r)]
+         [(island) (expand-island node)]
+         [else
+          (let ([proc (lookup-component (car node))])
+            (if proc
+                (call-component (car node) proc node)
+                (let ([attrs (sxml-attrs node)])
+                  `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs)))
+                    ,@(expand-children (sxml-children node))))))])]
+      [(pair? node) (expand-children node)]
+      [else node]))
+  )

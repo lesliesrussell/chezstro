@@ -1,0 +1,58 @@
+# chezstro-jvb
+# Project task runner. Bare `just` lists recipes.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+chezstro := justfile_directory() / "bin/chezstro"
+example := "examples/blog"
+
+# List available recipes
+[default]
+[private]
+default:
+    @just --list --unsorted
+
+# Serve a site with rebuild-on-save and live reload (e.g. `just dev examples/blog --port 4000`)
+[group('dev')]
+dev site=example *args:
+    {{ chezstro }} dev {{ site }} {{ args }}
+
+# Serve an already-built site's dist/
+[group('dev')]
+preview site=example *args:
+    {{ chezstro }} preview {{ site }} {{ args }}
+
+# Scaffold a new project from the example site
+[group('dev')]
+new dir:
+    {{ chezstro }} new {{ dir }}
+
+# List a site's routes
+[group('dev')]
+routes site=example:
+    {{ chezstro }} routes {{ site }}
+
+# Build a site into its dist/ directory
+[group('build')]
+build site=example:
+    {{ chezstro }} build {{ site }}
+
+# Run the test suite (filter by group, e.g. `just test markdown`)
+[group('verify')]
+test *args:
+    chez -q --libdirs lib --script tests/run.ss {{ args }}
+
+# Compile all libraries (warnings fail) and syntax-check client JS
+[group('verify')]
+lint:
+    chez -q --libdirs lib --script scripts/lint.ss
+    if command -v node >/dev/null; then node --check examples/blog/src/islands/Counter.js; fi
+
+# Everything CI runs, in order
+[group('verify')]
+check: lint test build
+
+# Remove build artifacts (keeps sources and local state)
+[group('clean')]
+clean:
+    rm -rf examples/blog/dist tests/.tmp

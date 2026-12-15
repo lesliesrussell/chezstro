@@ -1,0 +1,17 @@
+#!/bin/sh
+# chezstro-jvb
+# chezstro CLI launcher: runs lib/chezstro/main.ss under Chez Scheme.
+set -e
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+CHEZSTRO_HOME="$(cd "$(dirname "$SELF")/.." && pwd)"
+export CHEZSTRO_HOME
+CHEZ="${CHEZ:-$(command -v chez || command -v scheme || command -v chezscheme || true)}"
+if [ -z "$CHEZ" ]; then
+  echo "chezstro: Chez Scheme not found (install it, or set CHEZ=/path/to/scheme)" >&2
+  exit 127
+fi
+exec "$CHEZ" -q --libdirs "$CHEZSTRO_HOME/lib" --script "$CHEZSTRO_HOME/lib/chezstro/main.ss" "$@"

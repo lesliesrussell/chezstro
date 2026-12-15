@@ -1,0 +1,260 @@
+;; chezstro-jvb
+;; Test suite: chez --libdirs lib --script tests/run.ss [filter]
+(import (chezscheme)
+        (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
+        (chezstro frontmatter) (chezstro router) (chezstro components)
+        (chezstro context) (chezstro build) (chezstro server))
+
+(define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
+(define passed 0)
+(define failed '())
+(define current-group "")
+
+(define-syntax group
+  (syntax-rules ()
+    [(_ name body ...)
+     (when (or (not filter-arg) (string-contains name filter-arg))
+       (set! current-group name)
+       (let () body ... (void)))]))
+
+(define (record! ok? name detail)
+  (if ok?
+      (set! passed (+ passed 1))
+      (set! failed (cons (format "~a / ~a~a" current-group name detail) failed))))
+
+(define-syntax test
+  (syntax-rules ()
+    [(_ name expr expected)
+     (let ([e expected])
+       (guard (c [#t (record! #f name (format "\n    raised: ~a" (condition->string c)))])
+         (let ([v expr])
+           (record! (equal? v e) name (format "\n    expected: ~s\n    got:      ~s" e v)))))]))
+
+(define-syntax test-error
+  (syntax-rules ()
+    [(_ name expr substring)
+     (guard (c [#t (let ([msg (condition->string c)])
+                     (record! (and (string-contains msg substring) #t) name
+                              (format "\n    error did not mention ~s:\n    ~a" substring msg)))])
+       expr
+       (record! #f name "\n    expected an error, none raised"))]))
+
+(define (contains? s sub) (and (string-contains s sub) #t))
+(define (md s) (sxml->html (markdown->sxml s)))
+
+;; ------------------------------------------------------------ html
+(group "html"
+  (test "escapes text" (sxml->html '(p "a < b & \"c\"")) "<p>a &lt; b &amp; \"c\"</p>")
+  (test "escapes attrs" (sxml->html '(a (@ (title "\"x\" & <y>")) "t")) "<a title=\"&quot;x&quot; &amp; &lt;y&gt;\">t</a>")
+  (test "void elements" (sxml->html '(div (br) (img (@ (src "a.png"))))) "<div><br><img src=\"a.png\"></div>")
+  (test "boolean attrs" (sxml->html '(input (@ (disabled #t) (hidden #f) (checked)))) "<input disabled checked>")
+  (test "class lists" (sxml->html '(p (@ (class ("a" #f "b"))) "x")) "<p class=\"a b\">x</p>")
+  (test "doctype on html root" (sxml->html '(html (body))) "<!DOCTYPE html><html><body></body></html>")
+  (test "fragments flatten" (sxml->html '((p "a") ((p "b")) #f ())) "<p>a</p><p>b</p>")
+  (test "raw passthrough" (sxml->html '(div (*raw* "<b>x</b>"))) "<div><b>x</b></div>")
+  (test "script is raw text" (sxml->html '(script "a<b && c")) "<script>a<b && c</script>")
+  (test "numbers" (sxml->html '(span 42)) "<span>42</span>")
+  (test "xml self-closes" (sxml->xml '(feed (link (@ (href "x"))))) "<?xml version=\"1.0\" encoding=\"UTF-8\"?><feed><link href=\"x\"/></feed>"))
+
+;; ------------------------------------------------------------ json
+(group "json"
+  (test "object" (json->string '((a . 1) (b . "x"))) "{\"a\":1,\"b\":\"x\"}")
+  (test "array + literals" (json->string '(1 #t #f null)) "[1,true,false,null]")
+  (test "escapes" (json->string "a\"b\n</script>") "\"a\\\"b\\n\\u003c/script\\u003e\"")
+  (test "nested" (json->string '((xs . (1 2)) (o . ((k . "v"))))) "{\"xs\":[1,2],\"o\":{\"k\":\"v\"}}"))
+
+;; ------------------------------------------------------------ frontmatter
+(group "frontmatter"
+  (let-values ([(fm body) (split-frontmatter "---\ntitle: \"Hi: there\"\nn: 3\nf: 1.5\nok: true\ntags: [a, \"b, c\"]\nlist:\n  - x\n  - y\nnested:\n  k: v\n  deep:\n    z: 1\n# comment\nempty:\n---\nBody\n")])
+    (test "string" (alist-ref fm 'title) "Hi: there")
+    (test "integer" (alist-ref fm 'n) 3)
+    (test "decimal" (alist-ref fm 'f) 1.5)
+    (test "boolean" (alist-ref fm 'ok) #t)
+    (test "inline list" (alist-ref fm 'tags) '("a" "b, c"))
+    (test "block list" (alist-ref fm 'list) '("x" "y"))
+    (test "nested map" (alist-ref* fm 'nested 'deep 'z) 1)
+    (test "empty value" (alist-ref fm 'empty) 'null)
+    (test "body" body "Body\n"))
+  (let-values ([(fm body) (split-frontmatter "no frontmatter\n---\n")])
+    (test "absent" fm '())
+    (test "absent body" body "no frontmatter\n---\n"))
+  (test "dates stay strings" (parse-scalar "2026-01-02") "2026-01-02")
+  (test "list of maps" (parse-yaml "people:\n  - name: a\n    age: 1\n  - name: b\n") '((people ((name . "a") (age . 1)) ((name . "b"))))))
+
+;; ------------------------------------------------------------ markdown
+(group "markdown"
+  (test "heading ids" (md "# Hello, World!") "<h1 id=\"hello-world\">Hello, World!</h1>")
+  (test "duplicate heading ids" (md "## A\n## A") "<h2 id=\"a\">A</h2><h2 id=\"a-1\">A</h2>")
+  (test "emphasis" (md "*a* **b** ***c*** _d_ ~~e~~") "<p><em>a</em> <strong>b</strong> <strong><em>c</em></strong> <em>d</em> <del>e</del></p>")
+  (test "intraword underscore" (md "snake_case_name") "<p>snake_case_name</p>")
+  (test "code span escapes" (md "`<a>` and ``x ` y``") "<p><code>&lt;a&gt;</code> and <code>x ` y</code></p>")
+  (test "link with title" (md "[t](/u \"T\")") "<p><a href=\"/u\" title=\"T\">t</a></p>")
+  (test "image" (md "![alt *x*](/i.png)") "<p><img src=\"/i.png\" alt=\"alt x\"></p>")
+  (test "autolink" (md "<https://a.dev>") "<p><a href=\"https://a.dev\">https://a.dev</a></p>")
+  (test "backslash escape" (md "\\*not em\\*") "<p>*not em*</p>")
+  (test "hard break" (md "a  \nb") "<p>a<br>b</p>")
+  (test "inline html" (md "a <kbd>K</kbd> b") "<p>a <kbd>K</kbd> b</p>")
+  (test "entity" (md "&copy; &amp;") "<p>&copy; &amp;</p>")
+  (test "fenced code" (md "```js\nif (a<b) {}\n```") "<pre data-language=\"js\"><code class=\"language-js\">if (a&lt;b) {}\n</code></pre>")
+  (test "indented code" (md "    x = 1\n") "<pre><code>x = 1\n</code></pre>")
+  (test "tight list" (md "- a\n- b") "<ul><li>a</li><li>b</li></ul>")
+  (test "loose list" (md "- a\n\n- b") "<ul><li><p>a</p></li><li><p>b</p></li></ul>")
+  (test "nested list" (md "- a\n  - b\n- c") "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>")
+  (test "ordered start" (md "3. x\n4. y") "<ol start=\"3\"><li>x</li><li>y</li></ol>")
+  (test "blockquote" (md "> a\n> b") "<blockquote><p>a\nb</p></blockquote>")
+  (test "hr" (md "a\n\n***\n\nb") "<p>a</p><hr><p>b</p>")
+  (test "html block" (md "<div class=\"x\">\n*raw*\n</div>") "<div class=\"x\">\n*raw*\n</div>\n")
+  (test "table" (md "| a | b |\n|---|:-:|\n| 1 | 2 |") "<table><thead><tr><th>a</th><th style=\"text-align:center\">b</th></tr></thead><tbody><tr><td>1</td><td style=\"text-align:center\">2</td></tr></tbody></table>")
+  (test "heading list" (markdown-headings (markdown->sxml "# T\n## A *b*\ntext\n### C"))
+        '(((depth . 1) (slug . "t") (text . "T")) ((depth . 2) (slug . "a-b") (text . "A b")) ((depth . 3) (slug . "c") (text . "C")))))
+
+;; ------------------------------------------------------------ router
+(group "router"
+  (define (out file params) (route-output-path (file->route file) params 'directory))
+  (define (url file params) (route-url (file->route file) params 'directory))
+  (test "index" (out "index.ss" '()) "index.html")
+  (test "page" (out "about.ss" '()) "about/index.html")
+  (test "page url" (url "about.md" '()) "/about/")
+  (test "nested index" (out "blog/index.ss" '()) "blog/index.html")
+  (test "file format" (route-output-path (file->route "about.ss") '() 'file) "about.html")
+  (test "404" (out "404.ss" '()) "404.html")
+  (test "endpoint" (out "rss.xml.ss" '()) "rss.xml")
+  (test "endpoint kind" (route-kind (file->route "feed.json.ss")) 'endpoint)
+  (test "dynamic" (out "blog/[slug].ss" '((slug . "hi"))) "blog/hi/index.html")
+  (test "partial dynamic" (out "p/post-[id].ss" '((id . 7))) "p/post-7/index.html")
+  (test "rest param" (out "docs/[...path].ss" '((path . "a/b"))) "docs/a/b/index.html")
+  (test "empty rest param" (out "docs/[...path].ss" '((path . ""))) "docs/index.html")
+  (test "param names" (route-param-names (file->route "[lang]/[...rest].ss")) '(lang rest))
+  (test "underscore ignored" (file->route "_partial.ss") #f)
+  (test "underscore dir ignored" (file->route "_lib/x.ss") #f)
+  (test "other files ignored" (file->route "notes.txt") #f)
+  (test-error "missing param" (out "blog/[slug].ss" '()) "missing param slug"))
+
+;; ------------------------------------------------------------ components
+(group "components"
+  (define _reset (reset-components!))
+  (define-component (Box title [tone "plain"])
+    `(section (@ (class ,tone)) (h2 ,title) (slot) (footer (slot (@ (name "foot")) "default foot"))))
+  (define-component (Wrap)
+    `(Box (@ (title "inner")) (slot)))
+  (define-component (Echo) `(i ,(length children) ,(prop-ref props 'x "none")))
+  (define-component (Broken) (car '()))
+  (define (render x) (sxml->html (expand-sxml x)))
+  (test "props + default + slot" (render '(Box (@ (title "T")) (p "body")))
+        "<section class=\"plain\"><h2>T</h2><p>body</p><footer>default foot</footer></section>")
+  (test "named slot" (render '(Box (@ (title "T") (tone "warn")) (span (@ (slot "foot")) "F") "x"))
+        "<section class=\"warn\"><h2>T</h2>x<footer><span>F</span></footer></section>")
+  (test "slot forwarding" (render '(Wrap (b "deep")))
+        "<section class=\"plain\"><h2>inner</h2><b>deep</b><footer>default foot</footer></section>")
+  (test "props/children bound" (render '(Echo (@ (x "y")) (a) (b))) "<i>2y</i>")
+  (test "non-string props" (let ([v '(1 2 3)]) (render `(Echo (@ (x ,(length v)))))) "<i>03</i>")
+  (parameterize ([page-islands (make-hashtable string-hash string=?)])
+    (test "island markup" (render '(island (@ (component "Clock") (client "idle") (props ((tz . "UTC")))) (p "ssr")))
+          "<chez-island component=\"Clock\" client=\"idle\" props=\"{&quot;tz&quot;:&quot;UTC&quot;}\"><p>ssr</p></chez-island>")
+    (test "island SSR via component" (render '(island (@ (component "Echo") (props ((x . "p"))))))
+          "<chez-island component=\"Echo\" client=\"load\" props=\"{&quot;x&quot;:&quot;p&quot;}\"><i>0p</i></chez-island>")
+    (test "client:only has no SSR" (render '(island (@ (component "Echo") (client "only"))))
+          "<chez-island component=\"Echo\" client=\"only\" props=\"{}\"></chez-island>")
+    (test "islands tracked" (list-sort string<? (vector->list (hashtable-keys (page-islands)))) '("Clock" "Echo")))
+  (test-error "bad client directive" (render '(island (@ (component "X") (client "never")))) "client must be")
+  (test-error "component errors name the component" (render '(div (Broken))) "in component Broken")
+  (reset-components!))
+
+;; ------------------------------------------------------------ server helpers
+(group "server"
+  (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
+  (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
+  (test "traversal" (resolve-request-path "examples/blog/dist" "/../../etc/passwd" "/") '(not-found . #f)))
+
+;; ------------------------------------------------------------ builds
+(define tmp (path-join "tests" ".tmp"))
+
+(define (make-project name files)
+  (let ([root (path-join tmp name)])
+    (remove-tree root)
+    (for-each (lambda (f) (write-file-string (path-join root (car f)) (cdr f))) files)
+    root))
+
+(group "build"
+  (let* ([r (build-site "examples/blog")]
+         [out (build-result-out-dir r)]
+         [page (lambda (rel) (read-file-string (path-join out rel)))])
+    (test "page count" (length (build-result-pages r)) 11)
+    (test "home has island runtime" (contains? (page "index.html") "/_chezstro/islands.js") #t)
+    (test "post has no JS" (contains? (page "blog/hello-world/index.html") "<script") #f)
+    (test "drafts excluded" (file-exists? (path-join out "blog/unfinished/index.html")) #f)
+    (test "markdown page uses layout" (contains? (page "about/index.html") "<title>About · Chezstro</title>") #t)
+    (test "toc from headings" (contains? (page "about/index.html") "href=\"#components\"") #t)
+    (test "rss endpoint" (string-prefix? "<?xml" (page "rss.xml")) #t)
+    (test "sitemap" (contains? (page "sitemap.xml") "<loc>https://example.com/blog/islands/</loc>") #t)
+    (test "public copied" (file-exists? (path-join out "styles.css")) #t)
+    (test "island js copied" (file-exists? (path-join out "_islands/Counter.js")) #t)
+    (test "active nav" (contains? (page "blog/index.html") "<a href=\"/blog/\" class=\"active\">") #t))
+
+  (let ([root (make-project "minimal"
+                '(("src/pages/index.ss" . "(define who \"world\")\n`(html (body (h1 \"Hello \" ,who) (p ,url)))")
+                  ("src/pages/data.json.ss" . "(json->string '((ok . #t)))")
+                  ("src/pages/plain.md" . "# Plain\n")
+                  ("src/pages/static.html" . "<html><head></head><body>static</body></html>")))])
+    (let ([r (build-site root)])
+      (test "minimal index" (read-file-string (path-join root "dist/index.html"))
+            "<!DOCTYPE html><html><body><h1>Hello world</h1><p>/</p></body></html>")
+      (test "string endpoint" (read-file-string (path-join root "dist/data.json")) "{\"ok\":true}")
+      (test "md without layout" (contains? (read-file-string (path-join root "dist/plain/index.html")) "<h1 id=\"plain\">Plain</h1>") #t)
+      (test "html page copied" (contains? (read-file-string (path-join root "dist/static/index.html")) "static") #t)
+      (test "no sitemap without site" (file-exists? (path-join root "dist/sitemap.xml")) #f)))
+
+  (let ([root (make-project "base-path"
+                '(("chezstro.config.ss" . "((base . \"/docs\") (format . file) (site . \"https://x.dev\"))")
+                  ("src/pages/index.ss" . "`(a (@ (href ,(href \"/guide\"))) ,(site-url \"/guide\"))")
+                  ("src/pages/guide.ss" . "\"guide\"")))])
+    (build-site root)
+    (test "base + site helpers" (read-file-string (path-join root "dist/index.html"))
+          "<a href=\"/docs/guide\">https://x.dev/docs/guide</a>")
+    (test "file format output" (file-exists? (path-join root "dist/guide.html")) #t)
+    (test "base-aware resolve" (resolve-request-path (path-join root "dist") "/docs/guide" "/docs")
+          (cons 'file (path-join root "dist/guide.html"))))
+
+  (test-error "schema: missing field"
+    (build-site (make-project "schema"
+                  '(("src/content/config.ss" . "(define-collection posts (title string) (n integer 0))")
+                    ("src/content/posts/a.md" . "---\nn: 2\n---\nx")
+                    ("src/pages/index.ss" . "(length (get-collection \"posts\"))"))))
+    "missing required field `title`")
+  (test-error "schema: wrong type"
+    (build-site (make-project "schema2"
+                  '(("src/content/config.ss" . "(define-collection posts (title string) (n integer 0))")
+                    ("src/content/posts/a.md" . "---\ntitle: t\nn: nope\n---\nx")
+                    ("src/pages/index.ss" . "(length (get-collection \"posts\"))"))))
+    "field `n` should be integer")
+  (let ([root (make-project "schema-ok"
+                '(("src/content/config.ss" . "(define-collection posts (title string) (n integer 0))")
+                  ("src/content/posts/a.md" . "---\ntitle: t\n---\nx")
+                  ("src/content/posts/b.ss" . "((title . \"data entry\") (n . 5))")
+                  ("src/pages/index.ss" . "(format \"~a\" (map (lambda (e) (list (entry-id e) (entry-ref e 'n))) (get-collection \"posts\")))")))])
+    (build-site root)
+    (test "schema defaults + data entries" (read-file-string (path-join root "dist/index.html")) "((a 0) (b 5))"))
+  (test-error "route collision"
+    (build-site (make-project "collide"
+                  '(("src/pages/a.ss" . "\"1\"") ("src/pages/a/index.ss" . "\"2\""))))
+    "already produced by")
+  (test-error "missing island js"
+    (build-site (make-project "no-island"
+                  '(("src/pages/index.ss" . "'(island (@ (component \"Nope\")))"))))
+    "src/islands/Nope.js does not exist")
+  (test-error "dynamic route without paths"
+    (build-site (make-project "nopaths" '(("src/pages/[x].ss" . "\"x\""))))
+    "get-static-paths")
+  (test-error "errors name the file"
+    (build-site (make-project "boom" '(("src/pages/index.ss" . "(car '())"))))
+    "src/pages/index.ss")
+  (test-error "unsafe out-dir"
+    (build-site (make-project "unsafe" '(("chezstro.config.ss" . "((out-dir . \"..\"))") ("src/pages/index.ss" . "\"x\""))))
+    "refusing to use out-dir")
+  (remove-tree tmp))
+
+;; ------------------------------------------------------------ report
+(for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))
+(printf "\n~a passed, ~a failed\n" passed (length failed))
+(exit (if (null? failed) 0 1))

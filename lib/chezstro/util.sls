@@ -1,0 +1,194 @@
+#!chezscheme
+;; chezstro-jvb
+;; String, path and filesystem helpers shared by every chezstro module.
+(library (chezstro util)
+  (export string-prefix? string-suffix? string-index string-index-from
+          string-contains string-split string-join string-trim string-trim-left
+          string-trim-right string-replace-all string-blank? string-downcase*
+          path-join path-split-segments mkdir-p directory-walk
+          read-file-string write-file-string read-file-bytes write-file-bytes
+          copy-file copy-directory remove-tree file-mtime
+          alist-ref alist-ref* condition->string slugify)
+  (import (chezscheme))
+
+  (define (string-prefix? pre s)
+    (let ([n (string-length pre)])
+      (and (<= n (string-length s)) (string=? pre (substring s 0 n)))))
+
+  (define (string-suffix? suf s)
+    (let ([n (string-length suf)] [m (string-length s)])
+      (and (<= n m) (string=? suf (substring s (- m n) m)))))
+
+  (define (string-index-from s ch start)
+    (let ([n (string-length s)])
+      (let loop ([i start])
+        (cond [(>= i n) #f]
+              [(char=? (string-ref s i) ch) i]
+              [else (loop (+ i 1))]))))
+
+  (define (string-index s ch) (string-index-from s ch 0))
+
+  ;; Index of the first occurrence of needle in s at or after start, or #f.
+  (define string-contains
+    (case-lambda
+      [(s needle) (string-contains s needle 0)]
+      [(s needle start)
+       (let ([n (string-length s)] [m (string-length needle)])
+         (let loop ([i start])
+           (cond [(> (+ i m) n) #f]
+                 [(string=? needle (substring s i (+ i m))) i]
+                 [else (loop (+ i 1))])))]))
+
+  ;; Split on a character (keeps empty fields).
+  (define (string-split s ch)
+    (let loop ([start 0] [acc '()])
+      (let ([i (string-index-from s ch start)])
+        (if i
+            (loop (+ i 1) (cons (substring s start i) acc))
+            (reverse (cons (substring s start (string-length s)) acc))))))
+
+  (define (string-join strs sep)
+    (if (null? strs)
+        ""
+        (apply string-append
+               (car strs)
+               (let loop ([l (cdr strs)])
+                 (if (null? l) '() (cons sep (cons (car l) (loop (cdr l)))))))))
+
+  (define (string-trim-left s)
+    (let ([n (string-length s)])
+      (let loop ([i 0])
+        (if (and (< i n) (char-whitespace? (string-ref s i)))
+            (loop (+ i 1))
+            (substring s i n)))))
+
+  (define (string-trim-right s)
+    (let loop ([i (string-length s)])
+      (if (and (> i 0) (char-whitespace? (string-ref s (- i 1))))
+          (loop (- i 1))
+          (substring s 0 i))))
+
+  (define (string-trim s) (string-trim-left (string-trim-right s)))
+
+  (define (string-blank? s) (string=? (string-trim s) ""))
+
+  (define (string-downcase* s) (string-downcase s))
+
+  (define (string-replace-all s from to)
+    (let ([m (string-length from)])
+      (if (= m 0)
+          s
+          (let-values ([(out get) (open-string-output-port)])
+            (let loop ([start 0])
+              (let ([i (string-contains s from start)])
+                (if i
+                    (begin (put-string out s start (- i start))
+                           (put-string out to)
+                           (loop (+ i m)))
+                    (begin (put-string out s start (- (string-length s) start))
+                           (get)))))))))
+
+  (define (slugify s)
+    ;; Runs of non-alphanumerics collapse to one dash; no leading/trailing dash.
+    (let loop ([cs (string->list (string-downcase s))] [acc '()] [pending-dash? #f])
+      (cond
+        [(null? cs) (list->string (reverse acc))]
+        [(or (char-alphabetic? (car cs)) (char-numeric? (car cs)))
+         (loop (cdr cs)
+               (cons (car cs) (if (and pending-dash? (pair? acc)) (cons #\- acc) acc))
+               #f)]
+        [else (loop (cdr cs) acc #t)])))
+
+  ;; ---------------------------------------------------------------- paths
+
+  (define (path-join . parts)
+    (let loop ([parts (filter (lambda (p) (not (string=? p ""))) parts)] [acc ""])
+      (cond
+        [(null? parts) acc]
+        [(string=? acc "") (loop (cdr parts) (car parts))]
+        [else
+         (let ([a (if (string-suffix? "/" acc) (substring acc 0 (- (string-length acc) 1)) acc)]
+               [b (if (string-prefix? "/" (car parts)) (substring (car parts) 1 (string-length (car parts))) (car parts))])
+           (loop (cdr parts) (string-append a "/" b)))])))
+
+  (define (path-split-segments p)
+    (filter (lambda (s) (not (string=? s ""))) (string-split p #\/)))
+
+  (define (mkdir-p dir)
+    (unless (or (string=? dir "") (file-directory? dir))
+      (let ([parent (path-parent dir)])
+        (unless (or (string=? parent "") (string=? parent dir))
+          (mkdir-p parent)))
+      (unless (file-directory? dir) (mkdir dir))))
+
+  ;; All regular files under dir, as paths relative to dir, sorted.
+  (define (directory-walk dir)
+    (define (walk rel)
+      (let ([full (if (string=? rel "") dir (path-join dir rel))])
+        (apply append
+               (map (lambda (name)
+                      (let ([r (if (string=? rel "") name (path-join rel name))])
+                        (cond
+                          [(file-directory? (path-join dir r)) (walk r)]
+                          [(file-regular? (path-join dir r)) (list r)]
+                          [else '()])))
+                    (sort string<? (directory-list full))))))
+    (if (file-directory? dir) (walk "") '()))
+
+  (define (read-file-string path)
+    (call-with-port (open-file-input-port path (file-options) (buffer-mode block) (make-transcoder (utf-8-codec)))
+      get-string-all))
+
+  (define (write-file-string path str)
+    (mkdir-p (path-parent path))
+    (call-with-port (open-file-output-port path (file-options no-fail) (buffer-mode block) (make-transcoder (utf-8-codec)))
+      (lambda (p) (put-string p str))))
+
+  (define (read-file-bytes path)
+    (call-with-port (open-file-input-port path)
+      (lambda (p) (let ([bv (get-bytevector-all p)]) (if (eof-object? bv) (bytevector) bv)))))
+
+  (define (write-file-bytes path bv)
+    (mkdir-p (path-parent path))
+    (call-with-port (open-file-output-port path (file-options no-fail))
+      (lambda (p) (put-bytevector p bv))))
+
+  (define (copy-file from to) (write-file-bytes to (read-file-bytes from)))
+
+  (define (copy-directory from to)
+    (for-each (lambda (rel) (copy-file (path-join from rel) (path-join to rel)))
+              (directory-walk from)))
+
+  (define (remove-tree path)
+    (cond
+      [(file-directory? path)
+       (for-each (lambda (name) (remove-tree (path-join path name))) (directory-list path))
+       (delete-directory path)]
+      [(file-exists? path) (delete-file path)]))
+
+  (define (file-mtime path)
+    (let ([t (file-modification-time path)])
+      (+ (* (time-second t) 1000000000) (time-nanosecond t))))
+
+  ;; ---------------------------------------------------------------- alists
+
+  (define alist-ref
+    (case-lambda
+      [(alist key) (alist-ref alist key #f)]
+      [(alist key default)
+       (let ([p (assoc key alist)]) (if p (cdr p) default))]))
+
+  ;; Nested lookup: (alist-ref* a 'x 'y) == (alist-ref (alist-ref a 'x) 'y)
+  (define (alist-ref* alist . keys)
+    (let loop ([v alist] [keys keys])
+      (cond [(null? keys) v]
+            [(list? v) (loop (alist-ref v (car keys)) (cdr keys))]
+            [else #f])))
+
+  (define (condition->string c)
+    (call-with-string-output-port
+      (lambda (p)
+        (if (condition? c)
+            (display-condition c p)
+            (begin (display "non-condition raised: " p) (write c p))))))
+  )

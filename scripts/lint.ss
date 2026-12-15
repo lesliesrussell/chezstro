@@ -1,0 +1,18 @@
+;; chezstro-jvb
+;; Compile every library; any compiler warning (unbound variable, wrong
+;; argument count, ...) fails the lint.
+(import (chezscheme))
+(define warned 0)
+(with-exception-handler
+  (lambda (c)
+    (if (warning? c)
+        (begin (set! warned (+ warned 1)) (display-condition c) (newline))
+        (raise c)))
+  (lambda ()
+    (for-each
+      (lambda (lib) (eval `(import ,lib)))
+      '((chezstro util) (chezstro html) (chezstro json) (chezstro frontmatter)
+        (chezstro markdown) (chezstro context) (chezstro components) (chezstro content)
+        (chezstro router) (chezstro runtime) (chezstro api) (chezstro build) (chezstro server)))))
+(printf "lint: ~a warning(s)\n" warned)
+(exit (if (= warned 0) 0 1))

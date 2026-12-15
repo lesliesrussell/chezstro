@@ -1,0 +1,137 @@
+#!chezscheme
+;; chezstro-jvb
+;; Everything visible to pages, layouts, components and content config.
+;; Page environments are (chezscheme) + (chezstro api).
+(library (chezstro api)
+  (export
+    ;; components & islands
+    define-component register-component! prop-ref
+    ;; content collections
+    define-collection get-collection get-entry
+    entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
+    entry-ref render-entry entry-headings
+    ;; page context
+    param prop current-url current-file static-path config-ref dev-mode?
+    href site-url
+    ;; rendering helpers
+    raw md md-inline class-list json->string sxml->html sxml-text markdown-headings
+    ;; data helpers
+    alist-ref alist-ref* sort-by take format-date slugify
+    string-prefix? string-suffix? string-contains string-split string-join
+    string-trim string-replace-all read-file-string src-path)
+  (import (chezscheme)
+          (chezstro util) (chezstro html) (chezstro json) (chezstro markdown)
+          (chezstro context) (chezstro components) (chezstro content))
+
+  (define (page-or-fail who)
+    (or (current-page) (error who "only available while rendering a page")))
+
+  (define param
+    (case-lambda
+      [(key) (param key #f)]
+      [(key default) (alist-ref (page-info-params (page-or-fail 'param)) key default)]))
+
+  (define prop
+    (case-lambda
+      [(key) (prop key #f)]
+      [(key default) (alist-ref (page-info-props (page-or-fail 'prop)) key default)]))
+
+  (define (current-url) (page-info-url (page-or-fail 'current-url)))
+  (define (current-file) (page-info-file (page-or-fail 'current-file)))
+  (define (dev-mode?) (current-dev?))
+
+  ;; Element of get-static-paths' result.
+  (define static-path
+    (case-lambda
+      [(params) (static-path params '())]
+      [(params props) `((params . ,params) (props . ,props))]))
+
+  ;; Prefix an absolute path with the configured base ("/" by default).
+  (define (href path)
+    (let ([base (config-ref 'base "/")])
+      (if (and (string-prefix? "/" path) (not (string=? base "/")))
+          (path-join base path)
+          path)))
+
+  ;; Absolute URL using the configured `site`, e.g. for canonical links and RSS.
+  (define site-url
+    (case-lambda
+      [() (site-url (current-url))]
+      [(path)
+       (let ([site (config-ref 'site #f)])
+         (if site (string-append (string-trim-trailing-slash site) (href path)) (href path)))]))
+
+  (define (string-trim-trailing-slash s)
+    (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))
+
+  (define (raw . strs) `(*raw* ,@strs))
+
+  ;; Markdown string -> SXML fragment.
+  (define (md s) (markdown->sxml s))
+
+  ;; Markdown without the surrounding <p>, for short strings.
+  (define (md-inline s)
+    (let ([nodes (markdown->sxml s)])
+      (if (and (= (length nodes) 1) (pair? (car nodes)) (eq? (caar nodes) 'p))
+          (cdar nodes)
+          nodes)))
+
+  ;; Like Astro's class:list. Items: strings, #f, lists, or (test . "class").
+  ;; Returns #f when no class applies, so the attribute is omitted.
+  (define (class-list . items)
+    (let ([s (string-join
+      (let loop ([items items])
+        (cond
+          [(null? items) '()]
+          [(not (car items)) (loop (cdr items))]
+          [(string? (car items)) (if (string=? (car items) "") (loop (cdr items)) (cons (car items) (loop (cdr items))))]
+          [(symbol? (car items)) (cons (symbol->string (car items)) (loop (cdr items)))]
+          [(and (pair? (car items)) (string? (cdar items)) (not (list? (car items))))
+           (if (caar items) (cons (cdar items) (loop (cdr items))) (loop (cdr items)))]
+          [(list? (car items)) (append (loop (car items)) (loop (cdr items)))]
+          [else (loop (cdr items))]))
+      " ")])
+      (if (string=? s "") #f s)))
+
+  ;; (sort-by key list) ascending; (sort-by key list >) or a custom comparator.
+  (define sort-by
+    (case-lambda
+      [(key lst) (sort-by key lst #f)]
+      [(key lst less)
+       (let ([less (or less (lambda (a b) (cond [(and (number? a) (number? b)) (< a b)]
+                                                [(and (string? a) (string? b)) (string<? a b)]
+                                                [else #f])))]
+             [k (if (procedure? key) key (lambda (x) (if (entry? x) (entry-ref x key) (alist-ref x key))))])
+         (list-sort (lambda (a b) (less (k a) (k b))) lst))]))
+
+  (define (take lst n)
+    (if (or (<= n 0) (null? lst)) '() (cons (car lst) (take (cdr lst) (- n 1)))))
+
+  (define month-names
+    '#("January" "February" "March" "April" "May" "June" "July"
+       "August" "September" "October" "November" "December"))
+
+  (define day-names '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
+
+  ;; "2024-03-07" -> "March 7, 2024". Styles: 'long (default), 'short
+  ;; ("Mar 7, 2024"), 'iso ("2024-03-07"), 'rfc822 ("Thu, 07 Mar 2024 00:00:00 GMT", for RSS).
+  (define format-date
+    (case-lambda
+      [(s) (format-date s 'long)]
+      [(s style)
+       (if (not (and (string? s) (>= (string-length s) 10)))
+           (format "~a" s)
+           (let ([y (substring s 0 4)]
+                 [m (string->number (substring s 5 7))]
+                 [d (string->number (substring s 8 10))])
+             (if (not (and m d (<= 1 m 12)))
+                 s
+                 (let ([mn (vector-ref month-names (- m 1))])
+                   (case style
+                     [(iso) (substring s 0 10)]
+                     [(short) (format "~a ~a, ~a" (substring mn 0 3) d y)]
+                     [(rfc822)
+                      (let ([wd (date-week-day (make-date 0 0 0 0 d m (string->number y) 0))])
+                        (format "~a, ~2,'0d ~a ~a 00:00:00 GMT" (vector-ref day-names wd) d (substring mn 0 3) y))]
+                     [else (format "~a ~a, ~a" mn d y)])))))]))
+  )

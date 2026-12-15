@@ -1,0 +1,548 @@
+#!chezscheme
+;; chezstro-jvb
+;; Markdown -> SXML. A pragmatic CommonMark subset plus GFM tables and
+;; strikethrough: ATX headings (with slug ids), paragraphs, emphasis, code
+;; spans, fenced and indented code, links, images, autolinks, block quotes,
+;; nested ordered/unordered lists, thematic breaks, HTML blocks and inline
+;; HTML (passed through raw), hard line breaks and entities.
+(library (chezstro markdown)
+  (export markdown->sxml markdown-headings sxml-text)
+  (import (chezscheme) (chezstro util) (chezstro html))
+
+  ;; ============================================================ helpers
+
+  (define (expand-tabs line)
+    (if (string-index line #\tab) (string-replace-all line "\t" "    ") line))
+
+  (define (blank? line) (string-blank? line))
+
+  (define (leading-spaces line)
+    (let loop ([i 0])
+      (if (and (< i (string-length line)) (char=? (string-ref line i) #\space)) (loop (+ i 1)) i)))
+
+  (define (drop-spaces line k)
+    ;; Remove up to k leading spaces.
+    (let ([n (min k (leading-spaces line))]) (substring line n (string-length line))))
+
+  (define (char-run s i c)
+    (let loop ([j i])
+      (if (and (< j (string-length s)) (char=? (string-ref s j) c)) (loop (+ j 1)) (- j i))))
+
+  ;; Plain text of an SXML tree (for heading ids and image alt text).
+  (define (sxml-text node)
+    (cond
+      [(string? node) node]
+      [(and (pair? node) (memq (car node) '(*raw* *comment*))) ""]
+      [(and (pair? node) (symbol? (car node)))
+       (apply string-append (map sxml-text (sxml-children node)))]
+      [(pair? node) (apply string-append (map sxml-text node))]
+      [else ""]))
+
+  (define heading-ids (make-parameter #f))
+
+  (define (unique-id base)
+    (let* ([table (heading-ids)]
+           [base (if (string=? base "") "section" base)]
+           [n (hashtable-ref table base 0)])
+      (hashtable-set! table base (+ n 1))
+      (if (= n 0) base (string-append base "-" (number->string n)))))
+
+  ;; ============================================================ blocks
+
+  (define (markdown->sxml text)
+    (parameterize ([heading-ids (make-hashtable string-hash string=?)])
+      (parse-blocks (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline)))))
+
+  (define (atx-heading line)
+    ;; -> (level . text) or #f
+    (let* ([sp (leading-spaces line)])
+      (and (< sp 4)
+           (let* ([s (substring line sp (string-length line))]
+                  [k (char-run s 0 #\#)])
+             (and (<= 1 k 6)
+                  (or (= k (string-length s)) (char=? (string-ref s k) #\space))
+                  (let* ([t (string-trim (substring s k (string-length s)))]
+                         ;; strip a closing run of #'s
+                         [t (let loop ([e (string-length t)])
+                              (if (and (> e 0) (char=? (string-ref t (- e 1)) #\#)) (loop (- e 1))
+                                  (if (or (= e 0) (char=? (string-ref t (- e 1)) #\space) (= e (string-length t)))
+                                      (string-trim (substring t 0 e))
+                                      t)))])
+                    (cons k t)))))))
+
+  (define (thematic-break? line)
+    (let ([s (string-trim line)])
+      (and (< (leading-spaces line) 4)
+           (>= (string-length s) 3)
+           (let ([c (string-ref s 0)])
+             (and (memv c '(#\- #\* #\_))
+                  (for-all (lambda (x) (or (char=? x c) (char=? x #\space))) (string->list s))
+                  (>= (length (filter (lambda (x) (char=? x c)) (string->list s))) 3))))))
+
+  (define (fence-start line)
+    ;; -> (indent char count info) or #f
+    (let* ([sp (leading-spaces line)])
+      (and (< sp 4)
+           (< sp (string-length line))
+           (let ([c (string-ref line sp)])
+             (and (memv c '(#\` #\~))
+                  (let ([k (char-run line sp c)])
+                    (and (>= k 3)
+                         (let ([info (string-trim (substring line (+ sp k) (string-length line)))])
+                           (and (not (and (char=? c #\`) (string-index info #\`)))
+                                (list sp c k info))))))))))
+
+  (define (fence-end? line c k)
+    (let ([sp (leading-spaces line)])
+      (and (< sp 4)
+           (>= (char-run line sp c) k)
+           (string-blank? (substring line (+ sp (char-run line sp c)) (string-length line))))))
+
+  (define (blockquote-line? line)
+    (let ([sp (leading-spaces line)])
+      (and (< sp 4) (< sp (string-length line)) (char=? (string-ref line sp) #\>))))
+
+  (define (strip-blockquote line)
+    (let* ([sp (leading-spaces line)]
+           [rest (substring line (+ sp 1) (string-length line))])
+      (if (string-prefix? " " rest) (substring rest 1 (string-length rest)) rest)))
+
+  ;; -> (ordered? start content-indent marker-char rest) or #f
+  (define (list-marker line)
+    (let ([sp (leading-spaces line)] [n (string-length line)])
+      (and (< sp 4) (< sp n)
+           (let ([c (string-ref line sp)])
+             (cond
+               [(memv c '(#\- #\* #\+))
+                (let ([after (+ sp 1)])
+                  (cond
+                    [(= after n) (list #f #f (+ sp 2) c "")]
+                    [(char=? (string-ref line after) #\space)
+                     (let* ([ws (leading-spaces (substring line after n))]
+                            [ci (if (> ws 4) (+ after 1) (+ after ws))])
+                       (list #f #f ci c (substring line (min ci n) n)))]
+                    [else #f]))]
+               [(char-numeric? c)
+                (let loop ([j sp])
+                  (cond
+                    [(and (< j n) (char-numeric? (string-ref line j)) (< (- j sp) 9)) (loop (+ j 1))]
+                    [(and (< j n) (memv (string-ref line j) '(#\. #\))))
+                     (let ([start (string->number (substring line sp j))]
+                           [after (+ j 1)]
+                           [delim (string-ref line j)])
+                       (cond
+                         [(= after n) (list #t start (+ after 1) delim "")]
+                         [(char=? (string-ref line after) #\space)
+                          (let* ([ws (leading-spaces (substring line after n))]
+                                 [ci (if (> ws 4) (+ after 1) (+ after ws))])
+                            (list #t start ci delim (substring line (min ci n) n)))]
+                         [else #f]))]
+                    [else #f]))]
+               [else #f])))))
+
+  (define (html-block-start? line)
+    (let ([s (string-trim-left line)])
+      (and (< (leading-spaces line) 4)
+           (>= (string-length s) 2)
+           (char=? (string-ref s 0) #\<)
+           (let ([c (string-ref s 1)])
+             (or (char=? c #\!) (char=? c #\?)
+                 ;; <tag or </tag followed by space, >, / or end of line
+                 ;; (so autolinks like <https://x> stay inline)
+                 (let* ([start (if (char=? c #\/) 2 1)]
+                        [n (string-length s)])
+                   (and (< start n) (char-alphabetic? (string-ref s start))
+                        (let loop ([j (+ start 1)])
+                          (cond [(>= j n) #t]
+                                [(or (char-alphabetic? (string-ref s j)) (char-numeric? (string-ref s j))
+                                     (char=? (string-ref s j) #\-))
+                                 (loop (+ j 1))]
+                                [else (and (memv (string-ref s j) '(#\space #\> #\/ #\tab)) #t)])))))))))
+
+  (define (table-delimiter-row? line)
+    (let ([s (string-trim line)])
+      (and (string-index s #\-)
+           (for-all (lambda (c) (memv c '(#\| #\- #\: #\space))) (string->list s))
+           (or (string-index s #\|) #f))))
+
+  (define (split-table-row line)
+    (let* ([s (string-trim line)]
+           [s (if (string-prefix? "|" s) (substring s 1 (string-length s)) s)]
+           [s (if (and (string-suffix? "|" s) (not (string-suffix? "\\|" s))) (substring s 0 (- (string-length s) 1)) s)])
+      ;; split on unescaped pipes
+      (let loop ([cs (string->list s)] [cur '()] [acc '()])
+        (cond
+          [(null? cs) (reverse (cons (string-trim (list->string (reverse cur))) acc))]
+          [(and (char=? (car cs) #\\) (pair? (cdr cs)) (char=? (cadr cs) #\|))
+           (loop (cddr cs) (cons #\| cur) acc)]
+          [(char=? (car cs) #\|) (loop (cdr cs) '() (cons (string-trim (list->string (reverse cur))) acc))]
+          [else (loop (cdr cs) (cons (car cs) cur) acc)]))))
+
+  (define (table-start? lines)
+    (and (pair? lines) (pair? (cdr lines))
+         (string-index (car lines) #\|)
+         (table-delimiter-row? (cadr lines))
+         (= (length (split-table-row (car lines))) (length (split-table-row (cadr lines))))))
+
+  ;; Does this line interrupt a paragraph?
+  (define (interrupts-paragraph? line)
+    (or (atx-heading line)
+        (thematic-break? line)
+        (fence-start line)
+        (blockquote-line? line)
+        (html-block-start? line)
+        (let ([m (list-marker line)])
+          (and m (not (string-blank? (list-ref m 4)))
+               (or (not (car m)) (eqv? (cadr m) 1))))))
+
+  (define (parse-blocks lines)
+    (let loop ([lines lines] [acc '()])
+      (cond
+        [(null? lines) (reverse acc)]
+        [(blank? (car lines)) (loop (cdr lines) acc)]
+        [(fence-start (car lines))
+         => (lambda (f)
+              (let ([indent (car f)] [c (cadr f)] [k (caddr f)] [info (cadddr f)])
+                (let collect ([ls (cdr lines)] [body '()])
+                  (if (or (null? ls) (fence-end? (car ls) c k))
+                      (let* ([text (string-join (map (lambda (l) (drop-spaces l indent)) (reverse body)) "\n")]
+                             [text (if (null? body) "" (string-append text "\n"))]
+                             [lang (if (string=? info "") #f (car (string-split info #\space)))]
+                             [node (if lang
+                                       `(pre (@ (data-language ,lang)) (code (@ (class ,(string-append "language-" lang))) ,text))
+                                       `(pre (code ,text)))])
+                        (loop (if (null? ls) ls (cdr ls)) (cons node acc)))
+                      (collect (cdr ls) (cons (car ls) body))))))]
+        [(atx-heading (car lines))
+         => (lambda (h)
+              (let* ([tag (string->symbol (string-append "h" (number->string (car h))))]
+                     [inl (parse-inline (cdr h))]
+                     [id (unique-id (slugify (sxml-text inl)))])
+                (loop (cdr lines) (cons `(,tag (@ (id ,id)) ,@inl) acc))))]
+        [(thematic-break? (car lines)) (loop (cdr lines) (cons '(hr) acc))]
+        [(blockquote-line? (car lines))
+         (let collect ([ls lines] [body '()])
+           (if (and (pair? ls)
+                    (or (blockquote-line? (car ls))
+                        ;; lazy continuation of a quoted paragraph
+                        (and (not (blank? (car ls))) (pair? body) (not (blank? (car body)))
+                             (not (interrupts-paragraph? (car ls))))))
+               (collect (cdr ls) (cons (if (blockquote-line? (car ls)) (strip-blockquote (car ls)) (car ls)) body))
+               (loop ls (cons `(blockquote ,@(parse-blocks (reverse body))) acc))))]
+        [(list-marker (car lines))
+         => (lambda (m)
+              (let-values ([(node rest) (parse-list lines m)])
+                (loop rest (cons node acc))))]
+        [(>= (leading-spaces (car lines)) 4)
+         (let collect ([ls lines] [body '()])
+           (if (and (pair? ls) (or (>= (leading-spaces (car ls)) 4) (blank? (car ls))))
+               (collect (cdr ls) (cons (drop-spaces (car ls) 4) body))
+               (let* ([body (let trim ([b body]) (if (and (pair? b) (blank? (car b))) (trim (cdr b)) b))])
+                 (loop ls (cons `(pre (code ,(string-append (string-join (reverse body) "\n") "\n"))) acc)))))]
+        [(html-block-start? (car lines))
+         (let collect ([ls lines] [body '()])
+           (if (and (pair? ls) (not (blank? (car ls))))
+               (collect (cdr ls) (cons (car ls) body))
+               (loop ls (cons `(*raw* ,(string-append (string-join (reverse body) "\n") "\n")) acc))))]
+        [(table-start? lines)
+         (let* ([header (split-table-row (car lines))]
+                [aligns (map (lambda (cell)
+                               (let ([l (string-prefix? ":" cell)] [r (string-suffix? ":" cell)])
+                                 (cond [(and l r) "center"] [r "right"] [l "left"] [else #f])))
+                             (split-table-row (cadr lines)))]
+                [cell (lambda (tag text align)
+                        (if align
+                            `(,tag (@ (style ,(string-append "text-align:" align))) ,@(parse-inline text))
+                            `(,tag ,@(parse-inline text))))]
+                [ncols (length header)])
+           (let collect ([ls (cddr lines)] [rows '()])
+             (if (and (pair? ls) (not (blank? (car ls))) (string-index (car ls) #\|))
+                 (collect (cdr ls) (cons (split-table-row (car ls)) rows))
+                 (let ([fit (lambda (row)
+                              (let ([n (length row)])
+                                (cond [(= n ncols) row]
+                                      [(> n ncols) (list-head row ncols)]
+                                      [else (append row (make-list (- ncols n) ""))])))])
+                   (loop ls
+                         (cons `(table
+                                 (thead (tr ,@(map (lambda (h a) (cell 'th h a)) header aligns)))
+                                 ,@(if (null? rows) '()
+                                       `((tbody ,@(map (lambda (r) `(tr ,@(map (lambda (d a) (cell 'td d a)) (fit r) aligns)))
+                                                        (reverse rows))))))
+                               acc))))))]
+        [else
+         (let collect ([ls (cdr lines)] [body (list (car lines))])
+           (if (and (pair? ls) (not (blank? (car ls))) (not (interrupts-paragraph? (car ls))))
+               (collect (cdr ls) (cons (car ls) body))
+               (let ([text (string-join (map string-trim-left (reverse body)) "\n")])
+                 (loop ls (cons `(p ,@(parse-inline (string-trim-right text))) acc)))))])))
+
+  (define (same-list-type? m1 m2)
+    (and (eq? (car m1) (car m2)) (char=? (cadddr m1) (cadddr m2))))
+
+  ;; Returns (values list-node remaining-lines).
+  (define (parse-list lines first-marker)
+    (let ([ordered? (car first-marker)] [start (cadr first-marker)])
+      (let item-loop ([lines lines] [items '()] [loose? #f])
+        (let ([m (and (pair? lines) (list-marker (car lines)))])
+          (if (and m (same-list-type? m first-marker) (not (thematic-break? (car lines))))
+              (let ([ci (caddr m)])
+                ;; collect the item's lines
+                (let collect ([ls (cdr lines)] [body (list (list-ref m 4))] [saw-blank? #f] [inner-blank? #f])
+                  (cond
+                    [(null? ls) (finish-item (reverse body) ls items loose? inner-blank? item-loop)]
+                    [(blank? (car ls)) (collect (cdr ls) (cons "" body) #t inner-blank?)]
+                    [(>= (leading-spaces (car ls)) ci)
+                     (collect (cdr ls) (cons (drop-spaces (car ls) ci) body) #f (or inner-blank? saw-blank?))]
+                    [(and (not saw-blank?) (not (interrupts-paragraph? (car ls))) (not (list-marker (car ls))))
+                     ;; lazy paragraph continuation
+                     (collect (cdr ls) (cons (car ls) body) #f inner-blank?)]
+                    [else
+                     ;; item ends; a blank line before a following sibling makes the list loose
+                     (let ([sibling? (let ([m2 (list-marker (car ls))]) (and m2 (same-list-type? m2 first-marker)))])
+                       (finish-item (reverse body) ls items (or loose? (and saw-blank? sibling?)) inner-blank? item-loop))])))
+              (values
+                (let ([lis (map (lambda (blocks)
+                                  `(li ,@(if loose?
+                                             blocks
+                                             (apply append
+                                                    (map (lambda (b) (if (and (pair? b) (eq? (car b) 'p)) (cdr b) (list b)))
+                                                         blocks)))))
+                                (reverse items))])
+                  (if ordered?
+                      (if (and start (not (= start 1))) `(ol (@ (start ,start)) ,@lis) `(ol ,@lis))
+                      `(ul ,@lis)))
+                lines))))))
+
+  (define (finish-item body rest items loose? inner-blank? k)
+    (let* ([body (let trim ([b (reverse body)]) (if (and (pair? b) (blank? (car b))) (trim (cdr b)) b))]
+           [blocks (parse-blocks (reverse body))]
+           ;; blank line between two blocks inside one item -> loose
+           [loose? (or loose? (and inner-blank? (> (length blocks) 1)))])
+      (k rest (cons blocks items) loose?)))
+
+  ;; ============================================================ inlines
+
+  (define (punct? c) (and (char? c) (memv c (string->list "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"))))
+
+  ;; Find a closing backtick run of exactly k starting at i. -> index or #f
+  (define (find-backticks s i k)
+    (let ([n (string-length s)])
+      (let loop ([j i])
+        (cond
+          [(>= j n) #f]
+          [(char=? (string-ref s j) #\`)
+           (let ([r (char-run s j #\`)])
+             (if (= r k) j (loop (+ j r))))]
+          [else (loop (+ j 1))]))))
+
+  ;; Find the matching close bracket for the `[` at i (nesting, escapes, code).
+  (define (find-bracket-close s i open close)
+    (let ([n (string-length s)])
+      (let loop ([j (+ i 1)] [depth 0])
+        (cond
+          [(>= j n) #f]
+          [(char=? (string-ref s j) #\\) (loop (+ j 2) depth)]
+          [(char=? (string-ref s j) #\`)
+           (let* ([k (char-run s j #\`)] [e (find-backticks s (+ j k) k)])
+             (if e (loop (+ e k) depth) (loop (+ j k) depth)))]
+          [(char=? (string-ref s j) open) (loop (+ j 1) (+ depth 1))]
+          [(char=? (string-ref s j) close) (if (= depth 0) j (loop (+ j 1) (- depth 1)))]
+          [else (loop (+ j 1) depth)]))))
+
+  ;; Closing emphasis run of exactly k chars c at or after i.
+  (define (find-emph-close s i c k)
+    (let ([n (string-length s)])
+      (let loop ([j i])
+        (cond
+          [(>= j n) #f]
+          [(char=? (string-ref s j) #\\) (loop (+ j 2))]
+          [(char=? (string-ref s j) #\`)
+           (let* ([r (char-run s j #\`)] [e (find-backticks s (+ j r) r)])
+             (if e (loop (+ e r)) (loop (+ j r))))]
+          [(char=? (string-ref s j) c)
+           (let ([r (char-run s j c)])
+             (if (and (= r k)
+                      (> j i)
+                      (not (char-whitespace? (string-ref s (- j 1))))
+                      (or (char=? c #\*)
+                          (= (+ j r) n)
+                          (not (char-alphabetic? (string-ref s (+ j r))))))
+                 j
+                 (loop (+ j r))))]
+          [else (loop (+ j 1))]))))
+
+  ;; Parse "(dest "title")" starting at the `(` index. -> (values href title end) or #f values
+  (define (parse-link-dest s i)
+    (let ([close (find-bracket-close s i #\( #\))])
+      (if (not close)
+          (values #f #f #f)
+          (let* ([inner (string-trim (substring s (+ i 1) close))])
+            (cond
+              [(string-prefix? "<" inner)
+               (let ([gt (string-index inner #\>)])
+                 (if gt
+                     (values (substring inner 1 gt)
+                             (parse-title (string-trim (substring inner (+ gt 1) (string-length inner))))
+                             (+ close 1))
+                     (values #f #f #f)))]
+              [else
+               (let ([sp (let loop ([j 0]) (cond [(>= j (string-length inner)) #f]
+                                                 [(char-whitespace? (string-ref inner j)) j]
+                                                 [else (loop (+ j 1))]))])
+                 (if sp
+                     (values (substring inner 0 sp)
+                             (parse-title (string-trim (substring inner sp (string-length inner))))
+                             (+ close 1))
+                     (values inner #f (+ close 1))))])))))
+
+  (define (parse-title t)
+    (and (>= (string-length t) 2)
+         (memv (string-ref t 0) '(#\" #\' #\())
+         (substring t 1 (- (string-length t) 1))))
+
+  (define (unescape-link s)
+    (let loop ([cs (string->list s)] [acc '()])
+      (cond [(null? cs) (list->string (reverse acc))]
+            [(and (char=? (car cs) #\\) (pair? (cdr cs)) (punct? (cadr cs))) (loop (cddr cs) (cons (cadr cs) acc))]
+            [else (loop (cdr cs) (cons (car cs) acc))])))
+
+  (define (scan-inline-tag s i)
+    ;; `<` at i; return end index (exclusive) of an HTML tag/comment, or #f
+    (let ([n (string-length s)])
+      (and (< (+ i 1) n)
+           (let ([c (string-ref s (+ i 1))])
+             (cond
+               [(string-prefix? "<!--" (substring s i (min n (+ i 4))))
+                (let ([e (string-contains s "-->" (+ i 4))]) (and e (+ e 3)))]
+               [(or (char-alphabetic? c) (char=? c #\/))
+                (let loop ([j (+ i 1)] [q #f])
+                  (cond [(>= j n) #f]
+                        [(and q (char=? (string-ref s j) q)) (loop (+ j 1) #f)]
+                        [q (loop (+ j 1) q)]
+                        [(memv (string-ref s j) '(#\" #\')) (loop (+ j 1) (string-ref s j))]
+                        [(char=? (string-ref s j) #\>) (+ j 1)]
+                        [(char=? (string-ref s j) #\<) #f]
+                        [else (loop (+ j 1) #f)]))]
+               [else #f])))))
+
+  (define (scan-autolink s i)
+    ;; `<` at i; return (values url end) or (values #f #f)
+    (let ([gt (string-index-from s #\> i)])
+      (if gt
+          (let ([url (substring s (+ i 1) gt)])
+            (if (and (not (string-index url #\space))
+                     (or (string-prefix? "http://" url) (string-prefix? "https://" url) (string-prefix? "mailto:" url)))
+                (values url (+ gt 1))
+                (values #f #f)))
+          (values #f #f))))
+
+  (define (scan-entity s i)
+    (let ([semi (string-index-from s #\; i)])
+      (and semi (< (- semi i) 32) (> (- semi i) 1)
+           (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (char=? c #\#)))
+                    (string->list (substring s (+ i 1) semi)))
+           (+ semi 1))))
+
+  (define (parse-inline s)
+    (let ([n (string-length s)])
+      (let loop ([i 0] [buf '()] [acc '()])
+        (define (flush) (if (null? buf) acc (cons (list->string (reverse buf)) acc)))
+        (define (emit node next) (loop next '() (cons node (flush))))
+        (if (>= i n)
+            (reverse (flush))
+            (let ([c (string-ref s i)])
+              (cond
+                ;; backslash escapes and hard breaks
+                [(and (char=? c #\\) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\newline))
+                 (emit '(br) (+ i 2))]
+                [(and (char=? c #\\) (< (+ i 1) n) (punct? (string-ref s (+ i 1))))
+                 (loop (+ i 2) (cons (string-ref s (+ i 1)) buf) acc)]
+                ;; code spans
+                [(char=? c #\`)
+                 (let* ([k (char-run s i #\`)] [e (find-backticks s (+ i k) k)])
+                   (if e
+                       (let* ([code (string-replace-all (substring s (+ i k) e) "\n" " ")]
+                              [code (if (and (>= (string-length code) 2)
+                                             (string-prefix? " " code) (string-suffix? " " code)
+                                             (not (string-blank? code)))
+                                        (substring code 1 (- (string-length code) 1))
+                                        code)])
+                         (emit `(code ,code) (+ e k)))
+                       (loop (+ i k) (append (string->list (make-string k #\`)) buf) acc)))]
+                ;; images and links
+                [(or (char=? c #\[) (and (char=? c #\!) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\[)))
+                 (let* ([img? (char=? c #\!)]
+                        [ob (if img? (+ i 1) i)]
+                        [cb (find-bracket-close s ob #\[ #\])])
+                   (if (and cb (< (+ cb 1) n) (char=? (string-ref s (+ cb 1)) #\())
+                       (let-values ([(href title end) (parse-link-dest s (+ cb 1))])
+                         (if href
+                             (let ([label (parse-inline (substring s (+ ob 1) cb))]
+                                   [href (unescape-link href)])
+                               (emit (if img?
+                                         `(img (@ (src ,href) (alt ,(sxml-text label)) ,@(if title `((title ,title)) '())))
+                                         `(a (@ (href ,href) ,@(if title `((title ,title)) '())) ,@label))
+                                     end))
+                             (loop (+ i 1) (cons c buf) acc)))
+                       (loop (+ i 1) (cons c buf) acc)))]
+                ;; autolinks and inline HTML
+                [(char=? c #\<)
+                 (let-values ([(url end) (scan-autolink s i)])
+                   (if url
+                       (emit `(a (@ (href ,url)) ,(if (string-prefix? "mailto:" url) (substring url 7 (string-length url)) url)) end)
+                       (let ([e (scan-inline-tag s i)])
+                         (if e
+                             (emit `(*raw* ,(substring s i e)) e)
+                             (loop (+ i 1) (cons c buf) acc)))))]
+                ;; entities pass through
+                [(and (char=? c #\&) (scan-entity s i))
+                 => (lambda (e) (emit `(*raw* ,(substring s i e)) e))]
+                ;; strikethrough
+                [(and (char=? c #\~) (= (char-run s i #\~) 2))
+                 (let ([e (find-emph-close s (+ i 2) #\~ 2)])
+                   (if e
+                       (emit `(del ,@(parse-inline (substring s (+ i 2) e))) (+ e 2))
+                       (loop (+ i 2) (cons #\~ (cons #\~ buf)) acc)))]
+                ;; emphasis
+                [(memv c '(#\* #\_))
+                 (let* ([k (char-run s i c)]
+                        [prev (and (> i 0) (string-ref s (- i 1)))]
+                        [next (and (< (+ i k) n) (string-ref s (+ i k)))]
+                        [opens? (and next (not (char-whitespace? next))
+                                     (or (char=? c #\*) (not prev) (not (or (char-alphabetic? prev) (char-numeric? prev)))))]
+                        [e (and opens? (<= k 3) (find-emph-close s (+ i k) c k))])
+                   (if e
+                       (let ([inner (parse-inline (substring s (+ i k) e))])
+                         (emit (case k
+                                 [(1) `(em ,@inner)]
+                                 [(2) `(strong ,@inner)]
+                                 [else `(strong (em ,@inner))])
+                               (+ e k)))
+                       (loop (+ i k) (append (string->list (make-string k c)) buf) acc)))]
+                ;; line breaks: two trailing spaces -> <br>
+                [(char=? c #\newline)
+                 (let ([trailing (let count ([b buf] [k 0]) (if (and (pair? b) (char=? (car b) #\space)) (count (cdr b) (+ k 1)) k))])
+                   (if (>= trailing 2)
+                       (loop (+ i 1) '() (cons '(br) (let ([b (list-tail buf trailing)]) (if (null? b) acc (cons (list->string (reverse b)) acc)))))
+                       (loop (+ i 1) (cons #\newline (list-tail buf trailing)) acc)))]
+                [else (loop (+ i 1) (cons c buf) acc)]))))))
+
+  ;; ============================================================ headings
+
+  ;; List of alists ((depth . 2) (slug . "intro") (text . "Intro")) for a
+  ;; rendered markdown tree, in document order (like Astro's `headings`).
+  (define (markdown-headings nodes)
+    (let walk ([nodes nodes])
+      (apply append
+             (map (lambda (node)
+                    (cond
+                      [(and (pair? node) (memq (car node) '(h1 h2 h3 h4 h5 h6)))
+                       (list `((depth . ,(- (char->integer (string-ref (symbol->string (car node)) 1)) 48))
+                               (slug . ,(sxml-attr node 'id ""))
+                               (text . ,(sxml-text (sxml-children node)))))]
+                      [(and (pair? node) (memq (car node) '(blockquote ul ol li)))
+                       (walk (sxml-children node))]
+                      [else '()]))
+                  nodes))))
+  )

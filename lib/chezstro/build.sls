@@ -1,0 +1,275 @@
+#!chezscheme
+;; chezstro-jvb
+;; The static site builder.
+;;
+;; Project layout (all optional except src/pages):
+;;   chezstro.config.ss    one alist: ((site . "https://x.dev") (base . "/") (out-dir . "dist") ...)
+;;   public/               copied verbatim to the output
+;;   src/pages/            routes (see router.sls)
+;;   src/layouts/          components, loaded before pages
+;;   src/components/       components, loaded before pages
+;;   src/content/          collections (+ config.ss for schemas)
+;;   src/islands/          client-side JS modules for (island ...) elements
+;;
+;; A .ss page is a sequence of top-level forms evaluated in a fresh copy of the
+;; project environment with `params`, `props` and `url` bound; the value of
+;; the last form is the page. Dynamic routes define `get-static-paths`, which
+;; is evaluated on its own (it cannot see the page's other definitions, as in
+;; Astro) and returns a list of (static-path params [props]).
+(library (chezstro build)
+  (export build-site load-config default-config
+          build-result? build-result-pages build-result-out-dir build-result-millis
+          inject-before-head-close)
+  (import (chezscheme)
+          (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
+          (chezstro context) (chezstro components) (chezstro content)
+          (chezstro router) (chezstro runtime))
+
+  (define default-config
+    '((site . #f)
+      (base . "/")
+      (out-dir . "dist")
+      (format . directory)     ; or file: /about.html instead of /about/
+      (sitemap . #t)))         ; writes sitemap.xml when `site` is set
+
+  (define-record-type build-result
+    (fields pages out-dir millis))
+
+  (define (fail fmt . args)
+    (raise (condition (make-error) (make-who-condition 'chezstro)
+                      (make-message-condition (apply format fmt args)))))
+
+  (define (load-config root)
+    (let ([file (path-join root "chezstro.config.ss")])
+      (let ([user (if (file-exists? file)
+                      (let ([d (call-with-input-file file read)])
+                        (unless (and (list? d) (for-all pair? d))
+                          (fail "~a must contain a single alist" file))
+                        d)
+                      '())])
+        (append user (filter (lambda (p) (not (assq (car p) user))) default-config)))))
+
+  ;; ------------------------------------------------------------ evaluation
+
+  (define (read-forms file)
+    (call-with-port (open-input-file file)
+      (lambda (p)
+        (let loop ([acc '()])
+          (let ([d (read p)])
+            (if (eof-object? d) (reverse acc) (loop (cons d acc))))))))
+
+  (define (with-file-context file thunk)
+    (guard (c [#t (fail "~a\n  ~a" file (string-replace-all (condition->string c) "\n" "\n  "))])
+      (thunk)))
+
+  (define (eval-forms forms env)
+    (let loop ([forms forms] [last (void)])
+      (if (null? forms) last (loop (cdr forms) (eval (car forms) env)))))
+
+  (define (fresh-base-env)
+    (copy-environment (environment '(chezscheme) '(chezstro api)) #t))
+
+  (define (load-source-dir env dir)
+    (for-each (lambda (rel)
+                (when (string-suffix? ".ss" rel)
+                  (let ([file (path-join dir rel)])
+                    (with-file-context file (lambda () (eval-forms (read-forms file) env))))))
+              (directory-walk dir)))
+
+  (define (static-paths-form? form)
+    (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
+         (or (eq? (cadr form) 'get-static-paths)
+             (and (pair? (cadr form)) (eq? (car (cadr form)) 'get-static-paths)))))
+
+  (define (route-static-paths route forms base-env)
+    (if (not (route-dynamic? route))
+        (list '((params) (props)))
+        (let ([form (find static-paths-form? forms)])
+          (unless form (fail "dynamic route needs (define (get-static-paths) ...)"))
+          (let* ([env (copy-environment base-env #t)]
+                 [_ (eval form env)]
+                 [paths ((eval 'get-static-paths env))])
+            (unless (list? paths) (fail "get-static-paths must return a list"))
+            (map (lambda (p)
+                   (let ([params (alist-ref p 'params)])
+                     (unless (and (list? params) (for-all pair? params))
+                       (fail "each static path needs (params (name . value) ...), got ~s" p))
+                     (list (cons 'params params) (cons 'props (alist-ref p 'props '())))))
+                 paths)))))
+
+  ;; ------------------------------------------------------------ rendering
+
+  (define (inject-before-head-close html snippet)
+    (let ([i (string-contains html "</head>")])
+      (if i
+          (string-append (substring html 0 i) snippet (substring html i (string-length html)))
+          (string-append snippet html))))
+
+  (define (finish-html html islands?)
+    (let* ([html (if islands?
+                     (inject-before-head-close
+                       html
+                       (format "<script type=\"module\" src=\"~a\"></script>"
+                               (path-join (config-ref 'base "/") "_chezstro/islands.js")))
+                     html)]
+           [html (if (current-dev?)
+                     (inject-before-head-close html (string-append "<script>" livereload-js "</script>"))
+                     html)])
+      html))
+
+  (define (render-page-value value route)
+    (cond
+      [(string? value) value]
+      [(bytevector? value) value]
+      [(eq? (route-kind route) 'endpoint)
+       (let ([file (route-file route)])
+         (if (or (string-suffix? ".html.ss" file) (string-suffix? ".htm.ss" file))
+             (sxml->html (expand-sxml value))
+             (sxml->xml (expand-sxml value))))]
+      [else (sxml->html (expand-sxml value))]))
+
+  (define (layout-symbol layout)
+    ;; "Base", "BlogPost.ss" or "../layouts/BlogPost.ss" -> BlogPost
+    (let* ([name (path-last (if (symbol? layout) (symbol->string layout) layout))]
+           [name (if (string-suffix? ".ss" name) (substring name 0 (- (string-length name) 3)) name)])
+      (string->symbol name)))
+
+  (define (render-markdown-page file url)
+    (let-values ([(fm body) (split-frontmatter (read-file-string file))])
+      (let* ([content (markdown->sxml body)]
+             [headings (markdown-headings content)]
+             [layout (alist-ref fm 'layout)]
+             [props (append fm `((frontmatter . ,fm) (headings . ,headings) (url . ,url)))])
+        (parameterize ([current-page (make-page-info file url '() props)])
+          (if layout
+              (let ([sym (layout-symbol layout)])
+                (unless (lookup-component sym)
+                  (fail "layout ~a not found (define it with define-component in src/layouts/)" sym))
+                (sxml->html (expand-sxml `(,sym (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)) ,@content))))
+              (sxml->html
+                `(html (head (meta (@ (charset "utf-8")))
+                             (title ,(alist-ref fm 'title "")))
+                       (body ,@(expand-sxml content)))))))))
+
+  ;; ------------------------------------------------------------ build
+
+  (define (safe-out-dir! root out-rel)
+    (when (or (not (string? out-rel)) (string=? (string-trim out-rel) "")
+              (member (string-trim out-rel) '("." "./" "src" "public" ".."))
+              (string-contains out-rel "..")
+              (string-prefix? "/" out-rel))
+      (fail "refusing to use out-dir ~s: it must be a subdirectory such as \"dist\"" out-rel))
+    (path-join root out-rel))
+
+  ;; Builds the project at root. Returns a build-result whose pages are
+  ;; (url . output-relative-path) pairs in build order.
+  (define build-site
+    (case-lambda
+      [(root) (build-site root #f)]
+      [(root dev?)
+       (let* ([start (real-time)]
+              [config (load-config root)])
+         (parameterize ([current-root root] [current-config config] [current-dev? dev?])
+           (let* ([out-dir (safe-out-dir! root (config-ref 'out-dir "dist"))]
+                  [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
+                  [pages-dir (src-path "pages")]
+                  [written (make-hashtable string-hash string=?)]
+                  [islands-used (make-hashtable string-hash string=?)]
+                  [pages '()])
+             (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
+             (reset-components!)
+             (reset-content!)
+             (let ([base-env (fresh-base-env)])
+               (let ([content-config (src-path "content" "config.ss")])
+                 (when (file-exists? content-config)
+                   (with-file-context content-config (lambda () (eval-forms (read-forms content-config) base-env)))))
+               (load-source-dir base-env (src-path "components"))
+               (load-source-dir base-env (src-path "layouts"))
+               (remove-tree out-dir)
+               (mkdir-p out-dir)
+               ;; public/ first; pages may not overwrite it silently
+               (let ([public (path-join root "public")])
+                 (for-each (lambda (rel)
+                             (copy-file (path-join public rel) (path-join out-dir rel))
+                             (hashtable-set! written rel "public/"))
+                           (directory-walk public)))
+               (let ([emit! (lambda (route url out-rel content)
+                              (let ([prev (hashtable-ref written out-rel #f)])
+                                (when prev
+                                  (fail "~a: output ~a already produced by ~a" (route-file route) out-rel prev)))
+                              (hashtable-set! written out-rel (path-join "src/pages" (route-file route)))
+                              (let ([dest (path-join out-dir out-rel)])
+                                (if (bytevector? content) (write-file-bytes dest content) (write-file-string dest content)))
+                              (set! pages (cons (cons url out-rel) pages)))])
+                 (for-each
+                   (lambda (route)
+                     (let ([file (path-join pages-dir (route-file route))])
+                       (with-file-context file
+                         (lambda ()
+                           (case (route-kind route)
+                             [(html)
+                              (when (route-dynamic? route) (fail "dynamic routes are not supported for .html pages"))
+                              (emit! route (route-url route '() fmt) (route-output-path route '() fmt)
+                                     (finish-html (read-file-string file) #f))]
+                             [(markdown)
+                              (when (route-dynamic? route) (fail "dynamic routes are not supported for .md pages"))
+                              (let ([url (route-url route '() fmt)]
+                                    [islands (make-hashtable string-hash string=?)])
+                                (let ([html (parameterize ([page-islands islands]) (render-markdown-page file url))])
+                                  (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
+                                  (emit! route url (route-output-path route '() fmt)
+                                         (finish-html html (> (hashtable-size islands) 0)))))]
+                             [else
+                              (let ([forms (read-forms file)])
+                                (when (null? forms) (fail "page is empty"))
+                                (for-each
+                                  (lambda (sp)
+                                    (let* ([params (alist-ref sp 'params)]
+                                           [props (alist-ref sp 'props)]
+                                           [url (route-url route params fmt)]
+                                           [env (copy-environment base-env #t)]
+                                           [islands (make-hashtable string-hash string=?)])
+                                      (eval `(define params ',params) env)
+                                      (eval `(define props ',props) env)
+                                      (eval `(define url ,url) env)
+                                      (let ([out (parameterize ([current-page (make-page-info file url params props)]
+                                                                [page-islands islands])
+                                                   (render-page-value (eval-forms forms env) route))])
+                                        (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
+                                        (emit! route url (route-output-path route params fmt)
+                                               (if (and (string? out) (not (eq? (route-kind route) 'endpoint)))
+                                                   (finish-html out (> (hashtable-size islands) 0))
+                                                   out)))))
+                                  (route-static-paths route forms base-env)))])))))
+                   (discover-routes pages-dir)))
+               ;; islands
+               (let ([islands-dir (src-path "islands")])
+                 (vector-for-each
+                   (lambda (name)
+                     (unless (file-exists? (path-join islands-dir (string-append name ".js")))
+                       (fail "island ~a is used by ~a but src/islands/~a.js does not exist"
+                             name (hashtable-ref islands-used name "?") name)))
+                   (hashtable-keys islands-used))
+                 (for-each (lambda (rel)
+                             (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
+                           (directory-walk islands-dir))
+                 (when (> (hashtable-size islands-used) 0)
+                   (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js)))
+               ;; sitemap
+               (let ([site (config-ref 'site #f)])
+                 (when (and site (config-ref 'sitemap #t) (not (hashtable-ref written "sitemap.xml" #f)))
+                   (let* ([site (if (string-suffix? "/" site) (substring site 0 (- (string-length site) 1)) site)]
+                          [base (config-ref 'base "/")]
+                          [urls (filter (lambda (p) (and (string-suffix? ".html" (cdr p))
+                                                         (not (member (cdr p) '("404.html" "500.html")))))
+                                        (reverse pages))])
+                     (write-file-string
+                       (path-join out-dir "sitemap.xml")
+                       (sxml->xml
+                         `(urlset (@ (xmlns "http://www.sitemaps.org/schemas/sitemap/0.9"))
+                            ,@(map (lambda (p)
+                                     `(url (loc ,(string-append site (if (string=? base "/") (car p) (path-join base (car p)))))))
+                                   urls))))))))
+             (make-build-result (reverse pages) out-dir
+                                (- (real-time) start)))))]))
+  )

@@ -1,0 +1,284 @@
+#!chezscheme
+;; chezstro-jvb
+;; A small single-threaded HTTP/1.1 server over the libc socket API (via the
+;; FFI). `chezstro dev` serves the output directory, rebuilds when anything
+;; under src/, public/ or the config changes, shows build errors in the
+;; browser, and reloads open pages. `chezstro preview` serves a finished build.
+(library (chezstro server)
+  (export serve-dev serve-preview mime-type decode-url-path resolve-request-path)
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime))
+
+  ;; ------------------------------------------------------------ libc
+
+  (define macos? (and (string-contains (symbol->string (machine-type)) "osx") #t))
+
+  (define libc-loaded
+    (begin
+      (guard (c [#t (void)])
+        (load-shared-object (if macos? "libc.dylib" "libc.so.6")))
+      #t))
+
+  (define c-socket (foreign-procedure "socket" (int int int) int))
+  (define c-setsockopt (foreign-procedure "setsockopt" (int int int u8* int) int))
+  (define c-bind (foreign-procedure "bind" (int u8* int) int))
+  (define c-listen (foreign-procedure "listen" (int int) int))
+  (define c-accept (foreign-procedure "accept" (int uptr uptr) int))
+  (define c-recv (foreign-procedure "recv" (int u8* size_t int) ssize_t))
+  (define c-send (foreign-procedure "send" (int u8* size_t int) ssize_t))
+  (define c-close (foreign-procedure "close" (int) int))
+  (define c-signal (foreign-procedure "signal" (int uptr) uptr))
+
+  (define AF_INET 2)
+  (define SOCK_STREAM 1)
+  (define SOL_SOCKET (if macos? #xffff 1))
+  (define SO_REUSEADDR (if macos? 4 2))
+  (define SO_RCVTIMEO (if macos? #x1006 20))
+  (define SIGPIPE 13)
+  (define SIG_IGN 1)
+
+  (define (sockaddr-in host port)
+    (let ([bv (make-bytevector 16 0)]
+          [octets (map string->number (string-split host #\.))])
+      (unless (and (= (length octets) 4) (for-all (lambda (o) (and o (<= 0 o 255))) octets))
+        (error 'serve "host must be an IPv4 address" host))
+      (if macos?
+          (begin (bytevector-u8-set! bv 0 16) (bytevector-u8-set! bv 1 AF_INET))
+          (bytevector-u16-set! bv 0 AF_INET (endianness little)))
+      (bytevector-u16-set! bv 2 port (endianness big))
+      (for-each (lambda (i o) (bytevector-u8-set! bv (+ 4 i) o)) '(0 1 2 3) octets)
+      bv))
+
+  (define (int-bytes n)
+    (let ([bv (make-bytevector 4 0)]) (bytevector-s32-native-set! bv 0 n) bv))
+
+  (define (timeval-bytes seconds)
+    (let ([bv (make-bytevector 16 0)]) (bytevector-s64-native-set! bv 0 seconds) bv))
+
+  ;; Returns (values fd port), trying successive ports if one is taken.
+  (define (open-listener host port)
+    (c-signal SIGPIPE SIG_IGN)
+    (let loop ([port port] [tries 0])
+      (let ([fd (c-socket AF_INET SOCK_STREAM 0)])
+        (when (< fd 0) (error 'serve "socket() failed"))
+        (c-setsockopt fd SOL_SOCKET SO_REUSEADDR (int-bytes 1) 4)
+        (cond
+          [(and (= 0 (c-bind fd (sockaddr-in host port) 16)) (= 0 (c-listen fd 64)))
+           (values fd port)]
+          [(< tries 20)
+           (c-close fd)
+           (printf "  port ~a is in use, trying ~a\n" port (+ port 1))
+           (loop (+ port 1) (+ tries 1))]
+          [else (error 'serve "could not bind a port" host port)]))))
+
+  (define (send-all fd bv)
+    (let loop ([off 0])
+      (when (< off (bytevector-length bv))
+        (let* ([chunk (if (= off 0) bv
+                          (let ([c (make-bytevector (- (bytevector-length bv) off))])
+                            (bytevector-copy! bv off c 0 (bytevector-length c))
+                            c))]
+               [n (c-send fd chunk (bytevector-length chunk) 0)])
+          (when (> n 0) (loop (+ off n)))))))
+
+  ;; Read the request head (up to the blank line). #f on timeout/close.
+  (define (read-request-head fd)
+    (let ([buf (make-bytevector 8192)])
+      (let loop ([acc ""])
+        (if (or (string-contains acc "\r\n\r\n") (> (string-length acc) 65536))
+            acc
+            (let ([n (c-recv fd buf 8192 0)])
+              (if (<= n 0)
+                  (and (> (string-length acc) 0) acc)
+                  (loop (string-append acc (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b))))))))))
+
+  ;; ------------------------------------------------------------ HTTP
+
+  (define mime-types
+    '(("html" . "text/html; charset=utf-8") ("htm" . "text/html; charset=utf-8")
+      ("css" . "text/css; charset=utf-8") ("js" . "text/javascript; charset=utf-8")
+      ("mjs" . "text/javascript; charset=utf-8") ("json" . "application/json")
+      ("xml" . "application/xml; charset=utf-8") ("rss" . "application/rss+xml")
+      ("txt" . "text/plain; charset=utf-8") ("md" . "text/plain; charset=utf-8")
+      ("svg" . "image/svg+xml") ("png" . "image/png") ("jpg" . "image/jpeg")
+      ("jpeg" . "image/jpeg") ("gif" . "image/gif") ("webp" . "image/webp")
+      ("avif" . "image/avif") ("ico" . "image/x-icon") ("woff" . "font/woff")
+      ("woff2" . "font/woff2") ("ttf" . "font/ttf") ("otf" . "font/otf")
+      ("pdf" . "application/pdf") ("wasm" . "application/wasm")
+      ("mp4" . "video/mp4") ("webm" . "video/webm") ("mp3" . "audio/mpeg")))
+
+  (define (mime-type path)
+    (alist-ref mime-types (string-downcase (path-extension path)) "application/octet-stream"))
+
+  (define (hex-digit c)
+    (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
+          [(char<=? #\a (char-downcase c) #\f) (- (char->integer (char-downcase c)) 87)]
+          [else #f]))
+
+  ;; Percent-decode a URL path (UTF-8 aware); strips query and fragment.
+  (define (decode-url-path raw)
+    (let* ([cut (let ([q (string-index raw #\?)] [h (string-index raw #\#)])
+                  (cond [(and q h) (min q h)] [else (or q h)]))]
+           [s (if cut (substring raw 0 cut) raw)]
+           [n (string-length s)])
+      (let loop ([i 0] [bytes '()])
+        (cond
+          [(>= i n) (utf8->string (u8-list->bytevector (reverse bytes)))]
+          [(and (char=? (string-ref s i) #\%) (< (+ i 2) n)
+                (hex-digit (string-ref s (+ i 1))) (hex-digit (string-ref s (+ i 2))))
+           (loop (+ i 3) (cons (+ (* 16 (hex-digit (string-ref s (+ i 1)))) (hex-digit (string-ref s (+ i 2)))) bytes))]
+          [else (loop (+ i 1) (append (reverse (bytevector->u8-list (string->utf8 (string (string-ref s i))))) bytes))]))))
+
+  ;; Map a decoded URL path to a file under out-dir.
+  ;; -> (file . path) | (redirect . location) | (not-found . #f)
+  (define (resolve-request-path out-dir path base)
+    (let* ([path (if (and (not (string=? base "/")) (string-prefix? (string-trim-right* base) path))
+                     (let ([rest (substring path (string-length (string-trim-right* base)) (string-length path))])
+                       (if (string=? rest "") "/" rest))
+                     path)]
+           [segs (path-split-segments path)])
+      (cond
+        [(exists (lambda (s) (member s '(".." "."))) segs) '(not-found . #f)]
+        [else
+         (let* ([rel (string-join segs "/")]
+                [full (if (string=? rel "") out-dir (path-join out-dir rel))])
+           (cond
+             [(and (file-directory? full) (not (string-suffix? "/" path)))
+              (cons 'redirect (string-append (if (string=? base "/") "" (string-trim-right* base)) path "/"))]
+             [(file-directory? full)
+              (let ([index (path-join full "index.html")])
+                (if (file-exists? index) (cons 'file index) '(not-found . #f)))]
+             [(file-regular? full) (cons 'file full)]
+             [(file-regular? (string-append full ".html")) (cons 'file (string-append full ".html"))]
+             [else '(not-found . #f)]))])))
+
+  (define (string-trim-right* s) (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))
+
+  (define (status-text code)
+    (case code [(200) "OK"] [(301) "Moved Permanently"] [(400) "Bad Request"] [(404) "Not Found"]
+               [(405) "Method Not Allowed"] [(500) "Internal Server Error"] [else "OK"]))
+
+  (define (respond fd code type body head? . extra-headers)
+    (let* ([body (if (string? body) (string->utf8 body) body)]
+           [head (string-append
+                   (format "HTTP/1.1 ~a ~a\r\n" code (status-text code))
+                   (format "Content-Type: ~a\r\n" type)
+                   (format "Content-Length: ~a\r\n" (bytevector-length body))
+                   "Cache-Control: no-store\r\nConnection: close\r\n"
+                   (apply string-append (map (lambda (h) (string-append h "\r\n")) extra-headers))
+                   "\r\n")])
+      (send-all fd (string->utf8 head))
+      (unless head? (send-all fd body))))
+
+  ;; ------------------------------------------------------------ watching
+
+  (define (watch-signature root)
+    ;; Sum of mtimes and count of files: changes on edit, add and delete.
+    (let ([dirs (list (path-join root "src") (path-join root "public"))]
+          [config (path-join root "chezstro.config.ss")])
+      (let ([files (append (apply append (map (lambda (d) (map (lambda (r) (path-join d r)) (directory-walk d))) dirs))
+                           (if (file-exists? config) (list config) '()))])
+        (cons (length files)
+              (fold-left (lambda (acc f) (+ acc (guard (c [#t 0]) (file-mtime f)))) 0 files)))))
+
+  (define (error-page message)
+    (sxml->html
+      `(html (head (meta (@ (charset "utf-8"))) (title "Build error · chezstro")
+                   (style "body{font:15px/1.5 ui-monospace,Menlo,monospace;background:#1d1a16;color:#f4ead8;margin:0;padding:2rem}
+h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;padding:1rem;border-radius:6px;border-left:4px solid #ff8a65}")
+                   (script (*raw* ,livereload-js)))
+             (body (h1 "chezstro: build failed") (pre ,message)
+                   (p "Fix the file and save; this page reloads automatically.")))))
+
+  ;; ------------------------------------------------------------ servers
+
+  (define (log-request method path code start)
+    (printf "  ~a ~a ~a ~ams\n" method path code (- (real-time) start))
+    (flush-output-port (current-output-port)))
+
+  (define (serve-loop host port handler banner)
+    (let-values ([(fd port) (open-listener host port)])
+      (banner port)
+      (let loop ()
+        (let ([client (c-accept fd 0 0)])
+          (when (>= client 0)
+            (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 2) 16)
+            (guard (c [#t (printf "  request error: ~a\n" (condition->string c))])
+              (let ([head (read-request-head client)])
+                (when head
+                  (let* ([line (car (string-split head #\newline))]
+                         [parts (string-split (string-trim line) #\space)])
+                    (if (< (length parts) 2)
+                        (respond client 400 "text/plain" "bad request" #f)
+                        (handler client (car parts) (cadr parts)))))))
+            (c-close client))
+          (loop)))))
+
+  (define (serve-static client method raw-path out-dir base start)
+    (let* ([head? (string=? method "HEAD")]
+           [path (decode-url-path raw-path)]
+           [r (resolve-request-path out-dir path base)])
+      (case (car r)
+        [(file)
+         (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
+         (log-request method raw-path 200 start)]
+        [(redirect)
+         (respond client 301 "text/plain" "" head? (string-append "Location: " (cdr r)))
+         (log-request method raw-path 301 start)]
+        [else
+         (let ([nf (path-join out-dir "404.html")])
+           (respond client 404 "text/html; charset=utf-8"
+                    (if (file-exists? nf) (read-file-bytes nf) "<h1>404 Not Found</h1>") head?)
+           (log-request method raw-path 404 start))])))
+
+  (define (serve-preview root host port)
+    (let* ([config (load-config root)]
+           [out-dir (path-join root (alist-ref config 'out-dir "dist"))]
+           [base (alist-ref config 'base "/")])
+      (unless (file-directory? out-dir)
+        (error 'preview (format "~a does not exist; run `chezstro build` first" out-dir)))
+      (serve-loop host port
+        (lambda (client method raw-path)
+          (let ([start (real-time)])
+            (if (member method '("GET" "HEAD"))
+                (serve-static client method raw-path out-dir base start)
+                (respond client 405 "text/plain" "method not allowed" #f))))
+        (lambda (port)
+          (printf "\n  chezstro preview  http://~a:~a~a\n\n" host port base)
+          (flush-output-port (current-output-port))))))
+
+  (define (serve-dev root host port)
+    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"])
+      (define (rebuild!)
+        (set! build-id (+ build-id 1))
+        (set! signature (watch-signature root))
+        (guard (c [#t (set! last-error (condition->string c))
+                      (printf "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
+          (let* ([config (load-config root)]
+                 [r (build-site root #t)])
+            (set! out-dir (build-result-out-dir r))
+            (set! base (alist-ref config 'base "/"))
+            (set! last-error #f)
+            (printf "  built ~a pages in ~ams\n" (length (build-result-pages r)) (build-result-millis r))))
+        (flush-output-port (current-output-port)))
+      (define (maybe-rebuild!)
+        (unless (equal? signature (watch-signature root)) (rebuild!)))
+      (rebuild!)
+      (serve-loop host port
+        (lambda (client method raw-path)
+          (let ([start (real-time)])
+            (cond
+              [(string-prefix? "/__chezstro/build-id" raw-path)
+               (maybe-rebuild!)
+               (respond client 200 "text/plain" (number->string build-id) #f)]
+              [(not (member method '("GET" "HEAD")))
+               (respond client 405 "text/plain" "method not allowed" #f)]
+              [else
+               (maybe-rebuild!)
+               (if (or last-error (not out-dir))
+                   (begin (respond client 500 "text/html; charset=utf-8" (error-page (or last-error "no build yet")) #f)
+                          (log-request method raw-path 500 start))
+                   (serve-static client method raw-path out-dir base start))])))
+        (lambda (port)
+          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n\n" host port base)
+          (flush-output-port (current-output-port))))))
+  )
