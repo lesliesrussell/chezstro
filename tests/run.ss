@@ -963,7 +963,34 @@
                                  '((title . "S") (template . "t") (no-ai . #t))))
           '("src/pages/index.ss" ".gitignore" "README.md")))
   (for-each (lambda (t) (test (string-append "builtin " (car t)) (file-directory? (builtin-template-dir "." (car t))) #t))
-            builtin-templates))
+            builtin-templates)
+  ;; chezstro-r4d.3
+  (let ([edit (lambda (text key items)
+                (let-values ([(t added) (config-add-items text key items)]) (list t added)))])
+    (test "append to dotted list, parens in comments and strings ignored"
+          (edit ";; (x\n((title . \"a ) b\") ; )\n (integrations . (\"x.ss\" #| ) |#)))\n" 'integrations '("sitemap"))
+          '(";; (x\n((title . \"a ) b\") ; )\n (integrations . (\"x.ss\" #| ) |# \"sitemap\")))\n" ("sitemap")))
+    (test "undotted list" (edit "((integrations \"a\"))" 'integrations '("b")) '("((integrations \"a\" \"b\"))" ("b")))
+    (test "empty list" (edit "((integrations . ()))" 'integrations '("b")) '("((integrations . (\"b\")))" ("b")))
+    (test "new key" (edit "((base . \"/\"))\n" 'integrations '("sitemap")) '("((base . \"/\")\n (integrations . (\"sitemap\")))\n" ("sitemap")))
+    (test "empty alist" (edit "()" 'integrations '("s")) '("((integrations . (\"s\")))" ("s")))
+    (test "blank file" (edit "" 'integrations '("s")) '("((integrations . (\"s\")))\n" ("s")))
+    (test "idempotent" (edit "((integrations . (\"s\")))" 'integrations '("s")) '("((integrations . (\"s\")))" ()))
+    (test "alist items match on car"
+          (cadr (edit "((import-map . ((\"react\" . \"https://mine/react.js\"))))" 'import-map
+                      '(("react" . "x") ("react-dom/client" . "y"))))
+          '(("react-dom/client" . "y")))
+    (test "key prefix doesn't match" (car (edit "((integrations-x . (1)))" 'integrations '("s")))
+          "((integrations-x . (1))\n (integrations . (\"s\")))")
+    (test-error "non-list value" (edit "((integrations . \"s\"))" 'integrations '("x")) "must be a list"))
+  (let ([root (make-project "addp" '(("chezstro.config.ss" . "((site . \"https://x.dev\"))") ("src/integrations/l.ss" . "1")))])
+    (let-values ([(what key added) (add-integration root "src/integrations/l.ss")])
+      (test "add local integration" (list key added) '(integrations ("src/integrations/l.ss"))))
+    (add-integration root "sitemap")
+    (test "config still reads" (read (open-input-string (read-file-string (path-join root "chezstro.config.ss"))))
+          '((site . "https://x.dev") (integrations . ("src/integrations/l.ss" "sitemap"))))
+    (test-error "unknown addition" (add-integration root "bogus") "don't know how to add")
+    (test-error "missing file" (add-integration root "src/nope.ss") "not found")))
 
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))

@@ -15,6 +15,8 @@ Usage:
   chezstro dev [dir] [opts]     serve with rebuild-on-save and live reload
   chezstro preview [dir] [opts] serve the built dist/ (and on-demand pages)
   chezstro serve [dir] [opts]   production server: same as preview
+  chezstro add <name>... [dir]  set up sitemap, react, preact, vue, svelte,
+                                solid, or a src/integrations/*.ss file
   chezstro routes [dir]         list the routes in src/pages
   chezstro check [dir]          build to a scratch dir and report broken
                                 links, missing anchors and alt text
@@ -28,6 +30,7 @@ Options for new:
   -y, --yes       accept every default without asking
   --dry-run       list the files that would be created
   --no-ai         don't write AGENTS.md
+  --add <name>    run chezstro add afterwards (repeatable)
 
 Options for dev, preview and serve:
   --port <n>    port to listen on (default 4321)
@@ -189,6 +192,12 @@ Options for dev, preview and serve:
                            [interactive? (ask-template)]
                            [else "basics"]))]
          [title (let ([t (alist-ref opts 'title)]) (if (string? t) t (title-from-dir dest)))]
+         ;; chezstro-r4d.3: --add may repeat; names are checked before anything is written
+         [adds (map (lambda (o) (if (string? (cdr o)) (cdr o) (die "--add needs a name")))
+                    (filter (lambda (o) (eq? (car o) 'add)) opts))]
+         [_ (for-each (lambda (a) (unless (or (assoc a known-additions) (string-suffix? ".ss" a))
+                                    (die "--add: don't know ~s; try ~a" a (string-join (map car known-additions) ", "))))
+                      adds)]
          [git? (cond [(alist-ref opts 'no-git) #f]
                      [(alist-ref opts 'git) (or (have-git?) (die "--git: git is not installed"))]
                      [(not (have-git?)) #f]
@@ -204,11 +213,13 @@ Options for dev, preview and serve:
               (begin
                 (printf "\n  would create ~a from ~a (~a):\n" dest template (plural (length plan) "file"))
                 (for-each (lambda (item) (printf "    ~a~a\n" (car item) (if (eq? (cadr item) 'write) "  (generated)" ""))) plan)
+                (for-each (lambda (a) (printf "  would add ~a\n" a)) adds)  ; chezstro-r4d.3
                 (when git? (printf "  would run git init and commit\n"))
                 (newline))
               (begin
                 (apply-plan! dest plan)
                 (printf "\n  ✓ created ~a from the ~a template (~a)\n" dest template (plural (length plan) "file"))
+                (report-additions dest adds)  ; chezstro-r4d.3
                 (when git?
                   (if (zero? (system (format "cd ~a && git init -q && git add -A && git commit -q -m ~a >/dev/null 2>&1"
                                              (shell-quote dest) (shell-quote "Initial commit from chezstro"))))
@@ -216,6 +227,48 @@ Options for dev, preview and serve:
                       (printf "  ! git init or the first commit failed; run git yourself in ~a\n" dest)))
                 (printf "\n  next:\n    cd ~a\n    chezstro dev        # http://127.0.0.1:4321/\n\n" (shell-arg dest))
                 (printf "  then open src/pages/ and start editing.\n\n"))))))))
+
+;; chezstro-r4d.3
+;; ---------------------------------------------------------------- add
+(define (project-root? d)
+  (and (file-directory? d)
+       (or (file-exists? (path-join d "chezstro.config.ss")) (file-directory? (path-join d "src/pages")))))
+
+(define (report-additions root names)
+  (for-each
+    (lambda (name)
+      (let-values ([(what key added) (add-integration root name)])
+        (if (null? added)
+            (printf "  · ~a is already set up\n" name)
+            (printf "  ✓ ~a: added ~a to ~a\n" name
+                    (string-join (map (lambda (a) (format "~s" (if (pair? a) (car a) a))) added) ", ") key))
+        (when (and (string=? name "sitemap")
+                   (not (alist-ref (read-config-file root) 'site #f)))
+          (printf "    note: set (site . \"https://your.domain\") in chezstro.config.ss, or no sitemap is written\n"))
+        (when (and (pair? added) (assoc name '(("react") ("preact") ("vue") ("svelte") ("solid"))))
+          (printf "    use it: (island (@ (component \"Name\") (framework ~s) (client \"visible\")))\n" name)
+          (printf "    with src/islands/Name.js default-exporting the component\n"))))
+    names))
+
+(define (read-config-file root)
+  (let ([f (path-join root "chezstro.config.ss")])
+    (if (file-exists? f)
+        (let ([d (read (open-input-string (read-file-string f)))]) (if (list? d) d '()))
+        '())))
+
+(define (run-add pos)
+  (let* ([last-dir? (and (>= (length pos) 2)
+                         (not (assoc (car (last-pair pos)) known-additions))
+                         (project-root? (car (last-pair pos))))]
+         [root (if last-dir? (car (last-pair pos)) ".")]
+         [names (if last-dir? (reverse (cdr (reverse pos))) pos)])
+    (when (null? names)
+      (printf "usage: chezstro add <name>... [dir]\n\n")
+      (for-each (lambda (k) (printf "  ~10a ~a\n" (car k) (cadr k))) known-additions)
+      (printf "  ~10a ~a\n\n" "<file>.ss" "a local integration, e.g. src/integrations/links.ss")
+      (exit 1))
+    (unless (project-root? root) (die "~a is not a chezstro project (no chezstro.config.ss or src/pages/)" root))
+    (report-additions root names)))
 
 ;; Quote a path for display in a shell command only when it needs it.
 (define (shell-arg s)
@@ -238,6 +291,7 @@ Options for dev, preview and serve:
           [(string=? cmd "routes") (run-routes (project-dir rest))]
           [(string=? cmd "check") (run-check (project-dir rest))]
           [(string=? cmd "new") (run-new rest opts)]
+          [(string=? cmd "add") (run-add rest)]  ; chezstro-r4d.3
           [else (usage) (exit 1)])))))
 
 (main (cdr (command-line)))

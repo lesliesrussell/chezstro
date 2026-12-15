@@ -26,6 +26,7 @@ bin/chezstro dev my-site      # http://127.0.0.1:4321, rebuild-on-save + live re
 bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
+bin/chezstro add react sitemap my-site  # edit the config for you (see below)
 bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
 bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
@@ -84,6 +85,20 @@ chezstro new my-site --dry-run                           # list the files, write
 The copy leaves out `dist/`, caches, `.git` and dotfiles other than
 `.gitignore`. It writes a `README.md` (unless the template has one), a
 `.gitignore`, and an `AGENTS.md` that explains the project to coding agents.
+`--add <name>` (repeatable) runs `chezstro add` on the new project.
+
+### `chezstro add`
+
+`chezstro add <name>... [dir]` edits `chezstro.config.ss` in place. It keeps
+your comments and layout, and running it twice changes nothing.
+
+| Name | Adds |
+|---|---|
+| `sitemap` | `"sitemap"` to `integrations` (it needs `site` to be set) |
+| `react`, `preact`, `vue`, `svelte`, `solid` | the framework's packages to `import-map`, served from esm.sh, for [framework islands](#framework-islands) |
+| `src/integrations/x.ss` | a local integration file to `integrations` |
+
+Import-map entries you have already pointed somewhere else are left alone.
 
 ## Project layout
 
