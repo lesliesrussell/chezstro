@@ -164,11 +164,24 @@
                  ;; chezstro-hxn: the body would otherwise be silently dropped
                  [(exists (lambda (h) (string=? (car h) "transfer-encoding")) (parse-headers head)) 'chunked]
                  [else
-                   (let body-loop ([body (bytevector-slice bv end (bytevector-length bv))])
-                     (cond
-                       [(>= (bytevector-length body) len) (cons head (bytevector-slice body 0 len))]
-                       [(> (real-time) deadline) #f]
-                       [else (recv-more (list body) 0 (lambda (cs t) (body-loop (apply bytevector-append* (reverse cs)))))]))]))]
+                   ;; chezstro-3kh: the body gets its own deadline, scaled to its
+                   ;; size (2 s + 1 s per 64 KiB); recv timeouts retry until then
+                   (let ([body-deadline (+ (real-time) request-deadline-ms (quotient (* 1000 len) 65536))])
+                     (let body-loop ([parts (list (bytevector-slice bv end (bytevector-length bv)))]
+                                     [have (- (bytevector-length bv) end)])
+                       (cond
+                         [(>= have len)
+                          (cons head (bytevector-slice (apply bytevector-append* (reverse parts)) 0 len))]
+                         [(> (real-time) body-deadline) 'timeout]
+                         [else
+                          (let ([n (c-recv fd buf 4096 0)])
+                            (cond
+                              [(> n 0)
+                               (let ([b (make-bytevector n)])
+                                 (bytevector-copy! buf 0 b 0 n)
+                                 (body-loop (cons b parts) (+ have n)))]
+                              [(= n 0) #f]                      ; client closed
+                              [else (body-loop parts have)]))])))]))]
             [(or (> total max-head-bytes) (> (real-time) deadline)) #f]
             [else (recv-more chunks total loop)])))))
 
@@ -263,7 +276,7 @@
                [(405) "Method Not Allowed"] [(500) "Internal Server Error"]
                ;; chezstro-px0
                [(201) "Created"] [(202) "Accepted"] [(204) "No Content"] [(304) "Not Modified"]
-               [(401) "Unauthorized"] [(403) "Forbidden"] [(409) "Conflict"] [(410) "Gone"] [(411) "Length Required"]
+               [(401) "Unauthorized"] [(403) "Forbidden"] [(409) "Conflict"] [(408) "Request Timeout"] [(410) "Gone"] [(411) "Length Required"]
                [(413) "Content Too Large"] [(415) "Unsupported Media Type"] [(422) "Unprocessable Content"]
                [(429) "Too Many Requests"] [(501) "Not Implemented"] [(502) "Bad Gateway"] [(503) "Service Unavailable"]
                ;; chezstro-x8u: any status a dev-request hook returns
@@ -353,6 +366,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               (let ([req (read-request-head client)])
                 (cond
                   [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
+                  [(eq? req 'timeout) (respond client 408 "text/plain" "request body timed out" #f)]   ; chezstro-3kh
                   [(eq? req 'chunked) (respond client 411 "text/plain" "chunked request bodies are not supported; send Content-Length" #f)]
                   [req
                    (let* ([head (car req)]

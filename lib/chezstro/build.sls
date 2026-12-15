@@ -91,10 +91,24 @@
     (let ([o (config-ref 'output 'static)]) (if (string? o) (string->symbol o) o)))
 
   ;; (define prerender #f) / #t in a page overrides (output . server|static).
-  (define (on-demand-page? forms)
-    (let ([f (find (lambda (x) (and (pair? x) (eq? (car x) 'define) (pair? (cdr x)) (eq? (cadr x) 'prerender) (pair? (cddr x))))
-                   forms)])
-      (if f (not (caddr f)) (eq? (output-mode) 'server))))
+  ;; chezstro-3kh: the value may be any expression (e.g. reading config or
+  ;; an environment variable); it is evaluated at build time, in a copy of
+  ;; the project environment, and must be a boolean.
+  (define on-demand-page?
+    (case-lambda
+      [(forms) (on-demand-page? forms #f)]
+      [(forms env)
+       (let ([f (find (lambda (x) (and (pair? x) (eq? (car x) 'define) (pair? (cdr x)) (eq? (cadr x) 'prerender) (pair? (cddr x))))
+                      forms)])
+         (if (not f)
+             (eq? (output-mode) 'server)
+             (let* ([expr (caddr f)]
+                    [v (if (boolean? expr)
+                           expr
+                           (guard (c [#t (fail "(define prerender ...) could not be evaluated at build time:\n  ~a" (condition->string c))])
+                             (eval expr (if env (copy-environment env #t) (copy-environment (fresh-base-env) #t)))))])
+               (unless (boolean? v) (fail "prerender must be #t or #f, got ~s" v))
+               (not v))))]))
 
   ;; Render an on-demand route for a request. -> response record. The
   ;; Content-Type header is set for pages; for endpoints the server picks one
@@ -145,13 +159,14 @@
                                               headers)])
                             (response out (response-state-status state) headers)))))))))))))
 
-  (define (scan-on-demand-routes pages-dir)
+  (define (scan-on-demand-routes pages-dir env)
     (sort-routes-for-matching
       (filter (lambda (r)
                 (and (memq (route-kind r) '(page endpoint))
                      ;; chezstro-hxn: error pages are always files the server can send
                      (not (member (route-segments r) '(("404") ("500"))))
-                     (on-demand-page? (read-forms (path-join pages-dir (route-file r))))))
+                     (let ([file (path-join pages-dir (route-file r))])
+                       (with-file-context file (lambda () (on-demand-page? (read-forms file) env))))))
               (discover-routes pages-dir))))
 
   (define (fail fmt . args)
@@ -378,6 +393,30 @@
           (append loaded (list sitemap-integration))
           loaded)))
 
+  ;; chezstro-3kh
+  (define (run-config-hooks! integrations)
+    (for-each (lambda (np)
+                (let ([c (run-hook np (current-config))])
+                  (unless (and (list? c) (for-all pair? c))
+                    (fail "integration ~a: config hook must return the config alist" (car np)))
+                  (current-config c)))
+              (integration-procs integrations 'config)))
+
+  ;; Load integrations and run their config hooks. If a hook changed
+  ;; `integrations` or `sitemap`, load the list again from the new config
+  ;; and run the config hooks of the integrations it added.
+  (define (configure-integrations root)
+    (let* ([specs (config-ref 'integrations '())]
+           [sitemap? (and (config-ref 'sitemap #t) #t)]
+           [first (load-integrations root)])
+      (run-config-hooks! first)
+      (if (and (equal? specs (config-ref 'integrations '())) (eq? sitemap? (and (config-ref 'sitemap #t) #t)))
+          first
+          (let* ([final (load-integrations root)]
+                 [names (map integration-name first)])
+            (run-config-hooks! (filter (lambda (i) (not (member (integration-name i) names))) final))
+            final))))
+
   ;; np: (integration-name . proc). Errors name the integration.
   (define (run-hook np . args)
     (guard (c [#t (fail "integration ~a:\n  ~a" (car np) (string-replace-all (condition->string c) "\n" "\n  "))])
@@ -399,14 +438,8 @@
                         [highlighting? (and (alist-ref config 'highlight #t) #t)]
                         [markdown-evaluator #f]
                         [markdown-transforms '()])   ; chezstro-x8u
-           (let* ([integrations (load-integrations root)]   ; chezstro-x8u
+           (let* ([integrations (configure-integrations root)]   ; chezstro-x8u, chezstro-3kh
                   [_ (begin
-                       (for-each (lambda (np)
-                                   (let ([c (run-hook np (current-config))])
-                                     (unless (and (list? c) (for-all pair? c))
-                                       (fail "integration ~a: config hook must return the config alist" (car np)))
-                                     (current-config c)))
-                                 (integration-procs integrations 'config))
                        (highlighting? (and (config-ref 'highlight #t) #t))
                        (markdown-transforms (map (lambda (np) (lambda (nodes) (run-hook np nodes)))   ; chezstro-hxn
                                                  (integration-procs integrations 'transform-markdown))))]
@@ -451,7 +484,7 @@
                ;; chezstro-px0
                (set! project (make-project root (current-config) dev? out-dir integrations base-env
                                            (markdown-evaluator) (markdown-transforms) (highlighting?)
-                                           (scan-on-demand-routes pages-dir)))
+                                           (scan-on-demand-routes pages-dir base-env)))
                (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)

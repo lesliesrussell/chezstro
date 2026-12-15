@@ -147,7 +147,9 @@ arrive as the component's props. Every `client` directive works; an empty
 Pages are prerendered by default. To render a page or endpoint for every
 request, put `(define prerender #f)` in it. To make that the default, set
 `(output . server)`, then opt individual pages back into prerendering with
-`(define prerender #t)`. On-demand routes can be dynamic (`[id].ss`) without
+`(define prerender #t)`. The value can be any expression, e.g.
+`(define prerender (not (config-ref 'preview-mode #f)))`. It's evaluated at
+build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`) without
 `get-static-paths`; `param` reads the URL.
 
 ```scheme
@@ -179,7 +181,9 @@ request, put `(define prerender #f)` in it. To make that the default, set
 `chezstro build` writes the prerendered pages and lists the on-demand routes
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders
 on-demand routes from `src/`, so deploy the whole project. Static files and
-redirects win over on-demand routes. Request bodies are limited to 1 MiB.
+redirects win over on-demand routes. Request bodies are limited to 1 MiB and
+must have a Content-Length; chunked uploads get a 411. A body may take 2 s plus
+1 s per 64 KiB to arrive, after which the server answers 408.
 Header values can't contain CR or LF. The server handles up to 64
 connections at once, each on its own thread. Static files are served in
 parallel, and on-demand rendering runs one request at a time. For production,
@@ -212,7 +216,9 @@ an `integration` value, or the name of a built-in. Hooks run in list order:
 | `build-done` | out-dir, `(url . file)` pages | — |
 | `dev-request` | method and raw path (`chezstro dev` only) | `#f` or `(status content-type body)` |
 
-The sitemap is the built-in `"sitemap"` integration. It's added automatically
+A `config` hook may also change `integrations` or `sitemap`: the list is
+loaded again, and integrations it adds get their own `config` hook. The
+sitemap is the built-in `"sitemap"` integration. It's added automatically
 unless you list it yourself or set `(sitemap . #f)`. An error inside a hook is
 reported with the integration's name. Keep integration files under `src/` so
 `chezstro dev` reloads them. `dev-request` gets no request body.

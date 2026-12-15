@@ -720,6 +720,26 @@
                                                (contains? (read-file-string (path-join root "dist/index.html")) "url=/en.html"))
           '("/fr.html" #t)))
   (test "link definition after a fence" (contains? (sxml->html (markdown->sxml "```\ncode\n```\n[x]: /u\n\n[x]")) "<a href=\"/u\">x</a>") #t)
+  ;; chezstro-3kh
+  (let ([root (make-project "prerender-expr"
+                '(("chezstro.config.ss" . "((dynamic-pages . #t))")
+                  ("src/pages/a.ss" . "(define prerender (not (config-ref 'dynamic-pages #f)))\n\"a\"")
+                  ("src/pages/b.ss" . "(define prerender (config-ref 'dynamic-pages #f))\n\"b\"")))])
+    (test "prerender expressions" (map route-file (build-result-on-demand (build-site root))) '("a.ss")))
+  (test-error "prerender must be boolean"
+    (build-site (make-project "prerender-bad" '(("src/pages/a.ss" . "(define prerender \"no\")\n\"a\""))))
+    "prerender must be #t or #f")
+  (test-error "prerender errors name the file"
+    (build-site (make-project "prerender-err" '(("src/pages/a.ss" . "(define prerender (car '()))\n\"a\""))))
+    "a.ss")
+  (let ([root (make-project "hook-toggle"
+                '(("chezstro.config.ss" . "((site . \"https://e.x\") (integrations . (\"p.ss\")))")
+                  ("p.ss" . "(integration \"p\" 'config (lambda (c) (append '((sitemap . #f) (integrations . (\"p.ss\" \"q.ss\"))) c)))")
+                  ("q.ss" . "(integration \"q\" 'config (lambda (c) (cons '(q-ran . #t) c)) 'build-done (lambda (out pages) (write-file-string (path-join out \"q.txt\") (if (config-ref 'q-ran #f) \"q\" \"?\"))))")
+                  ("src/pages/index.ss" . "\"x\"")))])
+    (build-site root)
+    (test "config hook disables sitemap" (file-exists? (path-join root "dist/sitemap.xml")) #f)
+    (test "config hook adds an integration (its config hook runs)" (read-file-string (path-join root "dist/q.txt")) "q"))
   (test-error "request helpers need on-demand"
     (build-site (make-project "ssr-static" '(("src/pages/index.ss" . "(request-query \"x\")"))))
     "only available in pages rendered on demand")
