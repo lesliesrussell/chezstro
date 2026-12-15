@@ -3,7 +3,7 @@
 ;; Client-side JavaScript shipped by chezstro. Pages get no JS by default;
 ;; the island runtime is only linked from pages that render an island.
 (library (chezstro runtime)
-  (export islands-runtime-js livereload-js)
+  (export islands-runtime-js livereload-js router-js)
   (import (chezscheme))
 
   ;; <chez-island component="X" client="load|idle|visible|media|only" props="{...}">
@@ -65,5 +65,117 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
   }
   poll();
 })();
+")
+    ;; chezstro-n2v
+  ;; Opt-in client router (ViewTransitions with router #t): same-origin link
+  ;; navigation through document.startViewTransition, hover prefetch,
+  ;; data-chz-persist elements. Falls back to a normal load on any error or
+  ;; when the target page did not opt in.
+  (define router-js "// chezstro client router: same-origin navigation with view transitions,
+// hover prefetch and persistent elements. Opt-in per layout.
+const cache = new Map();
+let current = location.pathname + location.search;
+
+const eligible = (a) => {
+  if (!a || !a.href || a.hasAttribute('download') || a.hasAttribute('data-chz-reload')) return null;
+  if (a.target && a.target !== '_self') return null;
+  const url = new URL(a.href, location.href);
+  if (url.origin !== location.origin) return null;
+  if (!/^https?:$/.test(url.protocol)) return null;
+  // non-HTML endpoints (rss.xml, images, ...) load normally
+  if (/\\.[a-z0-9]+$/i.test(url.pathname) && !/\\.html?$/i.test(url.pathname)) return null;
+  return url;
+};
+
+const load = (url) => {
+  const key = url.pathname + url.search;
+  if (!cache.has(key)) {
+    cache.set(key, fetch(url, { headers: { accept: 'text/html' } }).then(async (res) => {
+      const type = res.headers.get('content-type') || '';
+      if (!type.includes('text/html')) throw new Error('not html');
+      return { html: await res.text(), url: new URL(res.url), ok: res.ok };
+    }).catch((err) => { cache.delete(key); throw err; }));
+  }
+  return cache.get(key);
+};
+
+const recreate = (old) => {
+  const s = document.createElement('script');
+  for (const at of old.attributes) s.setAttribute(at.name, at.value);
+  s.textContent = old.textContent;
+  return s;
+};
+
+const syncHead = (doc) => {
+  const keep = new Set();
+  const existing = new Map();
+  for (const el of document.head.children) existing.set(el.outerHTML, el);
+  for (const el of [...doc.head.children]) {
+    const found = existing.get(el.outerHTML);
+    if (found) { keep.add(found); continue; }
+    const node = el.tagName === 'SCRIPT' ? recreate(el) : el.cloneNode(true);
+    document.head.appendChild(node);
+    keep.add(node);
+  }
+  for (const el of [...document.head.children]) if (!keep.has(el)) el.remove();
+};
+
+const swap = (doc, url, push) => {
+  for (const el of document.querySelectorAll('[data-chz-persist]')) {
+    const twin = doc.querySelector(`[data-chz-persist=\"${CSS.escape(el.getAttribute('data-chz-persist'))}\"]`);
+    if (twin) twin.replaceWith(el);
+  }
+  document.title = doc.title;
+  syncHead(doc);
+  document.body.replaceWith(document.adoptNode(doc.body));
+  for (const old of document.body.querySelectorAll('script')) old.replaceWith(recreate(old));
+  if (push) history.pushState({ chz: true }, '', url);
+  current = url.pathname + url.search;
+  if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
+  else if (push) scrollTo(0, 0);
+};
+
+const navigate = async (url, push) => {
+  document.dispatchEvent(new CustomEvent('chezstro:before-navigate', { detail: { url } }));
+  let page;
+  try { page = await load(url); } catch { location.href = url.href; return; }
+  if (!page.ok) cache.delete(url.pathname + url.search); // do not keep error pages
+  const doc = new DOMParser().parseFromString(page.html, 'text/html');
+  if (!doc.querySelector('meta[name=\"chezstro-router\"]')) { location.href = page.url.href; return; }
+  const finalUrl = new URL(page.url.href); finalUrl.hash = url.hash;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (document.startViewTransition && !reduce) {
+    await document.startViewTransition(() => swap(doc, finalUrl, push)).finished.catch(() => {});
+  } else {
+    swap(doc, finalUrl, push);
+  }
+  document.dispatchEvent(new CustomEvent('chezstro:page-load', { detail: { url: finalUrl } }));
+};
+
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+  const url = eligible(a);
+  if (!url) return;
+  if (url.pathname + url.search === current && url.hash) return; // in-page anchor
+  e.preventDefault();
+  navigate(url, true);
+});
+
+const prefetch = (e) => {
+  const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+  const url = eligible(a);
+  if (url && url.pathname + url.search !== current) load(url).catch(() => {});
+};
+document.addEventListener('pointerover', prefetch, { passive: true });
+document.addEventListener('focusin', prefetch);
+
+addEventListener('popstate', () => {
+  const url = new URL(location.href);
+  if (url.pathname + url.search === current) return; // hash-only change
+  navigate(url, false);
+});
+
+history.replaceState({ chz: true }, '');
 ")
   )

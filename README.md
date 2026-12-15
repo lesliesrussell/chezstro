@@ -70,6 +70,7 @@ src/assets/            images processed by Image / Picture
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
+| `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -141,6 +142,35 @@ directly in a page aren't touched.
   no suitable tool, chezstro serves the original and prints a warning. Set
   `CHEZSTRO_IMAGE_TOOLS=none` to force that.
 - **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
+
+### View transitions
+
+```scheme
+(head ... (ViewTransitions (@ (router #t))))
+...
+`(h1 (@ (transition-name ,(string-append "title-" slug))) ,title)
+```
+
+`(ViewTransitions)` adds `@view-transition { navigation: auto }` (turned off
+when the user prefers reduced motion). Browsers that support cross-document
+view transitions then animate between pages, with no JavaScript.
+
+`(router #t)` also links the ~3 KB `/_chezstro/router.js`:
+- **Navigation:** same-origin link clicks fetch the next page and swap it in
+  inside `document.startViewTransition`, merging `<head>` and keeping history,
+  hashes and scroll.
+- **Prefetch:** links are fetched on hover or focus.
+- **Persistence:** elements with `transition-persist` move into the new page
+  intact.
+- **Fallback:** it does a normal page load for non-HTML targets, other
+  origins, `data-chz-reload` links, errors, or pages that don't include the
+  router.
+- **Events:** `chezstro:before-navigate` and `chezstro:page-load` fire on
+  `document`.
+
+`transition-name` sets `view-transition-name`, so matching elements on the
+two pages morph into each other. Customise the animation with
+`::view-transition-old(name)` / `::view-transition-new(name)` CSS.
 
 ### Syntax highlighting
 

@@ -11,6 +11,8 @@
        (link (@ (rel "icon") (type "image/svg+xml") (href ,(href "/favicon.svg"))))
        (link (@ (rel "stylesheet") (href ,(href "/styles.css"))))
        (link (@ (rel "alternate") (type "application/rss+xml") (title "Chezstro Blog") (href ,(href "/rss.xml"))))
+       ;; chezstro-n2v: animated page transitions + client-side navigation
+       (ViewTransitions (@ (router #t)))
        (slot (@ (name "head"))))
      (body
        (SiteHeader)

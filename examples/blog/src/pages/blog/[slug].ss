@@ -9,5 +9,6 @@
           (date ,(entry-ref entry 'date))
           (description ,(entry-ref entry 'description))
           (tags ,(entry-ref entry 'tags))
-          (headings ,(entry-headings entry)))
+          (headings ,(entry-headings entry))
+          (slug ,(entry-slug entry)))
    ,@(render-entry entry))

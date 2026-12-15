@@ -244,8 +244,36 @@
       [(pair? node) (expand-children node)]
       [else node]))
 
+  ;; chezstro-n2v: transition-name / transition-persist, like Astro's
+  ;; transition:name and transition:persist.
+  (define (transition-attrs attrs)
+    (if (not (or (assq 'transition-name attrs) (assq 'transition-persist attrs)))
+        attrs
+        (let* ([tname (let ([a (assq 'transition-name attrs)]) (and a (pair? (cdr a)) (cadr a)))]
+               [persist (let ([a (assq 'transition-persist attrs)]) (and a (if (pair? (cdr a)) (cadr a) #t)))]
+               [id (let ([a (assq 'id attrs)]) (and a (pair? (cdr a)) (cadr a)))]
+               [rest (filter (lambda (a) (not (memq (car a) '(transition-name transition-persist style)))) attrs)]
+               [style (let ([a (assq 'style attrs)]) (and a (pair? (cdr a)) (cadr a)))])
+          (when tname
+            (let ([t (if (symbol? tname) (symbol->string tname) tname)])
+              (unless (and (string? t) (> (string-length t) 0)
+                           (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list t)))
+                (error 'transition-name "must be letters, digits, - or _" tname))))
+          (let* ([tname (and tname (if (symbol? tname) (symbol->string tname) tname))]
+                 [style (cond [(and tname style) (string-append style "; view-transition-name: " tname)]
+                              [tname (string-append "view-transition-name: " tname)]
+                              [else style])]
+                 [persist-key (cond [(not persist) #f]
+                                    [(string? persist) persist]
+                                    [id id]
+                                    [tname tname]
+                                    [else (error 'transition-persist "needs a value, an id or a transition-name")])])
+            (append rest
+                    (if style `((style ,style)) '())
+                    (if persist-key `((data-chz-persist ,persist-key)) '()))))))
+
   (define (expand-plain node)
-    (let ([attrs (sxml-attrs node)])
+    (let ([attrs (transition-attrs (sxml-attrs node))])
       `(,(car node) ,@(if (null? attrs) '() `((@ ,@attrs)))
         ,@(expand-children (sxml-children node)))))
   )

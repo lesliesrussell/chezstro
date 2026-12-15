@@ -3,7 +3,8 @@
 (define-component (PostCard post)
   `(li (@ (class "post-card"))
      (a (@ (href ,(href (string-append "/blog/" (entry-slug post) "/"))))
-        (h3 ,(entry-ref post 'title)))
+        ;; chezstro-n2v: morphs into the post page's <h1>
+        (h3 (@ (transition-name ,(string-append "title-" (entry-slug post)))) ,(entry-ref post 'title)))
      (p (@ (class "meta")) (time ,(format-date (entry-ref post 'date) 'short)))
      (p ,(entry-ref post 'description ""))
      ;; chezstro-7ua

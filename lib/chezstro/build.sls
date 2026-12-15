@@ -42,6 +42,20 @@
            [lang (let ([l (get 'lang)]) (cond [(symbol? l) (symbol->string l)] [(string? l) l] [else ""]))])
       (code-block code (string-append lang " " (or (get 'meta) "")))))
 
+  ;; chezstro-n2v
+  ;; (ViewTransitions) in <head>: native cross-document view transitions (no
+  ;; JS). (ViewTransitions (@ (router #t))): also the client router.
+  (define native-transitions-css
+    "@view-transition{navigation:auto}@media (prefers-reduced-motion: reduce){@view-transition{navigation:none}}")
+
+  (define (view-transitions-component props children)
+    (let ([router? (let ([p (assq 'router props)]) (and p (cdr p) #t))])
+      `((style (@ (global)) ,native-transitions-css)
+        ,@(if router?
+              `((meta (@ (name "chezstro-router") (content "on")))
+                (script (@ (type "module") (src ,(path-join (config-ref 'base "/") "_chezstro/router.js")))))
+              '()))))
+
   (define-record-type build-result
     (fields pages out-dir millis))
 
@@ -230,6 +244,7 @@
                   [pages-dir (src-path "pages")]
                   [written (make-hashtable string-hash string=?)]
                   [islands-used (make-hashtable string-hash string=?)]
+                  [router-used? #f]
                   [pages '()])
              (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
              (reset-components!)
@@ -239,6 +254,8 @@
              (register-image-components!)
              ;; chezstro-9yf
              (register-component! 'Code code-component)
+             ;; chezstro-n2v
+             (register-component! 'ViewTransitions view-transitions-component)
              (let ([base-env (fresh-base-env)])
                (let ([content-config (src-path "content" "config.ss")])
                  (when (file-exists? content-config)
@@ -261,6 +278,8 @@
                               (hashtable-set! written out-rel (path-join "src/pages" (route-file route)))
                               (let ([dest (path-join out-dir out-rel)])
                                 (if (bytevector? content) (write-file-bytes dest content) (write-file-string dest content)))
+                              (when (and (string? content) (string-contains content "_chezstro/router.js"))
+                                (set! router-used? #t))
                               (set! pages (cons (cons url out-rel) pages)))])
                  (for-each
                    (lambda (route)
@@ -354,7 +373,9 @@
                              (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
                            (directory-walk islands-dir))
                  (when (> (hashtable-size islands-used) 0)
-                   (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js)))
+                   (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js))
+                 (when router-used?
+                   (write-file-string (path-join out-dir "_chezstro" "router.js") router-js)))
                ;; sitemap
                (let ([site (config-ref 'site #f)])
                  (when (and site (config-ref 'sitemap #t) (not (hashtable-ref written "sitemap.xml" #f)))
