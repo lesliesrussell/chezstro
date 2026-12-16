@@ -383,8 +383,10 @@ history.replaceState({ ...(history.state || {}), chz: true, scroll: scrollY }, '
     '(("react" . "import { createElement } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 export default (el, Component, props) => {
-  if (el.hasAttribute('ssr')) return void hydrateRoot(el, createElement(Component, props));
-  el.textContent = ''; createRoot(el).render(createElement(Component, props));
+  // chezstro-ui2.14: the server's useId prefix
+  const options = el.hasAttribute('prefix') ? { identifierPrefix: el.getAttribute('prefix') } : undefined;
+  if (el.hasAttribute('ssr')) return void hydrateRoot(el, createElement(Component, props), options);
+  el.textContent = ''; createRoot(el, options).render(createElement(Component, props));
 };
 ")
       ("preact" . "import { h, render, hydrate } from 'preact';

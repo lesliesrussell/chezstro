@@ -175,9 +175,15 @@
     "(function(s){var el=s.previousElementSibling;fetch(el.getAttribute('data-src'),{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.text()}).then(function(h){var t=document.createElement('template');t.innerHTML=h;var f=t.content;f.querySelectorAll('script').forEach(function(o){var n=document.createElement('script');for(var i=0;i<o.attributes.length;i++)n.setAttribute(o.attributes[i].name,o.attributes[i].value);n.textContent=o.textContent;o.replaceWith(n)});el.replaceWith(f);s.remove()}).catch(function(e){console.warn('server island '+el.getAttribute('data-component')+' failed to load:',e)})})(document.currentScript)")
 
   ;; -> SXML nodes for the page: the placeholder and its script
-  (define (server-island-placeholder name props fallback)
+  (define server-island-placeholder
+    (case-lambda
+      [(name props fallback) (server-island-placeholder* name props fallback #f)]
+      ;; chezstro-ui2.14: id, its place on the page, for its React islands' useId
+      [(name props fallback id) (server-island-placeholder* name props fallback id)]))
+  (define (server-island-placeholder* name props fallback id)
     (let* ([base (let ([b (config-ref 'base "/")]) (if (string-suffix? "/" b) b (string-append b "/")))]
-           [src (string-append base "_server-islands/" name "?p=" (server-island-token name props))])
+           [src (string-append base "_server-islands/" name "?p=" (server-island-token name props)
+                               (if id (string-append "&i=" id) ""))])
       (used #t)
       (list `(chez-server-island (@ (data-component ,name) (data-src ,src)) ,@fallback)
             `(script (*raw* ,loader-js)))))

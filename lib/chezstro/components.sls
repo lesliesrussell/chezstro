@@ -253,11 +253,13 @@
         (error 'island "framework must be react, preact, vue, svelte or solid" framework))
       ;; chezstro-2tg.1: framework components render on the server (Node);
       ;; with no client they stay HTML, with client "only" browser-only
-      (let ([server-html (and framework (not (string=? client "only"))
+      (let* ([prefix (and (equal? framework "react") (next-island-prefix!))]   ; chezstro-ui2.14
+             [server-html (and framework (not (string=? client "only"))
                               (render-framework-island name framework
                                                        ;; chezstro-ui2.2: a TypeScript or JSX island, compiled
                                                        (or (island-module name) (src-path "islands" (string-append name ".js")))
-                                                       (if (null? island-props) "{}" (json->string island-props))))])
+                                                       (if (null? island-props) "{}" (json->string island-props))
+                                                       prefix))])
       (if static?
           `(*raw* ,server-html)
       (begin
@@ -267,6 +269,7 @@
                        ,@(if media `((media ,media)) '())
                        ,@(if framework `((framework ,framework)) '())
                        ,@(if server-html '((ssr "")) '())   ; chezstro-2tg.1: hydrate, don't mount
+                       ,@(if (and prefix (not static?)) `((prefix ,prefix)) '())   ; chezstro-ui2.14
                        (props ,(if (null? island-props) "{}" (json->string island-props)))
                        ;; chezstro-xm6: transition-name / transition-persist on islands
                        ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))
@@ -294,7 +297,8 @@
         (error 'server-island (format "~a is defined in the page; a server island's component must be in src/components/, where its request can find it" name)))
       (unless (and (list? island-props) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) island-props))
         (error 'server-island (format "~a: props must be an alist like ((user . \"ada\"))" name)))
-      (server-island-placeholder name island-props (expand-children (sxml-children node)))))
+      (server-island-placeholder name island-props (expand-children (sxml-children node))
+                                 (next-island-prefix!))))   ; chezstro-ui2.14
 
   (define (expand-sxml node)
     (cond

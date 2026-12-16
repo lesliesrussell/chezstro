@@ -40,10 +40,11 @@ const load = async (name) => {
 };
 
 const servers = {
-  async react(C, props) {
+  async react(C, props, prefix) {
     const { createElement } = await load('react');
     const { renderToString } = await load('react-dom/server');
-    return renderToString(createElement(C, props));
+    // chezstro-ui2.14: useId ids unique on the page
+    return renderToString(createElement(C, props), prefix ? { identifierPrefix: prefix } : undefined);
   },
   async preact(C, props) {
     const { h } = await load('preact');
@@ -103,13 +104,13 @@ async function css({ file, root }) {
   return { css: code };
 }
 async function island(req) {
-  const { file, framework, props } = req;
+  const { file, framework, props, prefix } = req;
   const render = servers[framework];
   if (!render) throw new Error(`no server renderer for ${framework}`);
   // a changed file is imported afresh
   const mod = await import(pathToFileURL(file).href + '?v=' + statSync(file).mtimeMs);
   if (typeof mod.default === 'undefined') throw new Error('the module has no default export');
-  return { html: await render(mod.default, props || {}) };
+  return { html: await render(mod.default, props || {}, prefix) };
 }
 // chezstro-ui2.2
 // Scripts and islands in TypeScript or JSX, compiled (and their own
@@ -352,17 +353,22 @@ process.exit(0);
       ", or give the island (client \"only\") to render it in the browser only."))
 
   ;; -> HTML string
-  (define (render-framework-island name framework file props-json)
+  (define render-framework-island
+    (case-lambda
+      [(name framework file props-json) (render-framework-island* name framework file props-json #f)]
+      [(name framework file props-json prefix) (render-framework-island* name framework file props-json prefix)]))   ; chezstro-ui2.14
+  (define (render-framework-island* name framework file props-json prefix)
     (unless (member framework ssr-frameworks)
       (fail "island ~a: ~a components can't render on the server yet; give it (client \"only\")" name framework))
     (unless (file-exists? file)
       (fail "island ~a: no ~a" name file))
     (set! file (absolute file))
-    (let ([key (string-append framework "\x0;" file "\x0;" (format "~a" (file-mtime file)) "\x0;" props-json)])
+    (let ([key (string-append framework "\x0;" file "\x0;" (format "~a" (file-mtime file)) "\x0;" props-json "\x0;" (or prefix ""))])
       (with-mutex lock
         (or (hashtable-ref cache key #f)
             (let ([r (node-call (string-append "island " name) island-why
                                 (string-append "\"file\":" (json->string file) ",\"framework\":" (json->string framework)
+                                               (if prefix (string-append ",\"prefix\":" (json->string prefix)) "")
                                                ",\"props\":" props-json))])
                 (let* ([html (assq 'html r)]
                        [err (assq 'error r)])

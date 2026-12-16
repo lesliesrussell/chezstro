@@ -1551,6 +1551,20 @@
                                      ("src/pages/index.ss" . ,page)))])
       (build-site root)
       (read-file-string (path-join root "dist/index.html"))))
+  ;; chezstro-ui2.14
+  (test "React islands get a useId prefix each, unique on the page"
+        (let ([html (site "ssr-prefix" "`(div (island (@ (component \"C\") (framework \"react\") (client \"load\")))
+                                              (island (@ (component \"C\") (framework \"vue\") (client \"load\")))
+                                              (island (@ (component \"C\") (framework \"react\") (client \"only\"))))")])
+          (list (let loop ([from 0] [acc '()])
+                  (let ([i (string-contains html "prefix=\"r" from)])
+                    (if i
+                        (loop (+ i 1) (cons (substring html (+ i 8) (string-contains html "\"" (+ i 8))) acc))
+                        (and (= (length acc) 2) (not (string=? (car acc) (cadr acc)))
+                             (for-all (lambda (p) (string-suffix? "-" p)) acc)))))
+                (contains? html "ssr=\"\" prefix=\"r")
+                (contains? html "framework=\"vue\" ssr=\"\" props")))
+        '(#t #t #t))
   ;; chezstro-ui2.7
   (test-error "a render past (node-timeout . n) is stopped"
               (let ([root (make-project "ssr-slow" `(("src/islands/Slow.js" . "export default () => null;")
@@ -1566,6 +1580,14 @@
   (test "after a timeout the next render starts a fresh Node"
         (contains? (site "ssr-after-slow" "`(p (island (@ (component \"C\") (framework \"react\"))))") "<b>react:{}</b>")
         #t)
+  ;; chezstro-u4o
+  (test "an island on an MDX page loads the islands runtime"
+        (let ([root (make-project "ssr-mdx" '(("src/islands/C.js" . "export default () => null;")
+                                              ("src/pages/m.mdx" . "# Hi\n\n{(island (@ (component \"C\") (framework \"react\") (client \"load\")))}\n")))])
+          (build-site root)
+          (let ([h (read-file-string (path-join root "dist/m/index.html"))])
+            (list (contains? h "<chez-island") (contains? h "_chezstro/islands.js"))))
+        '(#t #t))
   (test "a hydrated island carries the server HTML and the ssr attribute"
         (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
           (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))
@@ -2217,7 +2239,7 @@
         '(200 #t #t))
   (test "changed tokens, other components and unknown names"
         (let* ([root (si-site "si-bad" island-page)] [_ (build-site root)] [src (island-src root)]
-               [i (- (string-length src) 4)]
+               [i (- (or (string-index src #\&) (string-length src)) 4)]   ; in the token
                [bad (string-append (substring src 0 i) (if (char=? (string-ref src i) #\A) "B" "A") (substring src (+ i 1) (string-length src)))])
           (list (car (fetch-island root bad))
                 (car (fetch-island root (string-replace-all src "Greeting" "Other")))

@@ -183,7 +183,16 @@
             [else
              (let ([islands (make-hashtable string-hash string=?)]
                    [styles (make-style-collector)])
-               (parameterize ([page-islands islands] [page-styles styles])
+               (parameterize ([page-islands islands] [page-styles styles]
+                              ;; chezstro-ui2.14: its React islands' ids apart from the page's
+                              ;; (i, its place on the page; the token if there's none)
+                              [island-prefix-base
+                               (let ([i (request-query "i")])
+                                 (string-append "s" (if (and i (> (string-length i) 0) (< (string-length i) 40)
+                                                             (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (char=? c #\-)))
+                                                                      (string->list i)))
+                                                        i
+                                                        (string-append (string-downcase (number->string (string-hash token) 36)) "-"))))])
                  (with-component-scope
                    (lambda ()
                      (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]
@@ -256,7 +265,8 @@
     (if (not (stream-body? (response-body res)))
         res
         (let ([req (current-request)] [locals (current-locals)] [page (current-page)]
-              [sess (current-session)] [action (current-action-result)])
+              [sess (current-session)] [action (current-action-result)]
+              [islands (page-islands)])   ; chezstro-ui2.14
           (seal-session! sess)
           (wrap-stream res
             (lambda (proc)
@@ -266,7 +276,8 @@
                     (parameterize ([current-request req] [current-locals locals] [current-page page]
                                    [current-session sess] [current-action-result action]
                                    [current-response-state headers-sent] [aead-random-nonce? #t]
-                                   [page-styles #f])   ; components keep their styles inline
+                                   [page-styles #f]   ; components keep their styles inline
+                                   [page-islands islands])   ; chezstro-ui2.14: useId prefixes go on counting
                       (with-component-scope
                         (lambda ()
                           (proc (lambda (x)
@@ -1296,9 +1307,10 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                 ;; chezstro-pfu.1
                                 (let ([html (prerender-with-middleware project file url '() '()
                                               (lambda ()
-                                                (finish-html (parameterize ([page-islands islands] [page-styles styles])
-                                                               (render-markdown-page file url))
-                                                             (> (hashtable-size islands) 0) (collected-styles styles))))])
+                                                ;; chezstro-u4o: render first, then ask what it used
+                                                (let ([out (parameterize ([page-islands islands] [page-styles styles])
+                                                             (render-markdown-page file url))])
+                                                  (finish-html out (> (hashtable-size islands) 0) (collected-styles styles)))))])
                                   (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                   (emit! route url (route-output-path route '() fmt) html)))]
                              [else
