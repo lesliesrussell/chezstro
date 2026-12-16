@@ -82,8 +82,18 @@ export default function Chart({ points }: { points: number[] }) {
 - **CSS:** an island can't `import './chart.css'`. Put the styles in
   `src/styles/` and link them with [`Stylesheet`](../stylesheets/), or use
   [scoped CSS](../scoped-css/) in a Scheme component.
-- **Svelte, Solid and `.vue` files:** they need their own compilers. Build
-  them into an ES module in `src/islands/` with your framework's tooling.
+- **Svelte and Solid:** `src/islands/Counter.svelte`, or a `.jsx`/`.tsx`
+  island that imports `solid-js`, is compiled twice in Node: for the
+  browser, hydrating, and for the server, which renders it as for React.
+  Svelte needs `npm install svelte esbuild`; Solid needs `npm install
+  solid-js babel-preset-solid @babel/core@7 esbuild`. A component's
+  `<style>` goes in the page's `<head>`. The import map needs `svelte/` (or
+  `solid-js/`) as well, for the subpaths their compilers import, and its
+  versions should match `node_modules`: `chezstro add svelte` adds both
+  entries, and a build names any import the map lacks. Prefixes reach
+  Svelte's `$props.id()` and Solid's hydration keys as React's `useId`.
+- **`.vue` files:** they need Vue's compiler. Build them into an ES module
+  in `src/islands/` with Vue's tooling.
 
 - **`useId`:** each React island gets its own id prefix, in its `prefix`
   attribute (`rt76a-0-`: the page's URL hashed, then a count), used on the
@@ -103,8 +113,8 @@ export default function Chart({ points }: { points: number[] }) {
   limit.
 - A component that throws fails the build (or shows the dev error page),
   naming the island.
-- Svelte and Solid compile components differently for the server, so for
-  now they need `(client "only")`.
+- A precompiled `.js` Svelte or Solid island can't render on the server:
+  give it `(client "only")`.
 - `(client "only")` islands don't need Node at all; their children show
   until the component mounts. A server-rendered island doesn't use its
   children: its HTML is the component's.

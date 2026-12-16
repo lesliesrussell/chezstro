@@ -173,7 +173,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Actions (`astro:actions`, `defineAction`, `accept: 'form'`, `Astro.getActionResult`, `ActionError`) | `src/actions.ss` with `(define-action 'name schema handler)`; `(action-url 'name)` for forms, `(action-result 'name)`, `(action-error 'code "msg")`; `_chezstro/actions.js` for scripts; see [Actions](#actions) |
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
-| `@astrojs/react` / `preact` / `vue` (server-rendered, hydrated), `svelte` / `solid-js` (`client:only`) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
+| `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (server-rendered, hydrated; `.svelte` files and Solid JSX compiled in Node) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
 | TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
 | `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](#stylesheets-scripts-and-tailwind) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
@@ -246,8 +246,12 @@ process. Its own imports are bundled in, and npm packages stay on the import
 map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
 JSX is React's unless the import map has only Preact, or
 `(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
-aren't checked. Svelte, Solid and `.vue` files need their own compilers:
-build them into an ES module in `src/islands/`.
+aren't checked. `.svelte` files and `.jsx`/`.tsx` islands that import
+`solid-js` are compiled with Svelte's and Solid's compilers, for the browser
+and for the server (`npm install svelte esbuild`, or `solid-js
+babel-preset-solid @babel/core@7 esbuild`), and render on the server like
+React's. `.vue` files need Vue's tooling: build them into an ES module in
+`src/islands/`.
 
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,
@@ -255,8 +259,8 @@ build them into an ES module in `src/islands/`.
   `.chezstro-cache/ssr/node.log`.
 - A component that throws fails the build (or shows the dev error page),
   naming the island.
-- Svelte and Solid compile components differently for the server, so for
-  now they need `(client "only")`.
+- A precompiled `.js` Svelte or Solid island can't render on the server:
+  give it `(client "only")`.
 - `(client "only")` islands don't need Node at all; their children show
   until the component mounts. A server-rendered island doesn't use its
   children: its HTML is the component's.

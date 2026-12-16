@@ -192,13 +192,14 @@
                    ("preact/jsx-runtime" . "https://esm.sh/preact@10/jsx-runtime")))   ; chezstro-ui2.2: JSX islands
       ("vue" "Vue islands"
        (import-map ("vue" . "https://esm.sh/vue@3")))
-      ("svelte" "Svelte 5 islands (compile components to JS first)"
+      ;; chezstro-ui2.5: .svelte and Solid islands, rendered on the server; svelte/
+      ;; and solid-js/ cover every subpath their compilers import
+      ("svelte" "Svelte 5 islands from .svelte files (npm install svelte esbuild)"
        (import-map ("svelte" . "https://esm.sh/svelte@5")
-                   ("svelte/internal/client" . "https://esm.sh/svelte@5/internal/client")
-                   ("svelte/internal/disclose-version" . "https://esm.sh/svelte@5/internal/disclose-version")))
-      ("solid" "Solid islands"
+                   ("svelte/" . "https://esm.sh/svelte@5/")))
+      ("solid" "Solid islands (npm install solid-js babel-preset-solid @babel/core@7 esbuild)"
        (import-map ("solid-js" . "https://esm.sh/solid-js@1")
-                   ("solid-js/web" . "https://esm.sh/solid-js@1/web")))
+                   ("solid-js/" . "https://esm.sh/solid-js@1/")))
       ;; chezstro-ui2.1: a stylesheet, not a config change
       ("tailwind" "Tailwind CSS in src/styles/global.css (processed with Node)"
        (file "src/styles/global.css" "@import \"tailwindcss\";\n"))))

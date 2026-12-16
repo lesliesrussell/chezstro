@@ -447,7 +447,13 @@ export default (el, Component, props) => {
 import { render, hydrate } from 'solid-js/web';
 export default (el, Component, props) => {
   const renderId = el.getAttribute('prefix') || undefined;
-  if (el.hasAttribute('ssr')) return hydrate(() => createComponent(Component, props), el, { renderId });
+  if (el.hasAttribute('ssr')) {
+    // what Solid's hydration script sets up, afresh for each island: one
+    // hydration marks it done, and the next would render instead
+    const hy = (window._$HY ||= { r: {}, fe() {} });
+    Object.assign(hy, { events: [], completed: new WeakSet(), done: false });
+    return hydrate(() => createComponent(Component, props), el, { renderId });
+  }
   el.textContent = ''; return render(() => createComponent(Component, props), el, { renderId });
 };
 ")))

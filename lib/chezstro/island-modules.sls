@@ -168,6 +168,44 @@
                     pkg))))
         '("react" "preact"))))
 
+;; chezstro-ui2.5
+  ;; Every package a compiled island imports needs the import map: its name,
+  ;; or a "pkg/" prefix entry for subpaths (svelte/internal/client).
+  (define (check-imports name js)
+    (when (string? js)
+      (let* ([m (let ([m (config-ref 'import-map '())]) (if (list? m) m '()))]
+             [keys (map (lambda (p) (let ([k (car p)]) (if (symbol? k) (symbol->string k) k))) (filter pair? m))]
+             [mapped? (lambda (s) (exists (lambda (k) (or (string=? k s) (and (string-suffix? "/" k) (string-prefix? k s)))) keys))]
+             [missing (filter (lambda (s) (not (mapped? s))) (bare-imports js))])
+        (when (pair? missing)
+          (let* ([pkg (lambda (s) (let ([parts (string-split s #\/)])
+                                    (if (and (string-prefix? "@" s) (pair? (cdr parts))) (string-append (car parts) "/" (cadr parts)) (car parts))))]
+                 [s (car missing)])
+            (fail "island ~a imports ~a, which the import map doesn't have: add (~s . \"https://esm.sh/~a\")~a to import-map"
+                  name (string-join missing ", ") s s
+                  (if (string=? s (pkg s)) "" (format ", or (~s . \"https://esm.sh/~a/\") for every ~a/ import" (string-append (pkg s) "/") (pkg s) (pkg s)))))))))
+  ;; import "x" / from "x" / import("x") with a bare x, in esbuild's output
+  (define (bare-imports js)
+    (let ([n (string-length js)])
+      (let loop ([i 0] [acc '()])
+        (let ([q (let find ([k i]) (cond [(>= k n) #f] [(memv (string-ref js k) '(#\" #\')) k] [else (find (+ k 1))]))])
+          (if (not q)
+              (reverse acc)
+              (let* ([e (string-index-from js (string-ref js q) (+ q 1))]
+                     [s (and e (substring js (+ q 1) e))]
+                     [before (let back ([k (- q 1)]) (if (and (>= k 0) (memv (string-ref js k) '(#\space #\( #\newline))) (back (- k 1)) k))]
+                     [word (lambda (w) (and (>= (- before (string-length w)) -1)
+                                            (string=? (substring js (max 0 (+ (- before (string-length w)) 1)) (+ before 1)) w)))])
+                (loop (if e (+ e 1) n)
+                      (if (and s (> (string-length s) 0)
+                               (not (memv (string-ref s 0) '(#\. #\/)))
+                               (not (string-contains s ":"))
+                               (not (string-contains s " "))
+                               (or (word "from") (word "import"))
+                               (not (member s acc)))
+                          (cons s acc)
+                          acc))))))))
+
   ;; End of a build: every compiled island into out-dir/_islands/.
   (define (emit-island-modules! out-dir)
     (for-each
@@ -177,6 +215,7 @@
                    (not (string-suffix? ".d.ts" (string-downcase rel))))
           (let* ([name (path-root rel)] [f (island-module name)])
             (check-jsx-runtime name (read-file-string f))
+            (check-imports name (read-file-string f))   ; chezstro-ui2.5
             (copy-file f (path-join out-dir "_islands" (string-append name ".js"))))))
       (directory-walk (islands-dir))))
   )

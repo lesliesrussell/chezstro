@@ -1604,7 +1604,7 @@
           (list (contains? html "<b>") (contains? html "ssr=")))
         '(#f #f))
   (test-error "a render error names the island" (site "ssr-boom" "`(p (island (@ (component \"Boom\") (framework \"preact\") (client \"load\"))))") "island Boom (preact) failed to render on the server")
-  (test-error "svelte and solid need client only" (site "ssr-svelte" "`(p (island (@ (component \"C\") (framework \"svelte\") (client \"load\"))))") "can't render on the server yet")
+  (test-error "a precompiled svelte island needs client only" (site "ssr-svelte" "`(p (island (@ (component \"C\") (framework \"svelte\") (client \"load\"))))") "give a precompiled one (client \"only\")")   ; chezstro-ui2.5
   (test-error "a missing island file" (site "ssr-missing" "`(p (island (@ (component \"Nope\") (framework \"react\") (client \"load\"))))") "island Nope: no")
   (test-error "no node"
               (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" "/nonexistent/node"))
@@ -1796,6 +1796,8 @@
                        "  case \"$line\" in\n"
                        "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
+                       ;; chezstro-ui2.5
+                       "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
@@ -1810,6 +1812,9 @@
       (build-site root)
       root))
   (define (out root f) (let ([p (path-join root "dist" f)]) (and (file-exists? p) (read-file-string p))))
+  ;; chezstro-ui2.5
+  (define sv-page "`(p (island (@ (component \"Sv\") (framework \"svelte\") (client \"load\"))) (island (@ (component \"O\") (framework \"solid\") (client \"load\"))))")
+  (define sv-files '(("src/islands/Sv.svelte" . "<p>x</p>") ("src/islands/O.tsx" . "import { createSignal } from 'solid-js';\n")))
   (test "a TypeScript island is served compiled; its helpers are bundled, not copied"
         (let ([root (site "im-ts" '(("src/islands/C.tsx" . "x") ("src/islands/lib/u.ts" . "y") ("src/islands/lib/v.js" . "z"))
                           "`(p (island (@ (component \"C\") (client \"load\"))))")])
@@ -1890,6 +1895,22 @@
             (build-site root)
             (list before (file-exists? (path-join root ".chezstro-cache/islands/Old.js")))))
         '(#t #f))
+  ;; chezstro-ui2.5
+  (test-error "a compiled island's imports need the import map"
+              (site "im-sv-map" sv-files sv-page)
+              "island Sv imports svelte/internal/client, which the import map doesn't have")
+  (test "Svelte and Solid islands render from their server builds; Svelte's CSS goes in the head"
+        (let* ([root (site "im-sv" sv-files sv-page
+                           "((import-map . ((\"svelte\" . \"https://esm.sh/svelte@5\") (\"svelte/\" . \"https://esm.sh/svelte@5/\"))))")]
+               [html (out root "index.html")])
+          (list (contains? html "<b>imported:islands-ssr/Sv.js</b>") (contains? html "<b>imported:islands-ssr/O.js</b>")
+                (contains? html "<style>b{x:y}</style>") (contains? html "framework=\"svelte\" ssr=\"\" prefix=\"r")
+                (and (out root "_islands/Sv.js") #t) (and (out root "_islands/O.js") #t)))
+        '(#t #t #t #t #t #t))
+  (test-error "a plain .js Svelte island is browser-only"
+              (site "im-sv-js" '(("src/islands/P.js" . "export default 1;"))
+                    "`(p (island (@ (component \"P\") (framework \"svelte\") (client \"load\"))))")
+              "island P: a Svelte island renders on the server from src/islands/P.svelte")
   (test-error "one source per island"
               (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
               "island C has more than one source: C.js, C.tsx; keep one")
