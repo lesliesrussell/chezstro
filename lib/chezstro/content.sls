@@ -109,8 +109,14 @@
                 (let* ([f (car spec)] [field (car f)] [type (cadr f)]
                        [present (assq field data)])
                   (cond
-                    [(and (not present) (caddr f))   ; chezstro-pfu.6: then converted like a given value
-                     (loop spec (append data (list (cons field (cadddr f)))))]
+                    [(and (not present) (caddr f))
+                     ;; chezstro-pfu.6: defaults aren't type-checked ((image string #f) is
+                     ;; fine), but a reference default is converted like a given value
+                     (let ([d (cadddr f)] [ref? (or (and (pair? type) (eq? (car type) 'reference))
+                                                    (and (pair? type) (eq? (car type) 'list) (pair? (cadr type))
+                                                         (eq? (car (cadr type)) 'reference)))])
+                       (loop (if (and ref? d (type-ok? type d)) spec (cdr spec))
+                             (append data (list (cons field d)))))]
                     [(not present)
                      (error 'content (format "~a: missing required field `~a` (collection ~a)" file field collection))]
                     [(not (type-ok? type (cdr present)))

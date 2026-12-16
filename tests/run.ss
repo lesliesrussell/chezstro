@@ -1465,6 +1465,10 @@
           (list (built root)
                 (begin (write-file-string (path-join root ".chezstro-cache" "content" "r.ss") "42") (built root))))
         '("v" "v"))
+  (test "defaults aren't type-checked: (image string #f)"
+        (built (loader-site "ld-defaults" "(define-collection blog (image string #f) (kind symbol \"post\"))"
+                 '(("src/content/blog/hi.md" . "hi")) "(format \"~s\" (map (lambda (k) (entry-ref (car (get-collection \"blog\")) k)) '(image kind)))"))
+        "(#f \"post\")")
   (test-error "fetch-text wants http(s)" (fetch-text "file:///etc/passwd") "expected an http(s) URL")
   (test "the default loader still works"
         (built (loader-site "ld-default" "(define-collection blog (title string))"
