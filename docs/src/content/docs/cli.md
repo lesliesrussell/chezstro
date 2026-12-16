@@ -12,7 +12,7 @@ and asks for it in a terminal.
 |---|---|
 | `chezstro new [dir] [options]` | create a project; asks questions in a terminal |
 | `chezstro build [dir]` | build the site into `dist/` |
-| `chezstro dev [dir] [options]` | serve with rebuild-on-save and live reload |
+| `chezstro dev [dir] [options]` | serve with rebuild-on-save and live reload ([CSS hot-swaps](#hot-css)) |
 | `chezstro preview [dir] [options]` | serve the built `dist/`, and on-demand pages |
 | `chezstro serve [dir] [options]` | the production server; the same as `preview` |
 | `chezstro add <name>... [dir]` | set up `sitemap`, `react`, `preact`, `vue`, `svelte`, `solid`, or a `src/integrations/*.ss` file |
@@ -70,6 +70,16 @@ window; builds never do:
 
 `×` hides it in this browser; `chezstroToolbar()` in the console brings it
 back. `(dev-toolbar . #f)` in the config turns it off.
+
+## Hot CSS
+
+When a save changes only `.css` files, `dev` doesn't reload the page: it
+fetches the page again and swaps its stylesheets and `<style>` elements,
+so scroll position, form input and island state stay. Any other change
+(a page, component, layout, config, script) reloads the page as before,
+and so does a build error. Islands aren't hot-replaced: changing one
+reloads, and so does CSS under `src/islands/`. Only stylesheets in the page's `<head>` are swapped: if a page
+reads a `.css` file into its body, reload to see that part change.
 
 ## Environment
 

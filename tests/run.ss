@@ -11,6 +11,7 @@
         (chezstro env)  ; chezstro-pfu.5
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
+        (only (chezstro runtime) livereload-js)  ; chezstro-2tg.2
         (only (chezstro fonts) parse-google-css))  ; chezstro-2tg.5
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -1426,6 +1427,21 @@
         (let ([root (make-project "mdoc-bad" '(("chezstro.config.ss" . "((markdoc . ((tags . ((callout . \"Callout\"))))))") ("src/pages/a.mdoc" . "x")))])
           (build-site root))
         "maps to a component name"))
+
+;; chezstro-2tg.2
+(group "hot css"
+  (test "only .css changed"
+        (map (lambda (pair) (css-only-change? (car pair) (cdr pair) "/p/src/islands"))
+             '(((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 2) ("p.ss" . 1)))
+               ((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 2) ("p.ss" . 2)))
+               ((("a.css" . 1)) . (("a.css" . 1) ("b.CSS" . 5)))
+               ((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 1)))
+               ((("a.css" . 1)) . (("a.css" . 1)))
+               ((("/p/src/islands/w.css" . 1)) . (("/p/src/islands/w.css" . 2)))))
+        '(#t #f #t #f #f #f))
+  (test "the dev script swaps stylesheets on a CSS-only build"
+        (list (contains? livereload-js "hotCss") (contains? livereload-js "location.reload()"))
+        '(#t #t)))
 
 ;; chezstro-2tg.5
 (group "fonts"

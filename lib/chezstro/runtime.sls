@@ -65,15 +65,60 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
 ")
 
   ;; Dev-only: poll the dev server for a new build id and reload.
-  (define livereload-js "// chezstro dev live reload
+  ;; chezstro-2tg.2: CSS-only changes swap stylesheets instead of reloading
+  (define livereload-js
+    "// chezstro dev live reload; a change to CSS only swaps the stylesheets
 (() => {
-  let current = null;
+  let current = null;   // \"<build> <last full build>\"
+  let swapping = Promise.resolve();
+  const isSheet = (el) => !el.closest('noscript')
+    && (el.tagName === 'STYLE' || /(^|\\s)stylesheet(\\s|$)/i.test(el.rel) || (/(^|\\s)preload(\\s|$)/i.test(el.rel) && el.getAttribute('as') === 'style'));
+  const pick = (doc) => [...doc.head.querySelectorAll('link, style')].filter(isSheet);
+  // only what came from the server's HTML is replaced: a sheet a script or
+  // island added (chezstro's own data-chz-runtime one too) stays
+  const served = new WeakSet(pick(document).filter((el) => !el.hasAttribute('data-chz-runtime')));
+  const fromServer = (el) => (window.__chzRouterManages ? window.__chzRouterManages(el) : served.has(el)) && !el.hasAttribute('data-chz-runtime');
+  const adopt = (node) => { served.add(node); if (window.__chzRouterAdopt) window.__chzRouterAdopt(node); };
+  // pages the router prefetched before the change carry the old styles
+  const forgetPrefetched = () => window.__chzRouterForget && window.__chzRouterForget();
+  async function hotCss(n) {
+    const res = await fetch(location.href, { cache: 'no-store' });
+    // an error page (a 500 from an on-demand page, say) is shown by reloading
+    if (!(res.ok || res.status === 404) || !/html/.test(res.headers.get('content-type') || '')) throw new Error('reload');
+    const fresh = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const old = pick(document).filter(fromServer);
+    const loads = pick(fresh).map((el) => {
+      const node = document.importNode(el, true);
+      if (node.tagName === 'LINK') {
+        const u = new URL(node.getAttribute('href'), location.href);
+        if (u.origin === location.origin) { u.searchParams.set('chz', n); node.href = u.href; }
+        const done = new Promise((ok) => { node.addEventListener('load', ok); node.addEventListener('error', ok); setTimeout(ok, 2000); });
+        document.head.appendChild(node);
+        adopt(node);
+        return done;
+      }
+      document.head.appendChild(node);
+      adopt(node);
+      return null;
+    });
+    // the old sheets go once the new ones loaded, so nothing flashes unstyled
+    await Promise.all(loads.filter(Boolean));
+    old.forEach((el) => el.remove());
+    forgetPrefetched();
+  }
   async function poll() {
     try {
       const res = await fetch('/__chezstro/build-id', { cache: 'no-store' });
       const id = await res.text();
       if (current === null) current = id;
-      else if (id !== current) return location.reload();
+      else if (id !== current) {
+        const [n, full] = id.split(' ');
+        const was = current.split(' ')[1];
+        current = id;
+        // the dev error page comes back on any change, CSS too
+        if (full === undefined || full !== was || window.__chzErrorPage) return location.reload();
+        swapping = swapping.then(() => hotCss(n)).then(() => console.debug('[chezstro] CSS updated')).catch(() => location.reload());
+      }
     } catch (_) { /* server restarting */ }
     setTimeout(poll, 700);
   }
@@ -88,10 +133,14 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
   (define router-js "// chezstro client router: same-origin navigation with view transitions,
 // hover prefetch and persistent elements. Opt-in per layout.
 const cache = new Map();
+window.__chzRouterForget = () => cache.clear();   // chezstro-2tg.2
 let current = location.pathname + location.search;
 // Head nodes that came from server HTML; others (added by scripts, e.g. the
 // island runtime's style) are never removed.
 const managed = new WeakSet([...document.head.children].filter((el) => !el.hasAttribute('data-chz-runtime')));
+// chezstro-2tg.2: dev's hot CSS swaps head nodes; they stay the router's to manage
+window.__chzRouterManages = (el) => managed.has(el);
+window.__chzRouterAdopt = (el) => managed.add(el);
 
 const eligible = (a) => {
   if (!a || !a.href || a.hasAttribute('download') || a.hasAttribute('data-chz-reload')) return null;
