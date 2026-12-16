@@ -81,3 +81,6 @@ files get `public, max-age=0, must-revalidate` with an `ETag` and
 `Last-Modified`, so a revalidation costs a `304`. On-demand responses are
 `no-store` unless the page calls `(set-header! "Cache-Control" ...)`. `dev`
 never caches.
+
+The server allows 2 s for a request's headers to arrive. IPv6 zone ids
+(`fe80::1%en0`) are not supported in `--host`.

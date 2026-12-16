@@ -4,6 +4,8 @@ description: Each Astro feature and its chezstro counterpart.
 section: Start here
 order: 4
 ---
+Most Astro features have a direct counterpart. Each row names the Astro feature and how to write it in chezstro.
+
 | Astro | chezstro |
 |---|---|
 | `src/pages/about.astro` | `src/pages/about.ss`: forms evaluated top to bottom; the **last value** is the page (SXML) |

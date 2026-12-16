@@ -20,7 +20,7 @@
    (ul ,@(map (lambda (p) `(PostCard (@ (post ,p)))) posts)))
 ```")
    ,@(map (lambda (name)
-            `(section (@ (class "group"))
+            `(section (@ (class "home-group"))
                (h2 ,name)
                (div (@ (class "cards"))
                  ,@(map (lambda (e)
@@ -34,7 +34,7 @@
 .hero h1 { font-size: 2.6rem; margin: 0 0 0.5rem; }
 .lead { font-size: 1.2rem; color: var(--muted); max-width: 40rem; }
 .start { display: inline-block; margin: 0.5rem 0 1.5rem; padding: 0.6rem 1rem; border-radius: 8px; background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 600; }
-.group h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent); margin: 2.5rem 0 0.75rem; }
+.home-group h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent); margin: 2.5rem 0 0.75rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
 .card { display: flex; flex-direction: column; padding: 1rem 1.15rem; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink); text-decoration: none; }
 .card:hover { border-color: var(--accent); }

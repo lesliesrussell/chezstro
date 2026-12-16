@@ -2,8 +2,10 @@
 title: Islands
 description: Interactive JavaScript only where a page asks for it.
 section: Guides
-order: 2
+order: 9
 ---
+An island is a piece of interactive JavaScript in an otherwise static page. Only pages that contain one load any script.
+
 ```scheme
 `(island (@ (component "Counter") (client "visible") (props ((start . 3)))))
 ```

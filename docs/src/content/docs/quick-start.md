@@ -4,8 +4,23 @@ description: Install Chez Scheme, make a site, and the commands you will use eve
 section: Start here
 order: 1
 ---
-Requires Chez Scheme 10 (`brew install chezscheme`; the binary may be called
-`chez` or `scheme`; set `CHEZ=` to override). There are no other dependencies.
+## Install
+
+chezstro needs Chez Scheme 10 and nothing else:
+
+```sh
+brew install chezscheme          # or your package manager; the binary may be chez or scheme
+git clone <the chezstro repository> chezstro
+ln -s "$PWD/chezstro/bin/chezstro" ~/.local/bin/chezstro   # any directory on PATH
+chezstro --version
+```
+
+The launcher follows the link to find its libraries, so chezstro can live
+anywhere. Set `CHEZ=/path/to/scheme` if Chez Scheme isn't on PATH under one
+of its usual names. The examples below run `bin/chezstro` from the clone;
+with the link in place, plain `chezstro` works the same.
+
+## Try it
 
 ```sh
 bin/chezstro new my-site      # asks for a template; --template blog -y to skip
@@ -13,7 +28,7 @@ bin/chezstro dev my-site      # http://127.0.0.1:4321, rebuild-on-save + live re
 bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
-bin/chezstro add react sitemap my-site  # edit the config for you (see below)
+bin/chezstro add react sitemap my-site  # edit the config for you
 bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
 bin/chezstro info my-site     # versions, where chezstro lives, the project's settings
 bin/chezstro serve my-site    # production server: dist/ + on-demand pages

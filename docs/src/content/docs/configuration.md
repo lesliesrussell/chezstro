@@ -10,17 +10,17 @@ order: 1
 ((title . "My site")
  (site . "https://example.com")
  (base . "/")
- (integrations . ("sitemap")))
+ (format . directory))
 ```
 
 ## Site and output
 
 | Key | Default | |
 |---|---|---|
-| `title` | from the directory name | the site's name, for templates to use |
+| `title` | none | the site's name, for templates to use (`chezstro new` writes one from the directory name) |
 | `site` | none | the public URL. With it set, chezstro writes `sitemap.xml` and `site-url` makes absolute URLs |
 | `base` | `"/"` | the path the site is served under; use `href` in pages so links follow it |
-| `out-dir` | `"dist"` | where the build goes. It is deleted and rebuilt on every build, so chezstro refuses one inside `src/` or `public/` |
+| `out-dir` | `"dist"` | where the build goes. It is deleted and rebuilt on every build, so chezstro only deletes a directory carrying its marker file, and refuses absolute paths, `..`, dot-directories, `node_modules`, `.git`, and anything inside `src/` or `public/` |
 | `format` | `directory` | `directory` writes `about/index.html`, `file` writes `about.html` |
 | `drafts` | dev only | `#t` always includes [drafts](../drafts/), `#f` never does |
 | `redirects` | none | `(("/old" . "/new") ...)`; see [Deploying](../deploying/) |
@@ -34,7 +34,7 @@ order: 1
 | `highlight` | `#t` | `#f` turns [syntax highlighting](../syntax-highlighting/) off |
 | `code-theme` | `"ember"` | the highlighting theme: `ember`, `paper`, `auto` (follows the reader's light or dark setting) or `none` |
 | `import-map` | none | module URLs for [framework islands](../framework-islands/) |
-| `integrations` | none | `"sitemap"` or paths to [integration](../integrations/) files |
+| `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
 
 ## Server

@@ -2,7 +2,7 @@
 title: Syntax highlighting
 description: Code highlighted at build time, with themes.
 section: Guides
-order: 10
+order: 8
 ---
 Fenced code blocks are highlighted at build time, with no client JavaScript.
 

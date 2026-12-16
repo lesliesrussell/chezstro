@@ -4,6 +4,8 @@ description: Hooks into the config, the build and the dev server.
 section: Guides
 order: 13
 ---
+An integration is a Scheme file that hooks into the config, the Markdown and HTML of every page, the build and the dev server.
+
 ```scheme
 ;; src/integrations/external-links.ss
 (integration "external-links"

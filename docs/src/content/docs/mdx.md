@@ -2,8 +2,10 @@
 title: Components in Markdown
 description: Components and Scheme expressions inside Markdown.
 section: Guides
-order: 5
+order: 4
 ---
+`.mdx` files are Markdown that can also contain components and Scheme expressions.
+
 ```md
 Published {,(format-date (alist-ref frontmatter 'date))}.
 

@@ -26,14 +26,16 @@ JavaScript** unless it uses an interactive island.
   scoped CSS.
 - **Content collections:** Markdown and MDX with checked frontmatter.
 - **Islands:** your own JavaScript or React, Preact, Vue, Svelte and Solid
-  components, hydrated on load, idle, visible or a media query.
-- **Images, syntax highlighting, view transitions, i18n, a sitemap and RSS**,
-  all built in.
+  components, hydrated on load, idle, visible or a media query, or rendered only in the
+  browser.
+- **Images, syntax highlighting, view transitions, i18n and a sitemap**,
+  all built in, and RSS from a small endpoint.
 - **A server when you need one:** on-demand pages, middleware, actions and
   sessions, served by a production server with keep-alive and gzip.
 
-There are no dependencies besides Chez Scheme 10. This site is built with
-chezstro.
+All it needs is Chez Scheme 10. ImageMagick, `cwebp` or `sips` resize
+images when present, the system zlib compresses server responses, and git
+fetches remote templates. This site is built with chezstro.
 
 ## Next
 

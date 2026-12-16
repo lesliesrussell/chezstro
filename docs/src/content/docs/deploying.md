@@ -38,8 +38,8 @@ scp -r dist server:/srv/app
 ssh server 'HOST=0.0.0.0 PORT=8080 sh /srv/app/_server/run'   # or --host / --port
 ```
 
-It serves `dist/` with the production caching described under on-demand
-rendering, and renders on-demand pages from the bundled sources. No server
+It serves `dist/` with the production caching described under
+[on-demand rendering](../on-demand-rendering/), and renders on-demand pages from the bundled sources. No server
 ever serves `/_server/`. The `ssr` template turns the adapter on and ships a
 `Dockerfile` (Debian trixie's `chezscheme` package) and a `.dockerignore`, so
 `chezstro build && docker build -t app . && docker run -p 8080:8080 app` is the

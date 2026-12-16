@@ -2,8 +2,10 @@
 title: Scoped CSS
 description: Styles that stay inside their component.
 section: Guides
-order: 7
+order: 2
 ---
+A `(style ...)` inside a component applies to that component only.
+
 ```scheme
 (define-component (Card title)
   `(article (h2 ,title) (slot)
@@ -19,3 +21,6 @@ content written there, gets a `data-cs-<id>` attribute. Each selector gets
 `@container` and `@layer` blocks are scoped; `@keyframes` and `@font-face` are
 not. Pages only carry CSS for the components they render. Styles written
 directly in a page aren't touched.
+
+Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block. Scoped
+styles are combined into one sheet, so put `@import` in `public/` CSS instead.

@@ -1,0 +1,58 @@
+---
+title: Command line
+description: Every chezstro command and option.
+section: Reference
+order: 2
+---
+Every command takes the project directory as its last argument, and uses the
+current directory without one.
+
+| Command | |
+|---|---|
+| `chezstro new [dir] [options]` | create a project; asks questions in a terminal |
+| `chezstro build [dir]` | build the site into `dist/` |
+| `chezstro dev [dir] [options]` | serve with rebuild-on-save and live reload |
+| `chezstro preview [dir] [options]` | serve the built `dist/`, and on-demand pages |
+| `chezstro serve [dir] [options]` | the production server; the same as `preview` |
+| `chezstro add <name>... [dir]` | set up `sitemap`, `react`, `preact`, `vue`, `svelte`, `solid`, or a `src/integrations/*.ss` file |
+| `chezstro routes [dir]` | list the routes in `src/pages/` |
+| `chezstro check [dir]` | build into a scratch directory and report broken links, missing anchors and missing alt text |
+| `chezstro info [dir]` | versions, the install location and the project's settings |
+| `chezstro version`, `--version` | the version |
+| `chezstro help`, `-h` | the usage text |
+
+`build` and `check` exit with status 1 when something fails, so they work in
+CI: `check` fails on any problem it reports.
+
+## Options for `new`
+
+| Option | |
+|---|---|
+| `--template <t>` | `basics` (default), `blog`, `docs`, `minimal`, `ssr`; a directory; or a git repository: `user/repo[/sub/dir][#ref]`, `github:`, `gitlab:`, `bitbucket:`, or an `https://`, `ssh://`, `git@` or `file://` URL |
+| `--title <s>` | the site title (default: from the directory name) |
+| `--git`, `--no-git` | create a git repository with a first commit, or don't |
+| `-y`, `--yes` | accept every default without asking |
+| `--dry-run` | list the files that would be created |
+| `--no-ai` | don't write `AGENTS.md` |
+| `--add <name>` | run `chezstro add` afterwards (repeatable) |
+
+See [Creating a project](../creating-a-project/) for more.
+
+## Options for `dev`, `preview` and `serve`
+
+| Option | |
+|---|---|
+| `--port <n>` | the port (default: `$PORT`, else 4321) |
+| `--host <ip>` | the address to bind (default: `$HOST` when it is an IP address, else 127.0.0.1); IPv6 works too: `::1`, `::` |
+| `--open` | (`dev`) open the browser once the server is up |
+| `--no-hotkeys` | (`dev`) don't read commands from the terminal |
+
+In a terminal, `dev` takes one-letter commands: `o` and Enter opens the
+browser, `r` rebuilds, `q` quits and `h` lists them.
+
+## Environment
+
+| Variable | |
+|---|---|
+| `CHEZ` | the Chez Scheme binary, when it isn't on PATH as `chez`, `scheme` or `chezscheme` |
+| `PORT`, `HOST` | defaults for `--port` and `--host` |

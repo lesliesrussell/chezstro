@@ -4,6 +4,8 @@ description: Where things live in a chezstro project.
 section: Start here
 order: 3
 ---
+A chezstro project is a directory with a config file and a `src/` tree:
+
 ```
 chezstro.config.ss     ((site . "https://example.com") (base . "/") (out-dir . "dist") (format . directory))
 public/                copied verbatim

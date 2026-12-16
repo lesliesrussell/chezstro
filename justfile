@@ -54,14 +54,12 @@ docs-dev *args:
 # chezstro-vcg.2
 # Build the documentation site into docs/dist
 [group('docs')]
-docs-build:
-    {{ chezstro }} build {{ docs }}
+docs-build: (build docs)
 
 # chezstro-vcg.2
 # Audit the documentation site: broken links, anchors, alt text
 [group('docs')]
-docs-check:
-    {{ chezstro }} check {{ docs }}
+docs-check: (check-site docs)
 
 # Run the test suite (filter by group, e.g. `just test markdown`)
 [group('verify')]

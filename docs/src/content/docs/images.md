@@ -2,8 +2,10 @@
 title: Images
 description: Resized, converted images with Image and Picture.
 section: Guides
-order: 8
+order: 7
 ---
+Put images in `src/assets/` and use `Image` or `Picture`: chezstro resizes them, converts them to modern formats and sets their size.
+
 ```scheme
 `(Picture (@ (src "dusk.jpg") (alt "Dusk over hills") (width 800) (widths (480 800 1200))))
 ```
@@ -30,3 +32,6 @@ order: 8
   no suitable tool, chezstro serves the original and prints a warning. Set
   `CHEZSTRO_IMAGE_TOOLS=none` to force that.
 - **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
+
+Without ImageMagick, JPEGs with EXIF rotation are served unresized, because
+`cwebp` and `sips` don't rotate pixels.

@@ -2,8 +2,10 @@
 title: How it works
 description: The modules behind chezstro.
 section: Reference
-order: 2
+order: 4
 ---
+chezstro is a set of Chez Scheme libraries under `lib/chezstro/`, run by `bin/chezstro`.
+
 | Module | Role |
 |---|---|
 | `lib/chezstro/html.sls` | SXML to HTML/XML serializer |
@@ -18,8 +20,9 @@ order: 2
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
-| `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment; middleware |
+| `lib/chezstro/build.sls` | the build pipeline; each page is compiled once into a procedure; middleware |
 | `lib/chezstro/actions.sls` | actions: input checking, the `_actions/` endpoint, form results |
 | `lib/chezstro/session.sls` | server-side sessions: memory and file stores |
 | `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
+| `lib/chezstro/gzip.sls` | gzip through the system zlib (FFI) |
 | `lib/chezstro/main.ss` | CLI |

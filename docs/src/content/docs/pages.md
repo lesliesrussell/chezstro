@@ -14,8 +14,12 @@ evaluated top to bottom; the **last value** is the page.
 | `src/pages/blog/[slug].ss` | `/blog/hello/`, one page per static path |
 | `src/pages/docs/[...path].ss` | any depth; `""` maps to `/docs/` |
 | `src/pages/rss.xml.ss` | `/rss.xml`, an endpoint |
-| `src/pages/post.md`, `post.mdx` | Markdown pages |
-| `src/pages/404.ss` | the not-found page |
+| `src/pages/post.md`, `post.mdx` | `/post/`, a [Markdown page](../markdown/) |
+| `src/pages/old.html` | `/old/`, copied as it is |
+| `src/pages/404.ss`, `500.ss` | `404.html` and `500.html`, the error pages |
+
+Files and directories whose names start with `_` are not routes, so helpers
+can live next to pages.
 
 ## SXML
 
@@ -69,11 +73,13 @@ Inside a page, `params` and `props` are alists (`(param 'slug)`,
 ## Pagination
 
 In a `[page]` or `[...page]` route, `(paginate items page-size)` builds the
-static paths. `(prop 'page)` then holds `data`, `current-page`, `last-page`
-and `url` (with `prev`, `next`, `first` and `last`).
+static paths. `(prop 'page)` then holds `data` (this page's items), `start`, `end`,
+`size`, `total`, `current-page`, `last-page` and `url` (with `current`,
+`prev`, `next`, `first` and `last`).
 
 ## Endpoints
 
 A page whose name has a second extension, such as `rss.xml.ss` or
-`data.json.ss`, is an endpoint: return a string, or SXML that is written as
-XML.
+`data.json.ss`, is an endpoint: return a string, a bytevector, a
+[`response`](../on-demand-rendering/), or SXML, which is written as XML (as
+HTML for `*.html.ss`).

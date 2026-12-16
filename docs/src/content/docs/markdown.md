@@ -2,8 +2,25 @@
 title: Markdown
 description: Markdown pages and what the parser supports.
 section: Guides
-order: 4
+order: 3
 ---
+A `.md` or `.mdx` file in `src/pages/` is a page. Its frontmatter
+`layout:` names a component to wrap it in:
+
+```md title="src/pages/about.md"
+---
+title: About
+layout: Base
+---
+# About us
+```
+
+The layout receives every frontmatter field as a prop, plus `frontmatter`
+(the whole alist), `headings` and `url`, and the rendered Markdown as its
+children. Without a layout the page is a bare HTML document.
+
+## Syntax
+
 CommonMark-style:
 - **Headings:** ATX (`#`) and setext (underlined with `===` / `---`). Headings
   get unique ids, and layouts receive them as `headings`.

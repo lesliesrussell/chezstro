@@ -2,7 +2,7 @@
 title: Content collections
 description: Typed collections of Markdown entries.
 section: Guides
-order: 6
+order: 5
 ---
 A collection is a directory under `src/content/<name>/` holding Markdown
 (`.md`, `.mdx`) files with frontmatter, or `.ss` files that each hold one
@@ -11,7 +11,7 @@ alist.
 ## Schemas
 
 Schemas in `src/content/config.ss` check every entry's fields and fill in
-defaults. A build fails with the file and field when content doesn't match.
+defaults. A schema is optional: a collection without one isn't checked. A build fails with the file and field when content doesn't match.
 
 ```scheme title="src/content/config.ss"
 (define-collection blog
@@ -25,6 +25,12 @@ defaults. A build fails with the file and field when content doesn't match.
 A field is `(name type)`, or `(name type default)` when it may be left out.
 Types: `string`, `number`, `integer`, `boolean`, `date`, `symbol`, `any`,
 `list` and `(list T)`.
+
+## Entries
+
+An entry's id is its path inside the collection without the extension
+(`fr/hello`), and its slug is the id unless the frontmatter sets `slug:`.
+Files whose names start with `_` are skipped.
 
 ## Reading entries
 
