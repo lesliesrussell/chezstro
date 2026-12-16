@@ -85,6 +85,9 @@ export default function Chart({ points }: { points: number[] }) {
 - **Svelte, Solid and `.vue` files:** they need their own compilers. Build
   them into an ES module in `src/islands/` with your framework's tooling.
 
+- **`useId`:** each React island on a page gets its own id prefix (`r0-`,
+  `r1-`, in its `prefix` attribute), used on the server and when it
+  hydrates, so two islands' `useId` ids never collide, as in Astro.
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,
   `chezstro dev` uses `development`. What components log goes to
