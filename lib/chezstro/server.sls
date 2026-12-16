@@ -9,6 +9,7 @@
           parse-size http-date static-cache-control  ; chezstro-r4d.4
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           browse-url  ; chezstro-r4d.7
+          css-only-change?  ; chezstro-2tg.2
           foreground-terminal? controlling-terminal?  ; chezstro-r4d.8, chezstro-e11
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
@@ -586,6 +587,15 @@
                                       (loader-watch-paths)))
                    (filter file-exists? (list config dotenv))))))
 
+;; chezstro-2tg.2: signatures differ only in .css files
+  (define (css-only-change? old new)
+    (define (index sig) (let ([h (make-hashtable string-hash string=?)]) (for-each (lambda (e) (hashtable-set! h (car e) (cdr e))) sig) h))
+    (let* ([ho (index old)] [hn (index new)]
+           [differs (lambda (h) (lambda (e) (not (equal? (hashtable-ref h (car e) #f) (cdr e)))))]
+           [changed (append (filter (differs hn) old) (filter (differs ho) new))])
+      (and (pair? changed)
+           (for-all (lambda (e) (string-suffix? ".css" (string-downcase (car e)))) changed))))
+
   (define (error-page message)
     (sxml->html
       `(html (head (meta (@ (charset "utf-8"))) (title "Build error · chezstro")
@@ -1126,10 +1136,15 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
     (set! serialize-renders? #t)   ; chezstro-pfu.7.1
     (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
-          [project #f])   ; chezstro-px0
+          [project #f]   ; chezstro-px0
+          [full-id 0])   ; chezstro-2tg.2: the last rebuild pages must reload for
       (define (rebuild!)
         (set! build-id (+ build-id 1))
-        (set! signature (watch-signature root))
+        ;; chezstro-2tg.2: only .css files changed, and the build was and is fine
+        (let ([old signature] [ok-before (not last-error)])
+          (set! signature (watch-signature root))
+          (unless (and old ok-before (css-only-change? old signature))
+            (set! full-id build-id)))
         (guard (c [#t (set! last-error (condition->string c))
                       (log-line (current-output-port) "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
           (let* ([r (build-site root #t)]
@@ -1153,7 +1168,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (cond
               [(string-prefix? "/__chezstro/build-id" raw-path)
                (maybe-rebuild!)
-               (respond client 200 "text/plain" (number->string build-id) #f)]
+               (respond client 200 "text/plain"
+                        ;; chezstro-2tg.2: a failed build reloads to show its error
+                        (format "~a ~a" build-id (if last-error build-id full-id)) #f)]
               ;; chezstro-x8u
               [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)

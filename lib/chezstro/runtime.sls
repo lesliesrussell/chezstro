@@ -64,15 +64,46 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
 ")
 
   ;; Dev-only: poll the dev server for a new build id and reload.
-  (define livereload-js "// chezstro dev live reload
+  ;; chezstro-2tg.2: CSS-only changes swap stylesheets instead of reloading
+  (define livereload-js
+    "// chezstro dev live reload; a change to CSS only swaps the stylesheets
 (() => {
-  let current = null;
+  let current = null;   // \"<build> <last full build>\"
+  let swapping = Promise.resolve();
+  async function hotCss(n) {
+    const res = await fetch(location.href, { cache: 'no-store', headers: { 'x-chezstro-hmr': '1' } });
+    if (!res.ok) throw new Error('status ' + res.status);
+    const fresh = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const pick = (doc) => [...doc.head.querySelectorAll('link[rel~=stylesheet], style')];
+    const old = pick(document);
+    const loads = pick(fresh).map((el) => {
+      const node = document.importNode(el, true);
+      if (node.tagName === 'LINK') {
+        const u = new URL(node.getAttribute('href'), location.href);
+        if (u.origin === location.origin) { u.searchParams.set('chz', n); node.href = u.href; }
+        document.head.appendChild(node);
+        return new Promise((ok) => { node.onload = node.onerror = ok; setTimeout(ok, 2000); });
+      }
+      document.head.appendChild(node);
+      return null;
+    });
+    // the old sheets go once the new ones loaded, so nothing flashes unstyled
+    await Promise.all(loads.filter(Boolean));
+    old.forEach((el) => el.remove());
+  }
   async function poll() {
     try {
       const res = await fetch('/__chezstro/build-id', { cache: 'no-store' });
       const id = await res.text();
       if (current === null) current = id;
-      else if (id !== current) return location.reload();
+      else if (id !== current) {
+        const [n, full] = id.split(' ');
+        const was = current.split(' ')[1];
+        current = id;
+        if (full === undefined || full !== was) return location.reload();
+        swapping = swapping.then(() => hotCss(n)).catch(() => location.reload());
+        console.debug('[chezstro] CSS updated');
+      }
     } catch (_) { /* server restarting */ }
     setTimeout(poll, 700);
   }
