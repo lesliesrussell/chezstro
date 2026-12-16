@@ -1484,12 +1484,22 @@
           ;; each prints the key it used for a token
           (write-file-string script
             (format "(import (chezscheme) (chezstro context) (chezstro server-islands) (chezstro sodium))
-                     (parameterize ([current-root ~s]) (server-island-token \"X\" '()) (display (call-with-input-file (islands-key-file ~s) get-line)))" root root))
+                     (parameterize ([current-root ~s]) (display (server-island-token \"X\" '((n . 1)))))" root))
           (let* ([start (lambda () (let-values ([(to from err pid) (open-process-ports (format "chez -q --libdirs lib --script ~a" script) (buffer-mode block) (native-transcoder))]) from))]
                  [a (start)] [b (start)]   ; both running before either is read
                  [ra (get-string-all a)] [rb (get-string-all b)])
-            (list (string? ra) (equal? ra rb) (equal? ra (string-trim (read-file-string (islands-key-file root)))))))
+            ;; built-page tokens are repeatable: equal only when both used one key
+            (close-port a) (close-port b)
+            (list (> (string-length ra) 10) (equal? ra rb) (equal? (parameterize ([current-root root]) (server-island-props "X" ra)) '((n . 1))))))
         '(#t #t #t))
+  (test "chezstro check's build leaves the key id alone"
+        (let ([root (si-site "si-checkid" island-page)])
+          (build-site root)
+          (let ([id (read-file-string (islands-key-id-file root))])
+            (write-file-string (path-join root "src" "pages" "index.ss") "\"no islands now\"")
+            (parameterize ([build-out-dir-override (path-join root "check-out")]) (build-site root))
+            (equal? id (read-file-string (islands-key-id-file root)))))
+        #t)
   (test-error "a page component shadowing src/components"
         (build-site (si-site "si-shadow" "(define-component (Greeting user) `(p \"local\"))\n`(server-island (@ (component \"Greeting\") (props ((user . \"x\")))))"))
         "Greeting is defined in the page")

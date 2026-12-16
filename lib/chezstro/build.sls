@@ -1176,9 +1176,11 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))
                ;; chezstro-2tg.9: which key the pages' islands need
-               (if (server-islands-used)
-                   (write-islands-key-id! root)
-                   (let ([id (islands-key-id-file root)]) (when (file-exists? id) (delete-file id))))
+               ;; not for `chezstro check`, whose build isn't the one served
+               (unless (build-out-dir-override)
+                 (if (server-islands-used)
+                     (write-islands-key-id! root)
+                     (let ([id (islands-key-id-file root)]) (when (file-exists? id) (delete-file id)))))
                ;; chezstro-pfu.5: a secret must not end up in a file anyone can download
                (check-secret-leaks! out-dir (env-secret-values (current-env)))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server

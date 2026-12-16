@@ -34,7 +34,7 @@
           (let ([f (path-join root ".env")])
             (and (file-exists? f)
                  ;; chezstro-2tg.9: parsed again only when the file changes
-                 (let* ([stamp (cons f (time-second (file-modification-time f)))]
+                 (let* ([stamp (let ([t (file-modification-time f)]) (list f (time-second t) (time-nanosecond t) (bytevector-length (read-file-bytes f))))]
                         [hit (with-mutex key-lock (and dotenv-cache (equal? (car dotenv-cache) stamp) dotenv-cache))]
                         [v (if hit
                                (cdr hit)
@@ -77,29 +77,51 @@
                     (hashtable-set! keys root k)
                     k)))))))
 
-  ;; chezstro-2tg.9: the key file is created exclusively, so of two processes
-  ;; making it at once one wins and the other reads the winner's key.
-  ;; -> the new key, or #f when another process made the file first
+  ;; chezstro-2tg.9: one process makes the key. A lock directory decides
+  ;; which (mkdir is atomic and fails when it exists); the key is written
+  ;; inside it, mode 0700, so no other user can open the file at any point,
+  ;; then renamed into place whole.
+  ;; -> the new key, or #f when another process is making it or made it
   (define (create-key-file f)
     (mkdir-p (path-parent f))
-    (let ([port (guard (c [#t #f]) (open-file-output-port f (file-options) (buffer-mode block) (native-transcoder)))])
-      (and port
-           (let ([k (random-bytes aead-key-bytes)])
-             ;; private before the key goes in
-             (chmod f #o600)
-             (put-string port (string-append (base64url-encode k) "\n"))
-             (close-port port)
-             k))))
+    (let ([lock (string-append f ".lock")])
+      (and (guard (c [#t (if (file-directory? lock) #f (raise c))])   ; lost the race, or a real error
+             (mkdir lock #o700)
+             #t)
+           (let ([tmp (path-join lock "key")])
+             (dynamic-wind
+               void
+               (lambda ()
+                 (and (not (file-exists? f))
+                      (let ([k (random-bytes aead-key-bytes)])
+                        (write-file-string tmp (string-append (base64url-encode k) "\n"))
+                        (chmod tmp #o600)
+                        (rename-file tmp f)
+                        k)))
+               (lambda ()
+                 (when (file-exists? tmp) (delete-file tmp))
+                 (delete-directory lock)))))))
 
-  ;; A file just being written by another process may still be empty or
-  ;; short: wait for it, for up to two seconds.
+  ;; The file appears whole (a rename), so one that exists but doesn't hold
+  ;; a key is damaged. Wait only while another process is making it.
   (define (read-key-file f)
-    (let loop ([tries 0])
-      (let ([k (let ([t (read-file-string f)]) (and (string? t) (base64url-decode (string-trim t))))])
+    (let ([lock (string-append f ".lock")])
+      (let loop ([tries 0])
         (cond
-          [(and k (= (bytevector-length k) aead-key-bytes)) k]
-          [(< tries 40) (sleep (make-time 'time-duration 50000000 0)) (loop (+ tries 1))]
-          [else (error 'server-island (format "~a is damaged: delete it to make a new key (pages built with the old one must be rebuilt)" f))]))))
+          [(file-exists? f)
+           (or (decode-key (read-file-string f))
+               (error 'server-island (format "~a is damaged: delete it to make a new key (pages built with the old one must be rebuilt)" f)))]
+          [(and (file-directory? lock) (< tries 40))
+           (sleep (make-time 'time-duration 50000000 0))
+           (loop (+ tries 1))]
+          [(file-directory? lock)
+           (error 'server-island (format "~a is being made by another process, or one that stopped: delete ~a if none is running" f lock))]
+          [else (or (create-key-file f) (loop tries))]))))
+
+  ;; text -> 32-byte key, or #f
+  (define (decode-key t)
+    (let ([k (and (string? t) (base64url-decode (string-trim t)))])
+      (and k (= (bytevector-length k) aead-key-bytes) k)))
 
   ;; chezstro-2tg.9: a non-secret fingerprint of the key the pages were built
   ;; with, so a server started with another key can say so
@@ -114,12 +136,15 @@
       (and (file-exists? f) (sodium-available?)
            (let* ([want (string-trim (read-file-string f))]
                   [env (islands-env-key root)]
-                  [k (cond [env (base64url-decode (string-trim env))]
-                           [(file-exists? (islands-key-file root)) (base64url-decode (string-trim (read-file-string (islands-key-file root))))]
+                  [file? (file-exists? (islands-key-file root))]
+                  [k (cond [env (decode-key env)]
+                           [file? (decode-key (read-file-string (islands-key-file root)))]
                            [else #f])])
              (cond
+               [(and env (not k)) "CHEZSTRO_ISLANDS_KEY isn't a 32-byte key in base64, so server islands won't load"]
+               [(and file? (not k)) (format "~a is damaged, so server islands won't load: delete it and rebuild" (islands-key-file root))]
                [(not k) "the pages were built with a server islands key, but this server has none: set CHEZSTRO_ISLANDS_KEY to the build's key"]
-               [(not (and (= (bytevector-length k) aead-key-bytes) (string=? (key-id k) want)))
+               [(not (string=? (key-id k) want))
                 "this server's islands key isn't the one the pages were built with, so their server islands will show only their fallbacks: set CHEZSTRO_ISLANDS_KEY to the build's key, or rebuild"]
                [else #f])))))
 
