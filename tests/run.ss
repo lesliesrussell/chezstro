@@ -1825,12 +1825,14 @@
                ".a{font-family:x\\;}.b{color:red}"
                ".x\\} .y, .w\\: .z, .e\\, .f {}"
                ".u\\31  .v {}"
-               ".p/**/:hover, .q/* c */.r, a /* c */ b {}"))
+               ".p/**/:hover, .q/* c */.r, a /* c */ b {}"
+               "@media screen and/**/(min-width: 1px){}"))
         '(".b\\:c-\\[\\'\\'\\]::before{x:''}.t::after{content:'a  b'}"
           ".a{font-family:x\\;}.b{color:red}"
           ".x\\} .y,.w\\: .z,.e\\, .f{}"
           ".u\\31  .v{}"
-          ".p:hover,.q.r,a b{}"))
+          ".p:hover,.q.r,a b{}"
+          "@media screen and/**/(min-width:1px){}"))
   (test "a build minifies scoped styles and stylesheets"
         (styled "min-on" #f)
         '(#t "a{color :blue}"))

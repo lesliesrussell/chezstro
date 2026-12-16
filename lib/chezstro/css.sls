@@ -46,7 +46,7 @@
                      (not (memv last '(#\{ #\} #\; #\, #\: #\!)))
                      (not (memv c '(#\{ #\} #\; #\, #\!))))
             (put #\space))
-          (when (and gap (not pending) last (word-char? last) (word-char? c))
+          (when (and gap (not pending) last (word-char? last) (or (word-char? c) (char=? c #\()))   ; not a function
             (put-string out "/**/"))
           (set! pending #f)
           (set! gap #f)
