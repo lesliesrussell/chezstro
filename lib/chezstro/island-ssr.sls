@@ -116,12 +116,18 @@ async function island(req) {
 // imports bundled) with esbuild. Islands keep npm packages as imports, for
 // the import map; scripts bundle them, as Astro does. JSX is React's
 // automatic runtime unless a tsconfig.json or jsconfig.json sets its own.
+// which JSX options a tsconfig.json or jsconfig.json sets: esbuild reads
+// those itself, and gets the others from chezstro
 function ownJsx(root) {
+  const own = { jsx: false, jsxImportSource: false };
   for (const n of ['tsconfig.json', 'jsconfig.json']) {
     const f = join(root, n);
-    if (existsSync(f) && /\"jsx(ImportSource)?\"\\s*:/.test(readFileSync(f, 'utf8'))) return true;
+    if (!existsSync(f)) continue;
+    const text = readFileSync(f, 'utf8');
+    if (/\"jsx\"\\s*:/.test(text)) own.jsx = true;
+    if (/\"jsxImportSource\"\\s*:/.test(text)) own.jsxImportSource = true;
   }
-  return false;
+  return own;
 }
 async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
   const m = await load('esbuild');
@@ -132,7 +138,9 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production') },
   };
   if (!bundlePackages) opts.packages = 'external';
-  if (!ownJsx(root)) { opts.jsx = 'automatic'; opts.jsxImportSource = jsxImportSource || 'react'; }
+  const own = ownJsx(root);
+  if (!own.jsx) opts.jsx = 'automatic';
+  if (!own.jsxImportSource) opts.jsxImportSource = jsxImportSource || 'react';
   try {
     const r = await esbuild.build(opts);
     return { js: r.outputFiles[0].text };
@@ -145,10 +153,19 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
   }
 }
 // chezstro-ui2.3: plain JavaScript minified as it is, imports and all
-async function minifyJs({ code }) {
+async function minifyJs({ code, file }) {
   const m = await load('esbuild');
   const esbuild = m.default ?? m;
-  return { js: (await esbuild.transform(code, { minify: true, loader: 'js', charset: 'utf8' })).code };
+  try {
+    return { js: (await esbuild.transform(code, { minify: true, loader: 'js', charset: 'utf8', sourcefile: file })).code };
+  } catch (e) {
+    // file:line:col: message, as for a build
+    if (e && Array.isArray(e.errors) && e.errors.length) {
+      throw { message: e.errors.slice(0, 5).map((x) => (x.location
+        ? `${x.location.file}:${x.location.line}:${x.location.column + 1}: ` : '') + x.text).join('\\n') };
+    }
+    throw e;
+  }
 }
 // a missing package by name; otherwise the message and the top of the stack
 function explain(e) {

@@ -72,7 +72,7 @@ $('#party').addEventListener('click', () => confetti());
 - **Bundling:** a `.ts`, `.mts`, `.tsx` or `.jsx` file, or JavaScript that
   imports anything, is bundled with esbuild (`npm install esbuild`), npm
   packages included, into `_assets/js/main.<hash>.js`. JavaScript with no
-  imports is copied as written, without Node.
+  imports needs no Node: it's only minified, when the project has esbuild.
 - **Running:** module scripts are deferred, and a script runs once per page
   however many components name it. Other attributes pass through:
   `(Script (@ (src "late.ts") (async #t)))`.
@@ -80,12 +80,13 @@ $('#party').addEventListener('click', () => confetti());
   as a script of its own. Keep modules that scripts only import in another
   folder (`src/lib/`), or name them with `_`.
 - **JSX and types:** JSX follows the [islands' setting](../framework-islands/#typescript-and-jsx),
-  and types aren't checked.
+  and types aren't checked. A script can't import CSS: link it with
+  `Stylesheet`.
 - **URL only:** `(script-url "main.ts")` gives the URL.
 
 ## Node and what runs where
 
-Plain CSS is copied as written and needs nothing else. Sass, a PostCSS config
+Plain CSS needs nothing else: chezstro minifies it itself. Sass, a PostCSS config
 or a Tailwind import run the sheet through Node.js with your project's own
 npm packages: the same Node process that renders
 [framework islands](../framework-islands/). A missing package is named in the

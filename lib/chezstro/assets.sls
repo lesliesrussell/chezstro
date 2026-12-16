@@ -7,13 +7,13 @@
 ;;
 ;; links src/styles/global.css and src/scripts/main.ts as content-hashed
 ;; files in _assets/css/ and _assets/js/.
-;; - Stylesheets: plain CSS is copied as written. Sass (.scss, .sass), a
+;; - Stylesheets: plain CSS is only minified. Sass (.scss, .sass), a
 ;;   postcss.config in the project, or `@import "tailwindcss"` run it
 ;;   through Node (the process that renders framework islands), with the
 ;;   project's own npm packages.
 ;; - Scripts (chezstro-ui2.2): TypeScript, JSX, or JavaScript that imports
 ;;   anything is bundled with esbuild, npm packages included; JavaScript
-;;   without imports is copied as written.
+;;   without imports is only minified (when esbuild is there).
 ;; Every file of a kind (but _partials and hidden files) is processed in each
 ;; build and listed in .chezstro-cache/<kind>.ss, so pages rendered per
 ;; request link the build's files without processing them again.
@@ -126,26 +126,62 @@
   ;; chezstro-ui2.2
 
   (define (script-file? rel) (ends-with? rel '(".js" ".mjs" ".ts" ".mts" ".tsx" ".jsx")))
-  (define (identifier-char? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\$ #\.))))
-  ;; A word in js, not inside a longer name, followed by one of next.
-  (define (keyword? js word next)
-    (let ([n (string-length js)] [m (string-length word)])
-      (let loop ([from 0])
-        (let ([i (string-contains js word from)])
-          (and i
-               (or (and (or (= i 0) (not (identifier-char? (string-ref js (- i 1)))))
-                        (let skip ([j (+ i m)])
-                          (and (< j n)
-                               (let ([c (string-ref js j)])
-                                 (if (char-whitespace? c) (skip (+ j 1)) (memv c next))))))
-                   (loop (+ i 1))))))))
+  (define (identifier-char? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\$))))
+  ;; js with comments gone and every string and template emptied ("" stays,
+  ;; so `import "x"` still reads as an import)
+  (define (js-code-only js)
+    (let ([n (string-length js)])
+      (let-values ([(out get) (open-string-output-port)])
+        (let loop ([i 0])
+          (cond
+            [(>= i n) (get)]
+            [(and (char=? (string-ref js i) #\/) (< (+ i 1) n) (char=? (string-ref js (+ i 1)) #\/))
+             (let ([e (string-contains js "\n" i)]) (put-char out #\space) (loop (if e e n)))]
+            [(and (char=? (string-ref js i) #\/) (< (+ i 1) n) (char=? (string-ref js (+ i 1)) #\*))
+             (let ([e (string-contains js "*/" (+ i 2))]) (put-char out #\space) (loop (if e (+ e 2) n)))]
+            [(memv (string-ref js i) '(#\" #\' #\`))
+             (let ([q (string-ref js i)])
+               (put-char out q) (put-char out q)
+               (let str ([k (+ i 1)])
+                 (cond [(>= k n) (loop n)]
+                       [(char=? (string-ref js k) #\\) (str (+ k 2))]
+                       [(char=? (string-ref js k) q) (loop (+ k 1))]
+                       [else (str (+ k 1))])))]
+            [else (put-char out (string-ref js i)) (loop (+ i 1))])))))
+  ;; Positions of word in code as a whole word. -> list of indexes past it
+  (define (word-ends code word)
+    (let ([n (string-length code)] [m (string-length word)])
+      (let loop ([from 0] [acc '()])
+        (let ([i (string-contains code word from)])
+          (if (not i)
+              (reverse acc)
+              (loop (+ i 1)
+                    (if (and (or (= i 0) (not (or (identifier-char? (string-ref code (- i 1))) (char=? (string-ref code (- i 1)) #\.))))
+                             (or (= (+ i m) n) (not (identifier-char? (string-ref code (+ i m))))))
+                        (cons (+ i m) acc)
+                        acc)))))))
+  (define (skip-ws code i) (if (and (< i (string-length code)) (char-whitespace? (string-ref code i))) (skip-ws code (+ i 1)) i))
   ;; TypeScript and JSX always need esbuild; JavaScript only to bundle its
-  ;; imports (import x from, import(...), export ... from)
+  ;; imports: import x from, import {..}, import "x", import(...), and
+  ;; export * from, export {..} from
   (define (script-needs-node? rel js)
     (and (or (not (ends-with? rel '(".js" ".mjs")))
-             (keyword? js "import" '(#\{ #\* #\" #\' #\( #\` #\a #\b #\c #\d #\e #\f #\g #\h #\i #\j #\k #\l #\m
-                                     #\n #\o #\p #\q #\r #\s #\t #\u #\v #\w #\x #\y #\z #\A #\B #\C #\D #\E #\F #\G
-                                     #\H #\I #\J #\K #\L #\M #\N #\O #\P #\Q #\R #\S #\T #\U #\V #\W #\X #\Y #\Z #\_ #\$)))
+             (let* ([code (js-code-only js)] [n (string-length code)])
+               (or (exists (lambda (e)
+                             (let ([j (skip-ws code e)])
+                               (and (< j n) (let ([c (string-ref code j)])
+                                              (or (memv c '(#\{ #\* #\" #\' #\( #\`)) (identifier-char? c))))))
+                           (word-ends code "import"))
+                   (exists (lambda (e)
+                             (let ([j (skip-ws code e)])
+                               (and (< j n)
+                                    (case (string-ref code j)
+                                      [(#\*) #t]
+                                      [(#\{) (let ([close (string-contains code "}" j)])
+                                               (and close (let ([k (skip-ws code (+ close 1))])
+                                                            (and (<= (+ k 4) n) (string=? (substring code k (+ k 4)) "from")))))]
+                                      [else #f]))))
+                           (word-ends code "export")))))
          #t))
 
   (define scripts
@@ -195,7 +231,7 @@
                                                                      (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-))))
                                                                 c #\-))
                                                  (string->list (path-root base))))])
-                     (if (string=? s "") (kind-dir k) s))]
+                     (if (string=? s "") (if (eq? k styles) "style" "script") s))]
              [name (string-append (kind-out-dir k) "/" stem "." (short-hash text) (kind-ext k))]
              [out (current-out-dir)])
         (when out
@@ -225,12 +261,13 @@
       (when (or (null? segs) (member ".." segs))
         (fail (kind-who k) "src must name a file in src/~a/, as (src ~s)" (kind-dir k) (if (eq? k styles) "global.css" "main.ts")))
       (unless ((kind-own? k) rel)
-        (if (if (eq? k styles) (stylesheet? rel) (script-file? rel))
+        (if (and (if (eq? k styles) (stylesheet? rel) (script-file? rel))
+                 (not (ends-with? rel '(".d.ts" ".d.mts"))))
             (fail (kind-who k) "~a is a partial or a hidden file: use it from another ~a" rel
                   (if (eq? k styles) "sheet (@use, @import)" "script (import)"))
             (fail (kind-who k) "~a: ~a" rel
                   (if (eq? k styles) "a stylesheet is a .css, .scss or .sass file"
-                      "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file"))))
+                      "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file (not a .d.ts)"))))
       rel))
 
   ;; -> URL of the processed file

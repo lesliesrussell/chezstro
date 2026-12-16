@@ -42,6 +42,7 @@ order: 1
 | `minify` | `#t` | in builds (never in `dev`): stylesheets and scoped styles lose whitespace and comments; compiled islands and bundled scripts are minified by esbuild, and so is plain JavaScript when the project has esbuild installed. `#f` keeps everything as written |
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
+| `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |
 
 ## Server
 
