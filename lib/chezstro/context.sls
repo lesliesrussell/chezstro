@@ -4,6 +4,7 @@
 (library (chezstro context)
   (export current-root current-config current-dev? current-page current-out-dir current-route
           config-ref src-path page-islands note-island!
+          minify-output?   ; chezstro-ui2.3
           page-styles make-style-collector note-style! collected-styles
           make-page-info page-info? page-info-file page-info-url page-info-params page-info-props
           current-locals make-locals local-ref local-set! locals)   ; chezstro-pfu.1
@@ -55,6 +56,9 @@
       [(key default) (alist-ref (current-config) key default)]))
 
   (define (src-path . parts) (apply path-join (current-root) "src" parts))
+  ;; chezstro-ui2.3: CSS and compiled JS are minified in builds (not dev),
+  ;; unless (minify . #f)
+  (define (minify-output?) (and (not (current-dev?)) (config-ref 'minify #t) #t))
   ;; chezstro-pfu.1
   ;; Per-request (per-page, in a build) values that middleware hands to
   ;; pages, layouts and components, like Astro.locals.

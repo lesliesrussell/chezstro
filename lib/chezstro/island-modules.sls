@@ -59,7 +59,8 @@
                          (string-append "\"op\":\"js\",\"file\":" (json->string (absolute src))
                                         ",\"root\":" (json->string (absolute (current-root)))
                                         ",\"bundlePackages\":false"
-                                        ",\"jsxImportSource\":" (json->string (jsx-import-source))))]
+                                        ",\"jsxImportSource\":" (json->string (jsx-import-source))
+                                        ",\"minify\":" (if (minify-output?) "true" "false")))]   ; chezstro-ui2.3
            [out (assq 'js r)] [err (assq 'error r)])
       (cond
         [(and out (string? (cdr out))) (cdr out)]

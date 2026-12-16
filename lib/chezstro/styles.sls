@@ -15,6 +15,7 @@
   (export expand-stylesheet stylesheet-url reset-stylesheets! prepare-stylesheets!
           stylesheet-manifest-file stylesheet-sources needs-node?)
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
+          (only (chezstro css) minify-css)   ; chezstro-ui2.3
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
 
@@ -87,7 +88,7 @@
               (if (file-regular? (path-join (current-root) "public" rel))
                   (format " (public/~a is served as written: link it with (link (@ (rel \"stylesheet\") (href \"/~a\"))))" rel rel)
                   "")))
-      (let* ([css (process-sheet rel file)]
+      (let* ([css (let ([c (process-sheet rel file)]) (if (minify-output?) (minify-css c) c))]   ; chezstro-ui2.3
              [base (let ([segs (path-split-segments rel)]) (list-ref segs (- (length segs) 1)))]
              [stem (path-root base)]
              [name (string-append "css/" stem "." (short-hash css) ".css")]

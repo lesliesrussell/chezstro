@@ -1533,7 +1533,7 @@
                        "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
                        "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"[^\"]*\\/\\([^\"/]*\\)\".*/\\1/')\n"
                        "  case \"$f\" in bad.scss) printf '\\001chz {\"id\":%s,\"error\":\"Error: Undefined variable.\"}\\n' \"$id\";;\n"
-                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
+                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*!node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
       (chmod css-node #o755)
       (putenv "CHEZSTRO_NODE" css-node)
       #t))
@@ -1557,7 +1557,7 @@
         (linked (site "css-sass" '(("src/styles/s.scss" . "$a: 1px; p{margin:$a}"))
                       "`(html (head (Stylesheet (@ (src \"s.scss\")))) (body))")
                 "s")
-        "/*node:s.scss*/")
+        "/*!node:s.scss*/")
   (test "which sheets need Node"
         (let ([root (make-project "css-needs" '(("src/styles/a.css" . "")))])
           (list (needs-node? root "a.css" "a{}")
@@ -1669,6 +1669,42 @@
               (site "im-none" '() "`(p (island (@ (component \"Nope\") (client \"load\"))))")
               "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
   (putenv "CHEZSTRO_NODE" ""))
+
+;; chezstro-ui2.3
+(group "minify"
+  (define (styled name config)
+    (let ([root (make-project name `(("src/components/C.ss" . "(define-component (C) `(p (style \"p { color : red ; }\") \"x\"))")
+                                     ("src/styles/g.css" . "a {\n  color : blue ;\n}\n")
+                                     ("src/pages/index.ss" . "`(html (head (Stylesheet (@ (src \"g.css\")))) (body (C)))")
+                                     ,@(if config (list (cons "chezstro.config.ss" config)) '())))])
+      (build-site root)
+      (let* ([html (read-file-string (path-join root "dist/index.html"))]
+             [i (string-contains html "/_assets/css/")]
+             [sheet (read-file-string (path-join root "dist" (substring html (+ i 1) (string-contains html "\"" i))))])
+        (list (and (string-contains html "{color :red}") #t) sheet))))
+  (test "whitespace and comments go; strings, url() and notices stay"
+        (map minify-css
+             '("a :hover , b > c {\n  color : red ;\n  margin: calc(1px + 2px) !important ;\n}\n"
+               "/* x */ a{b:c} /*! keep */ @media (min-width: 600px) { a { x: \"  s ; } \" } }"
+               "a { background: url( a.png ) no-repeat; content: 'it\\'s' }"
+               "a{x:y;}b{}  c{--v: 1 2}"
+               "div/**/p{}"
+               "a{x:1;;}"))
+        '("a :hover,b > c{color :red;margin:calc(1px + 2px)!important}"
+          "a{b:c}/*! keep */ @media (min-width:600px){a{x:\"  s ; } \"}}"
+          "a{background:url( a.png ) no-repeat;content:'it\\'s'}"
+          "a{x:y}b{}c{--v:1 2}"
+          "div p{}"
+          "a{x:1;}"))
+  (test "a build minifies scoped styles and stylesheets"
+        (styled "min-on" #f)
+        '(#t "a{color :blue}"))
+  (test "(minify . #f) keeps them as written"
+        (styled "min-off" "((minify . #f))")
+        '(#f "a {\n  color : blue ;\n}\n"))
+  (test "dev doesn't minify"
+        (parameterize ([current-dev? #t]) (minify-output?))
+        #f))
 
 ;; chezstro-2tg.5
 (group "fonts"

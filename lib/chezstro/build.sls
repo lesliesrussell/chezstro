@@ -36,6 +36,7 @@
           (only (chezstro island-ssr) reset-island-ssr!)   ; chezstro-2tg.1
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro deploy)  ; chezstro-r4d.5
+          (only (chezstro css) minify-css)  ; chezstro-ui2.3
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
@@ -186,7 +187,7 @@
                      (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]
                             [css (collected-styles styles)]
                             [out (string-append
-                                   (if (null? css) "" (string-append "<style>" (escape-style-close (string-join css "\n")) "</style>"))
+                                   (if (null? css) "" (string-append "<style>" (style-text css) "</style>"))   ; chezstro-ui2.3
                                    (if (> (hashtable-size islands) 0)
                                        (format "<script type=\"module\" src=\"~a\"></script>"
                                                (path-join (config-ref 'base "/") "_chezstro/islands.js"))
@@ -841,6 +842,11 @@ export const actions = new Proxy({}, {
           (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
                          dev-toolbar-js "</script>"))))
 
+  ;; chezstro-ui2.3: a page's <style> text, minified in builds
+  (define (style-text css)
+    (let ([s (string-join css "\n")])
+      (escape-style-close (if (minify-output?) (minify-css s) s))))
+
   (define (finish-html html islands? styles)
     (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
                      ;; chezstro-9yf: code theme only on pages with code blocks
@@ -850,7 +856,7 @@ export const actions = new Proxy({}, {
                      ;; chezstro-7ua: hoisted component styles
                      (inject-before-head-close
                        html
-                       (string-append "<style>" (escape-style-close (string-join styles "\n")) "</style>")))]
+                       (string-append "<style>" (style-text styles) "</style>")))]   ; chezstro-ui2.3
            [html (if islands?
                      (inject-before-head-close
                        html
