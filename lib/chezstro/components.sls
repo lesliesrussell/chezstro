@@ -24,7 +24,8 @@
   (export define-component register-component! lookup-component reset-components!
           component-names expand-sxml prop-ref with-component-scope
           component-registry)   ; chezstro-pfu.7.1
-  (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css))
+  (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
+          (chezstro server-islands))   ; chezstro-pfu.4
 
   ;; chezstro-pfu.7.1
   ;; The registry is per thread: a build fills one, its project keeps it,
@@ -240,6 +241,20 @@
              [ssr (list (call-component name ssr `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) island-props)))))]
              [else '()]))))
 
+;; chezstro-pfu.4
+  ;; (server-island (@ (component "Name") (props alist)) fallback ...)
+  (define (expand-server-island node)
+    (let* ([props (attrs->props (sxml-attrs node))]
+           [name (let ([c (prop-ref props 'component)]) (if (symbol? c) (symbol->string c) c))]
+           [island-props (prop-ref props 'props '())])
+      (unless (valid-island-name? name)
+        (error 'server-island "server-island needs (component \"Name\"): letters, digits, - and _" node))
+      (unless (lookup-component (string->symbol name))
+        (error 'server-island (format "no component ~a: a server island renders a component from src/components/" name)))
+      (unless (and (list? island-props) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) island-props))
+        (error 'server-island (format "~a: props must be an alist like ((user . \"ada\"))" name)))
+      (server-island-placeholder name island-props (expand-children (sxml-children node)))))
+
   (define (expand-sxml node)
     (cond
       [(sxml-element? node)
@@ -247,6 +262,7 @@
          [(*raw* *comment* *doctype*) node]
          [(slot) (let ([r (expand-slot node)]) r)]
          [(island) (expand-island node)]
+         [(server-island) (expand-server-island node)]   ; chezstro-pfu.4
          [else
           (let ([proc (lookup-component (car node))])
             (if proc

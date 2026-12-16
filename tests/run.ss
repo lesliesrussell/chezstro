@@ -9,7 +9,8 @@
         (chezstro actions)  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
         (chezstro gzip)  ; chezstro-pfu.7.3
         (chezstro env)  ; chezstro-pfu.5
-        (only (chezstro content) fetch-text))  ; chezstro-pfu.6
+        (only (chezstro content) fetch-text)  ; chezstro-pfu.6
+        (chezstro sodium) (chezstro server-islands))  ; chezstro-pfu.4
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1358,6 +1359,91 @@
         '(("POST /a HTTP/1.1" "hi") #f))
   (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
         '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
+
+;; chezstro-pfu.4
+(group "server islands"
+  (define greeting
+    "(define-component (Greeting user) `(p (@ (class \"hi\")) \"Hello \" ,user \", theme=\" ,(or (request-cookie \"theme\") \"none\") (style \"p.hi { color: red }\")))
+     (define-component (Other) `(p \"other\"))")
+  (define (si-site name page)
+    (make-project name `(("chezstro.config.ss" . "()") ("src/components/Greeting.ss" . ,greeting) ("src/pages/index.ss" . ,page))))
+  (define island-page "`(html (body (server-island (@ (component \"Greeting\") (props ((user . \"ada-secret\")))) (p \"Loading\"))))")
+  ;; the island's URL in the built page
+  (define (island-src root)
+    (let* ([html (read-file-string (path-join root "dist" "index.html"))]
+           [i (+ (string-contains html "data-src=\"") 10)])
+      (substring html i (string-index-from html #\" i))))
+  (define (fetch-island root raw . cookie)
+    (let* ([p (open-project root #f)]
+           [q (string-index raw #\?)]
+           [path (if q (substring raw 0 q) raw)]
+           [name (substring path (+ 1 (string-last-index path #\/)) (string-length path))])
+      (let ([res (render-server-island p name (make-request "GET" path raw (if (pair? cookie) `(("cookie" . ,(car cookie))) '()) (make-bytevector 0)))])
+        (list (response-status res) (response-body res)))))
+  (define (string-last-index s c)
+    (let loop ([i (- (string-length s) 1)]) (cond [(< i 0) #f] [(char=? (string-ref s i) c) i] [else (loop (- i 1))])))
+  (test "sodium round trip; a changed token or another name doesn't open"
+        (let* ([k (random-bytes 32)] [t (aead-encrypt k (string->utf8 "x") (string->utf8 "A"))])
+          (list (utf8->string (aead-decrypt k t (string->utf8 "A")))
+                (aead-decrypt k t (string->utf8 "B"))
+                (let ([b (bytevector-copy t)]) (bytevector-u8-set! b 30 (bitwise-xor 1 (bytevector-u8-ref b 30))) (aead-decrypt k b (string->utf8 "A")))
+                (base64url-encode (string->utf8 "hi?>")) (base64url-decode "aGk_Pg==")))
+        '("x" #f #f "aGk_Pg" #vu8(104 105 63 62)))
+  (test "the page has a placeholder and no props in the clear; the key is private"
+        (let ([root (si-site "si-page" island-page)])
+          (build-site root)
+          (let ([html (read-file-string (path-join root "dist" "index.html"))])
+            (list (contains? html "<chez-server-island data-component=\"Greeting\"")
+                  (contains? html "<p>Loading</p>")
+                  (contains? html "ada-secret")
+                  (bitwise-and (get-mode (islands-key-file root)) #o077))))
+        '(#t #t #f 0))
+  (test "the island renders with its props, styles and the request"
+        (let ([root (si-site "si-render" island-page)])
+          (build-site root)
+          (let ([r (fetch-island root (island-src root) "theme=dark")])
+            (list (car r) (contains? (cadr r) "Hello ada-secret, theme=dark") (contains? (cadr r) "<style>"))))
+        '(200 #t #t))
+  (test "changed tokens, other components and unknown names"
+        (let* ([root (si-site "si-bad" island-page)] [_ (build-site root)] [src (island-src root)]
+               [i (- (string-length src) 4)]
+               [bad (string-append (substring src 0 i) (if (char=? (string-ref src i) #\A) "B" "A") (substring src (+ i 1) (string-length src)))])
+          (list (car (fetch-island root bad))
+                (car (fetch-island root (string-replace-all src "Greeting" "Other")))
+                (car (fetch-island root "/_server-islands/Nope?p=x"))
+                (car (fetch-island root "/_server-islands/Greeting"))))
+        '(400 400 404 400))
+  (test "CHEZSTRO_ISLANDS_KEY: tokens made with it open only with it"
+        (let ([root (si-site "si-envkey" island-page)])
+          (dynamic-wind
+            (lambda () (putenv "CHEZSTRO_ISLANDS_KEY" (base64url-encode (make-bytevector 32 7))))
+            (lambda ()
+              (build-site root)
+              (let ([ok (car (fetch-island root (island-src root)))])
+                (putenv "CHEZSTRO_ISLANDS_KEY" (base64url-encode (make-bytevector 32 8)))
+                (list ok (car (fetch-island root (island-src root))) (file-exists? (islands-key-file root)))))
+            (lambda () (putenv "CHEZSTRO_ISLANDS_KEY" ""))))
+        '(200 400 #f))
+  (test-error "a bad CHEZSTRO_ISLANDS_KEY"
+        (dynamic-wind
+          (lambda () (putenv "CHEZSTRO_ISLANDS_KEY" "short"))
+          (lambda () (build-site (si-site "si-badkey" island-page)))
+          (lambda () (putenv "CHEZSTRO_ISLANDS_KEY" "")))
+        "CHEZSTRO_ISLANDS_KEY must be 32 bytes")
+  (test "a component's own Cache-Control wins"
+        (let ([root (make-project "si-cache" `(("chezstro.config.ss" . "()")
+                                               ("src/components/C.ss" . "(define-component (C) (set-header! \"Cache-Control\" \"public, max-age=60\") `(p \"c\"))")
+                                               ("src/pages/index.ss" . "`(server-island (@ (component \"C\")))")))])
+          (build-site root)
+          (let* ([p (open-project root #f)] [raw (island-src root)] [path (substring raw 0 (string-index raw #\?))])
+            (filter (lambda (h) (string-ci=? (car h) "cache-control"))
+                    (response-headers (render-server-island p "C" (make-request "GET" path raw '() (make-bytevector 0)))))))
+        '(("Cache-Control" . "public, max-age=60")))
+  (test-error "an unknown component" (build-site (si-site "si-unknown" "`(server-island (@ (component \"Nope\")))"))
+        "no component Nope")
+  (test-error "props that aren't data"
+        (build-site (si-site "si-proc" "`(server-island (@ (component \"Greeting\") (props ((user . ,car)))))"))
+        "props must be plain data"))
 
 ;; chezstro-pfu.6
 (group "content loaders"

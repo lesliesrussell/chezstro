@@ -20,7 +20,8 @@
           (chezstro request) (chezstro router)
           (chezstro gzip)  ; chezstro-pfu.7.3
           (chezstro env)  ; chezstro-pfu.5
-          (only (chezstro content) loader-watch-paths loader-walk))  ; chezstro-pfu.6
+          (only (chezstro content) loader-watch-paths loader-walk)  ; chezstro-pfu.6
+          (only (chezstro server-islands) valid-island-name? islands-key-file))  ; chezstro-pfu.4
 
   ;; ------------------------------------------------------------ libc
 
@@ -780,6 +781,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (cond
         ;; chezstro-pfu.2
         [(and project (action-path project path base)) => (lambda (m) (serve-action client method raw-path headers body project m start))]
+        [(and project (island-path path base)) => (lambda (name) (serve-island client method raw-path headers body project name start))]   ; chezstro-pfu.4
         [static-hit? (serve-static client method raw-path headers out-dir base start redirects)]
         [(and project (on-demand-match project path base))
          => (lambda (m)
@@ -875,6 +877,26 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
              (and (> (string-length name) 0)
                   (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list name))
                   (cons (string->symbol name) p))))))
+
+;; chezstro-pfu.4
+  ;; <base>_server-islands/Name -> "Name", or #f.
+  (define (island-path path base)
+    (let ([p (cond [(string=? base "/") path]
+                   [(under-base? base path) (substring path (string-length (string-trim-right* base)) (string-length path))]
+                   [else #f])])
+      (and p (string-prefix? "/_server-islands/" p)
+           (let ([name (substring p 17 (string-length p))])
+             (and (valid-island-name? name) name)))))
+
+  (define (serve-island client method raw-path headers body project name start)
+    (let* ([req (make-request method (string-append "/_server-islands/" name) raw-path headers body)]
+           [res (if (member method '("GET" "HEAD"))
+                    (guard (c [#t (log-line (current-output-port) "  error in server island ~a:\n  ~a\n" name (string-replace-all (condition->string c) "\n" "\n  "))
+                                  (response "the server island failed" 500 '(("Content-Type" . "text/plain; charset=utf-8")))])
+                      (with-render-lock (lambda () (render-server-island project name req))))
+                    (response-with-header (response "server islands are fetched with GET" 405 '(("Content-Type" . "text/plain")))
+                                          "Allow" "GET"))])
+      (send-rendered client method raw-path res start "text/html")))
 
   (define (json-error code status message)
     (response (string-append "{\"error\":{\"code\":\"" code "\",\"message\":\"" message "\",\"fields\":{}}}")

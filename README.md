@@ -160,6 +160,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
+| Server islands (`server:defer`) | `(server-island (@ (component "Name") (props alist)) fallback ...)`; props encrypted with libsodium; see [Server islands](#server-islands) |
 | Actions (`astro:actions`, `defineAction`, `accept: 'form'`, `Astro.getActionResult`, `ActionError`) | `src/actions.ss` with `(define-action 'name schema handler)`; `(action-url 'name)` for forms, `(action-result 'name)`, `(action-error 'code "msg")`; `_chezstro/actions.js` for scripts; see [Actions](#actions) |
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
@@ -382,6 +383,16 @@ none); `(define prerender #f)` makes it answer per request. `set-status!` and
 `set-header!` in middleware before `(next)` set defaults the page can
 change (a `Cache-Control` the page sets wins); after `(next)` they win. Static files served
 by `dev`, `preview` and `serve` don't pass through middleware.
+
+### Server islands
+
+`(server-island (@ (component "Avatar") (props ((size . 48)))) fallback ...)`
+leaves a component out of a built page and fetches it from
+`<base>_server-islands/Avatar` when the page loads, rendered per request
+with cookies, the session and the middleware. Props travel encrypted
+(libsodium's XChaCha20-Poly1305; `brew install libsodium`), with a key in
+`.chezstro-cache/islands.key` or `CHEZSTRO_ISLANDS_KEY`. Islands need a
+server (`dev`, `preview`, `serve` or a standalone build).
 
 ### Actions
 

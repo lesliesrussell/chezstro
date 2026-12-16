@@ -26,6 +26,7 @@
           build-result-project build-result-on-demand
           open-project project? project-out-dir project-config project-dev? project-on-demand with-project render-on-demand
           project-actions render-action  ; chezstro-pfu.2
+          render-server-island  ; chezstro-pfu.4
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)
   (import (chezscheme)
@@ -37,7 +38,8 @@
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
           (chezstro actions)  ; chezstro-pfu.2
-          (chezstro env))  ; chezstro-pfu.5
+          (chezstro env)  ; chezstro-pfu.5
+          (chezstro server-islands))  ; chezstro-pfu.4
 
   (define default-config
     '((site . #f)
@@ -153,6 +155,40 @@
   (define (render-action p name req)
     (handle-request p req '("actions.ss") '()
       (lambda () (action-json-response (run-action (project-actions p) name (project-dev? p))))
+      #f))
+
+;; chezstro-pfu.4
+  ;; GET <base>_server-islands/Name?p=token: the component's HTML, through
+  ;; the middleware like a page. 400 for a token this server didn't make,
+  ;; 404 for an unknown component. Not cached unless the component says so.
+  (define (render-server-island p name req)
+    (handle-request p req '("components") '()
+      (lambda ()
+        (let* ([token (request-query "p")]
+               [props (and token (server-island-props name token))])
+          (cond
+            [(not (lookup-component (string->symbol name)))
+             (response "no such server island" 404 '(("Content-Type" . "text/plain; charset=utf-8")))]
+            [(not props)
+             (response "bad server island props" 400 '(("Content-Type" . "text/plain; charset=utf-8")))]
+            [else
+             (let ([islands (make-hashtable string-hash string=?)]
+                   [styles (make-style-collector)])
+               (parameterize ([page-islands islands] [page-styles styles])
+                 (with-component-scope
+                   (lambda ()
+                     (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]
+                            [css (collected-styles styles)]
+                            [out (string-append
+                                   (if (null? css) "" (string-append "<style>" (escape-style-close (string-join css "\n")) "</style>"))
+                                   (if (> (hashtable-size islands) 0)
+                                       (format "<script type=\"module\" src=\"~a\"></script>"
+                                               (path-join (config-ref 'base "/") "_chezstro/islands.js"))
+                                       "")
+                                   out)])
+                       ;; headers the component or middleware set replace these
+                       (response out 200 '(("Cache-Control" . "private, no-store")
+                                           ("Content-Type" . "text/html; charset=utf-8"))))))))])))
       #f))
 
   ;; The context of one request: response state, locals, session, action
@@ -837,6 +873,11 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              (file-regular? (path-join root i)))
                     (copy-file (path-join root i) (path-join bundle "project" i))))
                 (let ([is (config-ref 'integrations '())]) (if (list? is) is '())))
+;; chezstro-pfu.4: pages were encrypted with this key; the server needs it
+      (let ([key (islands-key-file root)])
+        (when (file-exists? key)
+          (copy-file key (islands-key-file (path-join bundle "project")))
+          (chmod (islands-key-file (path-join bundle "project")) #o600)))
       (write-file-string (path-join bundle "entry.ss") server-entry-script)
       (write-file-string (path-join bundle "run") server-run-script)
       (chmod (path-join bundle "run") #o755)))
