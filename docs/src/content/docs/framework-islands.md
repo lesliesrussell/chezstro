@@ -105,7 +105,7 @@ export default function Chart({ points }: { points: number[] }) {
   children: its HTML is the component's.
 - Renders run one at a time, so a component that waits on something slow
   (a fetch at render time) holds up the others; one that never finishes
-  is stopped at the time limit (below).
+  is stopped at the time limit (above).
 - Pages rendered per request render their islands every time; prerendered
   ones reuse a render with the same props within a build.
 - A standalone server (`(adapter . standalone)`) rendering on-demand pages
