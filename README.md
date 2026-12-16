@@ -304,7 +304,10 @@ Content-Length; chunked uploads get a 411. A body may take 2 s plus
 1 s per 64 KiB to arrive, after which the server answers 408.
 Header values can't contain CR or LF. The server handles up to 64
 connections at once, each on its own thread, and serves static files and
-renders on-demand pages in parallel. Each request's state (request, locals,
+renders on-demand pages in parallel. Connections stay open for more
+requests (HTTP/1.1 keep-alive, including pipelined requests) until 5 s pass
+idle, 100 requests have been served, or the server is near its connection
+limit. Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
 mutex. Output from `display` or `printf` in pages can interleave between

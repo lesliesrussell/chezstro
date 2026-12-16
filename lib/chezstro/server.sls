@@ -12,7 +12,8 @@
           foreground-terminal?  ; chezstro-r4d.8
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
-          rewrite-matcher)  ; chezstro-pfu.1
+          rewrite-matcher  ; chezstro-pfu.1
+          read-request-head)  ; chezstro-pfu.7.2
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router))
@@ -175,6 +176,11 @@
   ;; Read the request head (up to the blank line). #f on timeout/close or if
   ;; the client takes longer than the per-connection deadline overall.
   (define request-deadline-ms 2000)
+  ;; chezstro-pfu.7.2: keep-alive
+  (define idle-ms 5000)             ; an open connection waits this long for the next request
+  (define max-requests 100)         ; then closes, so no client holds a thread forever
+  (define keep-alive? (make-thread-parameter #f))
+  (define (connection-header) (if (keep-alive?) "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n" "Connection: close\r\n"))
   (define max-head-bytes 16384)
 
   ;; Has the blank line ending the head arrived? (CRLFCRLF, or LFLF from
@@ -256,26 +262,28 @@
                    (and (integer? n) (exact? n) (>= n 0) n))
                  (loop (cdr lines)))))))
 
-  (define (read-request-head fd)
-    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) request-deadline-ms)])
-      (define (recv-more chunks total k)
+  ;; chezstro-pfu.7.2
+  ;; Read one request from fd, starting with pending (bytes already read
+  ;; past the previous request). wait-ms: how long the head may take.
+  ;; -> (values result leftover), result being (head . body), 'too-large,
+  ;; 'timeout, 'chunked, or #f (closed, garbage, or too slow).
+  (define (read-request-head fd pending wait-ms)
+    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) wait-ms)])
+      (define (recv)   ; -> bytevector, 'retry (timeout), or #f (closed)
         (let ([n (c-recv fd buf 4096 0)])
-          (if (<= n 0)
-              #f
-              (let ([b (make-bytevector n)])
-                (bytevector-copy! buf 0 b 0 n)
-                (k (cons b chunks) (+ total n))))))
-      (let loop ([chunks '()] [total 0])
-        (let* ([bv (apply bytevector-append* (reverse chunks))]
-               [end (head-end bv)])
+          (cond [(> n 0) (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)]
+                [(= n 0) #f]
+                [else 'retry])))
+      (let loop ([bv pending])
+        (let ([end (head-end bv)])
           (cond
             [end
              (let* ([head (utf8->string (bytevector-slice bv 0 end))]
                     [len (or (content-length head) 0)])
                (cond
-                 [(> len max-body-bytes) 'too-large]
+                 [(> len max-body-bytes) (values 'too-large #vu8())]
                  ;; chezstro-hxn: the body would otherwise be silently dropped
-                 [(exists (lambda (h) (string=? (car h) "transfer-encoding")) (parse-headers head)) 'chunked]
+                 [(exists (lambda (h) (string=? (car h) "transfer-encoding")) (parse-headers head)) (values 'chunked #vu8())]
                  [else
                    ;; chezstro-3kh: the body gets its own deadline, scaled to its
                    ;; size (2 s + 1 s per 64 KiB); recv timeouts retry until then
@@ -284,19 +292,21 @@
                                      [have (- (bytevector-length bv) end)])
                        (cond
                          [(>= have len)
-                          (cons head (bytevector-slice (apply bytevector-append* (reverse parts)) 0 len))]
-                         [(> (real-time) body-deadline) 'timeout]
+                          (let ([all (apply bytevector-append* (reverse parts))])
+                            (values (cons head (bytevector-slice all 0 len))
+                                    (bytevector-slice all len (bytevector-length all))))]
+                         [(> (real-time) body-deadline) (values 'timeout #vu8())]
                          [else
-                          (let ([n (c-recv fd buf 4096 0)])
-                            (cond
-                              [(> n 0)
-                               (let ([b (make-bytevector n)])
-                                 (bytevector-copy! buf 0 b 0 n)
-                                 (body-loop (cons b parts) (+ have n)))]
-                              [(= n 0) #f]                      ; client closed
-                              [else (body-loop parts have)]))])))]))]
-            [(or (> total max-head-bytes) (> (real-time) deadline)) #f]
-            [else (recv-more chunks total loop)])))))
+                          (let ([b (recv)])
+                            (cond [(bytevector? b) (body-loop (cons b parts) (+ have (bytevector-length b)))]
+                                  [(not b) (values #f #vu8())]   ; client closed
+                                  [else (body-loop parts have)]))])))]))]
+            [(or (> (bytevector-length bv) max-head-bytes) (> (real-time) deadline)) (values #f #vu8())]
+            [else
+             (let ([b (recv)])
+               (cond [(bytevector? b) (loop (bytevector-append* bv b))]
+                     [(not b) (values #f #vu8())]
+                     [else (loop bv)]))])))))
 
   (define (bytevector-slice bv start end)
     (let ([out (make-bytevector (- end start))])
@@ -394,7 +404,7 @@
                    (if (exists (lambda (h) (string-ci=? "cache-control:" (substring h 0 (min 14 (string-length h))))) extra-headers)
                        ""
                        "Cache-Control: no-store\r\n")
-                   "Connection: close\r\n"
+                   (connection-header)   ; chezstro-pfu.7.2
                    (apply string-append (map (lambda (h) (string-append h "\r\n")) extra-headers))
                    "\r\n")])
       (send-all fd (string->utf8 head))
@@ -467,23 +477,38 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                   (lambda () (c-close client) (release-slot!))))))
           (loop)))))
 
+  ;; chezstro-pfu.7.2
+  ;; Requests on one connection, one after another, while both sides want
+  ;; to keep it open: HTTP/1.1 unless "Connection: close", HTTP/1.0 only
+  ;; with "Connection: keep-alive". Errors, the request limit, and a nearly
+  ;; full server close it.
   (define (handle-connection client handler)
-            (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
-            (c-setsockopt client SOL_SOCKET SO_SNDTIMEO (timeval-bytes 5) 16)   ; chezstro-hxn
-            (guard (c [#t (log-line (current-output-port) "  request error: ~a\n" (condition->string c))])
-              (let ([req (read-request-head client)])
-                (cond
-                  [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
-                  [(eq? req 'timeout) (respond client 408 "text/plain" "request body timed out" #f)]   ; chezstro-3kh
-                  [(eq? req 'chunked) (respond client 411 "text/plain" "chunked request bodies are not supported; send Content-Length" #f)]
-                  [req
-                   (let* ([head (car req)]
-                          [line (car (string-split head #\newline))]
-                          [parts (string-split (string-trim line) #\space)])
-                     (if (< (length parts) 2)
-                         (respond client 400 "text/plain" "bad request" #f)
-                         ;; chezstro-px0: headers and body for on-demand pages
-                         (handler client (car parts) (cadr parts) (parse-headers head) (cdr req))))]))))
+    (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
+    (c-setsockopt client SOL_SOCKET SO_SNDTIMEO (timeval-bytes 5) 16)   ; chezstro-hxn
+    (guard (c [#t (log-line (current-output-port) "  request error: ~a\n" (condition->string c))])
+      (let loop ([pending #vu8()] [count 0])
+        (let-values ([(req leftover) (read-request-head client pending (if (= count 0) request-deadline-ms idle-ms))])
+          (cond
+            [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
+            [(eq? req 'timeout) (respond client 408 "text/plain" "request body timed out" #f)]   ; chezstro-3kh
+            [(eq? req 'chunked) (respond client 411 "text/plain" "chunked request bodies are not supported; send Content-Length" #f)]
+            [req
+             (let* ([head (car req)]
+                    [line (car (string-split head #\newline))]
+                    [parts (string-split (string-trim line) #\space)])
+               (if (< (length parts) 2)
+                   (respond client 400 "text/plain" "bad request" #f)
+                   (let* ([headers (parse-headers head)]
+                          [conn (let ([h (assoc "connection" headers)]) (if h (string-downcase (cdr h)) ""))]
+                          [http11? (and (= (length parts) 3) (string=? (caddr parts) "HTTP/1.1"))]
+                          [keep (and (if http11? (not (string-contains conn "close")) (and (string-contains conn "keep-alive") #t))
+                                     (< (+ count 1) max-requests)
+                                     (< active-connections (- max-connections 16)))])
+                     ;; chezstro-px0: headers and body for on-demand pages
+                     (parameterize ([keep-alive? keep])
+                       (handler client (car parts) (cadr parts) headers (cdr req)))
+                     (when keep (loop leftover (+ count 1))))))]
+            [else (void)])))))   ; closed, garbage or idle: just close
 
   ;; chezstro-hxn: encode the path, keep ?query and #hash as written
   (define (encode-path-part u)
@@ -542,7 +567,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (if fresh?
                    (begin (send-all client (string->utf8 (string-append "HTTP/1.1 304 Not Modified\r\n"
                                                                         (apply string-append (map (lambda (v) (string-append v "\r\n")) validators))
-                                                                        "Connection: close\r\n\r\n")))
+                                                                        (connection-header) "\r\n")))   ; chezstro-pfu.7.2
                           (log-request method raw-path 304 start))
                    (begin (apply respond client 200 (mime-type file) bytes head? validators)
                           (log-request method raw-path 200 start))))

@@ -1323,6 +1323,30 @@
           (list (hashtable-contains? (project-components p) 'Box) (hashtable-contains? (project-components p) 'Me))
           '(#t #f))))
 
+;; chezstro-pfu.7.2
+(group "keep-alive"
+  (define c-socketpair (foreign-procedure "socketpair" (int int int u8*) int))
+  (define c-write (foreign-procedure "write" (int u8* size_t) ssize_t))
+  (define c-close (foreign-procedure "close" (int) int))
+  ;; feed text into one end, close it, read requests from the other
+  (define (requests text)
+    (let ([fds (make-bytevector 8 0)])
+      (c-socketpair 1 1 0 fds)   ; AF_UNIX, SOCK_STREAM
+      (let ([a (bytevector-s32-native-ref fds 0)] [b (bytevector-s32-native-ref fds 4)] [bv (string->utf8 text)])
+        (c-write a bv (bytevector-length bv))
+        (c-close a)
+        (let loop ([pending #vu8()] [acc '()])
+          (let-values ([(r left) (read-request-head b pending 2000)])
+            (if (pair? r)
+                (loop left (cons (list (car (string-split (car r) #\return)) (utf8->string (cdr r))) acc))
+                (begin (c-close b) (reverse (cons r acc)))))))))
+  (test "pipelined requests"
+        (requests "GET /a HTTP/1.1\r\nHost: x\r\n\r\nPOST /b HTTP/1.1\r\nContent-Length: 5\r\n\r\nhelloGET /c HTTP/1.1\r\n\r\n")
+        '(("GET /a HTTP/1.1" "") ("POST /b HTTP/1.1" "hello") ("GET /c HTTP/1.1" "") #f))
+  (test "body split from the next request" (requests "POST /b HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcdefGET")
+        '(("POST /b HTTP/1.1" "abc") #f))
+  (test "chunked refused" (requests "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") '(chunked)))
+
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"
   (let* ([base (path-join tmp "links")]
