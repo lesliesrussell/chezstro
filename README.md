@@ -161,6 +161,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
+| Live collections (`getLiveCollection`, `getLiveEntry`) | `(loader (live-loader collection-proc entry-proc))`; `(get-live-collection 'products filter)`, `(get-live-entry 'products id)` in on-demand pages |
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
@@ -1030,6 +1031,19 @@ collections' entries:
 
 `(get-entry (entry-ref post 'author))` follows a reference; the build fails
 on one that points nowhere.
+
+A **live collection** loads per request, in pages rendered on demand
+(Astro's live collections):
+
+```scheme
+(define-collection products
+  (loader (live-loader (lambda (filter) (fetch-json "https://shop.example/api/products"))
+                       (lambda (id) (fetch-json (string-append "https://shop.example/api/products/" id)))))
+  (title string))
+```
+
+`(get-live-collection 'products [filter])` and `(get-live-entry 'products id)`
+read it; each call runs once per request, and a prerendered page can't.
 
 ### Helpers available to pages
 

@@ -25,6 +25,7 @@ Most Astro features have a direct counterpart. Each row names the Astro feature 
 | `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
+| Live collections (`getLiveCollection`, `getLiveEntry`) | `(loader (live-loader collection-proc entry-proc))`; `(get-live-collection 'products filter)`, `(get-live-entry 'products id)` in on-demand pages |
 | `entry.render()` | `(render-entry e)`, `(entry-headings e)` |
 | `client:load/idle/visible/media/only` | `(island (@ (component "X") (client "visible") (props ,alist)) fallback...)` |
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |

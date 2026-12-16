@@ -99,6 +99,54 @@ can't be called `loader`: that name starts the loader clause.
 `(fetch-text url)` and `(fetch-json url)` fetch a URL with `curl`, failing on
 HTTP errors.
 
+## Live collections
+
+A live collection is loaded per request, in pages rendered
+[on demand](../on-demand-rendering/), never at build time: stock, prices,
+anything that changes between builds. Give it a `live-loader`:
+
+```scheme title="src/content/config.ss"
+(define-collection products
+  (loader (live-loader
+            ;; the whole collection: records with an id; filter is what the
+            ;; page passes, #f when it passes nothing
+            (lambda (filter)
+              (fetch-json (if filter
+                              (string-append "https://shop.example/api/products?tag=" (url-encode filter))
+                              "https://shop.example/api/products")))
+            ;; optional: one record by id, or #f (fetch-json raises on a 404;
+            ;; this guard takes any failure, an outage too, for "missing")
+            (lambda (id)
+              (guard (e [#t #f])
+                (fetch-json (string-append "https://shop.example/api/products/" (url-encode id)))))))
+  (title string)
+  (price number))
+```
+
+```scheme title="src/pages/shop/[id].ss"
+(define prerender #f)
+(define product (get-live-entry 'products (param 'id)))
+(if (not product)
+    (response "no such product" 404 '())
+    `(h1 ,(entry-ref product 'title)))
+```
+
+- **`(get-live-collection 'products)`**, or `(get-live-collection 'products
+  filter)`: the entries, checked against the fields like any collection's.
+  The filter is any value, for the loader (not a predicate, as
+  `get-collection` takes); a loader procedure that takes no argument is
+  called without it. Drafts are hidden as in other collections.
+- **`(get-live-entry 'products id)`**: the entry from the second procedure,
+  or found in the whole collection when there's none; `#f` if missing.
+- Each call runs once per request: the same call again in that request,
+  from a layout or component, reuses the answer. A middleware rewrite
+  (`next "/path"`) is a request of its own.
+- A `(reference products)` field may point at a live entry: it isn't
+  checked at build time, and `get-entry` loads it per request.
+- In a prerendered page they're an error, and so is `get-collection` on a
+  live collection. A loader that fails raises its error: catch it with
+  `guard` to show something else.
+
 ## References
 
 A field of type `(reference authors)` holds the id or slug of an entry in

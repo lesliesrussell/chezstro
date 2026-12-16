@@ -30,9 +30,11 @@
           call-with-markdown-mode markdoc-file?  ; chezstro-2tg.6
           entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
           entry-ref render-entry entry-headings
-          entry-draft?)  ; chezstro-gl3
+          entry-draft?  ; chezstro-gl3
+          live-loader get-live-collection get-live-entry)  ; chezstro-ui2.11
   (import (chezscheme) (chezstro util) (chezstro context) (chezstro frontmatter) (chezstro markdown)
-          (chezstro json))   ; chezstro-pfu.6
+          (chezstro json)   ; chezstro-pfu.6
+          (only (chezstro request) current-request))   ; chezstro-ui2.11
 
   (define-record-type entry
     (fields collection id slug data body file (mutable rendered)))
@@ -241,9 +243,11 @@
            (vector->list (hashtable-values loaders)))))
 
   (define (register-loader! name loader opts)
+    (when (and (live-loader? loader) (pair? opts))   ; chezstro-ui2.11
+      (error 'define-collection (format "collection ~a: a live loader takes no options, got ~s" name opts)))
     (set! loader-out-dir (path-join (current-root) (let ([o (config-ref 'out-dir "dist")]) (if (string? o) o "dist"))))
-    (unless (or (glob-loader? loader) (file-loader? loader) (procedure? loader))
-      (error 'define-collection "a loader is (glob pattern), (file path) or a procedure" loader))
+    (unless (or (glob-loader? loader) (file-loader? loader) (procedure? loader) (live-loader? loader))   ; chezstro-ui2.11
+      (error 'define-collection "a loader is (glob pattern), (file path), (live-loader ...) or a procedure" loader))
     (hashtable-set! loaders (if (symbol? name) (symbol->string name) name) (cons loader opts)))
 
   (define (check-unique-ids! name es)
@@ -262,7 +266,8 @@
           (for-each
             (lambda (p)
               (for-each (lambda (r)
-                          (when (and (reference? r) (not (get-entry r)))
+                          ;; chezstro-ui2.11: a live collection's entries exist only per request
+                          (when (and (reference? r) (not (live-collection? (reference-collection r))) (not (get-entry r)))
                             (error 'content (format "~a: field `~a` refers to ~a/~a, ~a"
                                                     (entry-label e) (car p) (reference-collection r) (reference-id r)
                                                     (if (any-entry r) "which is a draft" "which doesn't exist")))))
@@ -406,6 +411,92 @@
                 (rename-file tmp cache-file))))))
       (records->entries name records (format "collection ~a" name))))
 
+;; chezstro-ui2.11
+  ;; Live collections, as Astro's: loaded per request, in pages rendered on
+  ;; demand, never at build time.
+  ;;   (define-collection products
+  ;;     (loader (live-loader (lambda (filter) (fetch-json ...))     ; -> records with an id
+  ;;                          (lambda (id) (fetch-json ...))))       ; optional: one record or #f
+  ;;     (title string))
+  ;; The records are validated against the fields, as any loader's. Within
+  ;; one request each call is made once.
+  (define-record-type live-loader-rec (fields collection entry))
+  (define (live-loader? x) (live-loader-rec? x))
+  (define live-loader
+    (case-lambda
+      [(collection) (live-loader collection #f)]
+      [(collection entry)
+       (unless (and (procedure? collection) (logtest (procedure-arity-mask collection) 3))
+         (error 'live-loader "expected a procedure of no argument or one (the filter) that loads the collection" collection))
+       (unless (or (not entry) (and (procedure? entry) (logbit? 1 (procedure-arity-mask entry))))
+         (error 'live-loader "expected a procedure of one argument (the id) that loads one entry, or #f" entry))
+       (make-live-loader-rec collection entry)]))
+
+  ;; request -> hashtable (name kind arg) -> result
+  (define live-memo (make-ephemeron-eq-hashtable))   ; the request alone keeps its answers
+  (define live-lock (make-mutex))
+  (define (live-call name kind arg thunk)
+    (let ([req (current-request)])
+      (unless req
+        (error 'live-collection
+               (format "~a is a live collection, loaded per request: read it in a page rendered on demand ((define prerender #f))" name)))
+      (let ([memo (with-mutex live-lock
+                    (or (hashtable-ref live-memo req #f)
+                        (let ([h (make-hashtable equal-hash equal?)]) (hashtable-set! live-memo req h) h)))]
+            [key (list name kind arg)])
+        (let ([hit (with-mutex live-lock (hashtable-ref memo key #f))])
+          (if hit
+              (car hit)
+              (let ([v (thunk)])
+                (with-mutex live-lock (hashtable-set! memo key (list v)))
+                v))))))
+
+  (define (live-collection? name)
+    (let ([l (hashtable-ref loaders (if (symbol? name) (symbol->string name) name) #f)])
+      (and l (live-loader? (car l)) #t)))
+  (define (live-of name)
+    (let* ([name (if (symbol? name) (symbol->string name) name)]
+           [l (hashtable-ref loaders name #f)])
+      (unless (and l (live-loader? (car l)))
+        (error 'get-live-collection (format "~a isn't a live collection: give it (loader (live-loader ...)), or read it with get-collection" name)))
+      (values name (car l))))
+
+  ;; (get-live-collection 'products) or (get-live-collection 'products filter):
+  ;; the loader's procedure gets the filter (#f when there's none)
+  (define get-live-collection
+    (case-lambda
+      [(name) (get-live-collection name #f)]
+      [(name what)
+       (let-values ([(name l) (live-of name)])
+         (live-call name 'collection what
+           (lambda ()
+             (let* ([proc (live-loader-rec-collection l)]
+                    [records (if (logbit? 1 (procedure-arity-mask proc)) (proc what) (proc))])
+               (unless (list? records)
+                 (error 'get-live-collection (format "collection ~a: the live loader must return a list of records" name)))
+               (let ([es (records->entries name records (format "collection ~a" name))])
+                 (check-unique-ids! name es)
+                 (if (drafts-visible?) es (filter (lambda (e) (not (entry-draft? e))) es)))))))]))
+
+  ;; (get-live-entry 'products id): from the loader's entry procedure, or
+  ;; else found in the whole collection. -> entry or #f
+  (define (get-live-entry name key)
+    (let-values ([(name l) (live-of name)])
+      (let ([key (or (id-string key) (error 'get-live-entry "expected an id" key))])
+        (live-call name 'entry key
+          (lambda ()
+            (let ([proc (live-loader-rec-entry l)])
+              (if proc
+                  (let ([r (proc key)])
+                    (cond
+                      [(not r) #f]
+                      [(and (list? r) (for-all pair? r))
+                       (let ([e (make-data-entry name (or (id-string (alist-ref r 'id)) key) r #f)])
+                         (and (or (drafts-visible?) (not (entry-draft? e))) e))]
+                      [else (error 'get-live-entry (format "collection ~a: the entry loader must return a record or #f" name))]))
+                  (find (lambda (e) (or (string=? (entry-id e) key) (string=? (entry-slug e) key)))
+                        (get-live-collection name)))))))))
+
   ;; (fetch-text url): the body of a GET, through curl. Fails on HTTP errors.
   (define (fetch-text url)
     (unless (and (string? url) (let ([u (string-downcase url)]) (or (string-prefix? "https://" u) (string-prefix? "http://" u))))
@@ -447,6 +538,9 @@
       [(name) (get-collection name #f)]
       [(name pred)
        (let* ([name (if (symbol? name) (symbol->string name) name)]
+              [_ (let ([l (hashtable-ref loaders name #f)])   ; chezstro-ui2.11
+                   (when (and l (live-loader? (car l)))
+                     (error 'get-collection (format "~a is a live collection: read it per request with (get-live-collection '~a)" name name))))]
               [entries
                (or (with-mutex cache-lock (hashtable-ref cache name #f))   ; chezstro-pfu.7.1
                    (let ([es (let ([loader (hashtable-ref loaders name #f)])   ; chezstro-pfu.6
@@ -475,8 +569,10 @@
        (get-entry (reference-collection ref) (reference-id ref))]
       [(name key)
        (let ([key (if (symbol? key) (symbol->string key) key)])
-         (find (lambda (e) (or (string=? (entry-id e) key) (string=? (entry-slug e) key)))
-               (get-collection name)))]))
+         (if (live-collection? name)   ; chezstro-ui2.11: a reference to a live entry, per request
+             (get-live-entry name key)
+             (find (lambda (e) (or (string=? (entry-id e) key) (string=? (entry-slug e) key)))
+                   (get-collection name))))]))
 
   ;; chezstro-pfu.6: the entries a list of references points at
   (define (get-entries refs) (map get-entry refs))
