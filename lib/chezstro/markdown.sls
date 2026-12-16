@@ -1028,7 +1028,7 @@
                 ;; chezstro-2tg.6: inline Markdoc tags and variables
                 [(and (char=? c #\{) (markdoc-enabled?) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\%)
                       ;; a {% that nothing closes is text
-                      (string-contains (substring s (+ i 2) n) "%}"))
+                      (string-contains s "%}" (+ i 2)))
                  (let-values ([(nodes end) (markdoc-inline s i parse-inline)])
                    (if nodes
                        (loop end '() (append (reverse nodes) (flush)))
