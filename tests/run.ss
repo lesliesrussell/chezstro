@@ -1667,10 +1667,14 @@
   (test-error "an unknown strategy"
               (pf "pf-bad" "((prefetch . ((default-strategy . \"click\"))))" page)
               "default-strategy must be hover, tap, viewport, load")
-  (test "the script exports prefetch and honours data-prefetch=false"
-        (list (and (string-contains prefetch-js "export function prefetch(") #t)
-              (and (string-contains prefetch-js "v === 'false'") #t))
-        '(#t #t)))
+  (test-error "an unknown key"
+              (pf "pf-key" "((prefetch . ((prefetchAll . #t))))" page)
+              "prefetch: unknown key prefetchAll")
+  (test "the script: exported prefetch, data-prefetch=false, HTML links only, load after load"
+        (map (lambda (s) (and (string-contains prefetch-js s) #t))
+             '("export function prefetch(" "v === 'false'" "a instanceof HTMLAnchorElement" "if (!loaded()) return;"
+               "!a.contains(e.relatedTarget)" "attributeFilter: ['href', 'data-prefetch']"))
+        '(#t #t #t #t #t #t)))
 
 ;; chezstro-2tg.5
 (group "fonts"

@@ -850,6 +850,9 @@ export const actions = new Proxy({}, {
         [(not p) #f]
         [(eq? p #t) (cons "hover" #f)]
         [(and (list? p) (for-all pair? p))
+         (for-each (lambda (e) (unless (memq (car e) '(prefetch-all default-strategy))
+                                 (fail "prefetch: unknown key ~a (there are prefetch-all and default-strategy)" (car e))))
+                   p)
          (let ([s (let ([s (alist-ref p 'default-strategy "hover")]) (if (symbol? s) (symbol->string s) s))])
            (unless (member s prefetch-strategies)
              (fail "prefetch: default-strategy must be ~a" (string-join prefetch-strategies ", ")))

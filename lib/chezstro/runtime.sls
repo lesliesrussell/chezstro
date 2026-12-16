@@ -126,12 +126,7 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
   poll();
 })();
 ")
-    ;; chezstro-n2v
-  ;; Opt-in client router (ViewTransitions with router #t): same-origin link
-  ;; navigation through document.startViewTransition, hover prefetch,
-  ;; data-chz-persist elements. Falls back to a normal load on any error or
-  ;; when the target page did not opt in.
-;; chezstro-ui2.6
+  ;; chezstro-ui2.6
   ;; Prefetch without the client router, like Astro's prefetch config.
   (define prefetch-js
     "// chezstro prefetch: pages a link points to are fetched ahead of the click,
@@ -163,14 +158,25 @@ export function prefetch(url, { ignoreSlowConnection = false } = {}) {
     fetch(u.href, { priority: 'low', credentials: 'same-origin' }).catch(() => {});
   }
 }
+const strategies = ['hover', 'tap', 'viewport', 'load'];
+let warned = false;
 function strategyOf(a) {
   if (!a.href || a.target === '_blank' || a.hasAttribute('download')) return null;
   const v = a.dataset.prefetch;
   if (v === 'false') return null;
   if (v === undefined) return scope === 'all' ? defaultStrategy : null;
-  return v === '' ? defaultStrategy : v;
+  if (v === '') return defaultStrategy;
+  if (!strategies.includes(v) && !warned) {
+    warned = true;
+    console.warn(`[chezstro] data-prefetch=\"${v}\" isn't one of ${strategies.join(', ')} (or \"false\")`);
+  }
+  return v;
 }
-const anchorOf = (e) => (e.target instanceof Element ? e.target.closest('a[href]') : null);
+// an HTML link only: an SVG <a> has no plain href or target
+const anchorOf = (e) => {
+  const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+  return a instanceof HTMLAnchorElement ? a : null;
+};
 let hoverTimer = null;
 document.addEventListener('mouseover', (e) => {
   const a = anchorOf(e);
@@ -178,7 +184,11 @@ document.addEventListener('mouseover', (e) => {
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(() => prefetch(a.href), 80);
 }, { passive: true });
-document.addEventListener('mouseout', () => clearTimeout(hoverTimer), { passive: true });
+// moving between a link's own children keeps the timer
+document.addEventListener('mouseout', (e) => {
+  const a = anchorOf(e);
+  if (!a || !(e.relatedTarget instanceof Node) || !a.contains(e.relatedTarget)) clearTimeout(hoverTimer);
+}, { passive: true });
 document.addEventListener('focusin', (e) => {
   const a = anchorOf(e);
   if (a && strategyOf(a) === 'hover') prefetch(a.href);
@@ -190,14 +200,17 @@ for (const type of ['touchstart', 'mousedown']) {
   }, { passive: true });
 }
 const seen = new WeakSet();
+const loaded = () => document.readyState === 'complete';
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const en of entries) {
     if (en.isIntersecting) { io.unobserve(en.target); prefetch(en.target.href); }
   }
 }) : null;
 function scan() {
+  // \"load\" means after the page's own loading
+  if (!loaded()) return;
   for (const a of document.querySelectorAll('a[href]')) {
-    if (seen.has(a)) continue;
+    if (seen.has(a) || !(a instanceof HTMLAnchorElement)) continue;
     seen.add(a);
     const s = strategyOf(a);
     if (s === 'viewport' && io) io.observe(a);
@@ -205,15 +218,22 @@ function scan() {
   }
 }
 let queued = false;
-new MutationObserver(() => {
+new MutationObserver((records) => {
+  // a link whose href or data-prefetch changed is looked at again
+  for (const r of records) if (r.type === 'attributes') seen.delete(r.target);
   if (queued) return;
   queued = true;
   setTimeout(() => { queued = false; scan(); }, 100);
-}).observe(document.documentElement, { childList: true, subtree: true });
-if (document.readyState === 'complete') scan();
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-prefetch'] });
+if (loaded()) scan();
 else addEventListener('load', scan, { once: true });
 ")
 
+    ;; chezstro-n2v
+  ;; Opt-in client router (ViewTransitions with router #t): same-origin link
+  ;; navigation through document.startViewTransition, hover prefetch,
+  ;; data-chz-persist elements. Falls back to a normal load on any error or
+  ;; when the target page did not opt in.
   (define router-js "// chezstro client router: same-origin navigation with view transitions,
 // hover prefetch and persistent elements. Opt-in per layout.
 const cache = new Map();
