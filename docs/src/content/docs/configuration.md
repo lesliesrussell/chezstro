@@ -40,6 +40,7 @@ order: 1
 | `import-map` | none | module URLs for [framework islands](../framework-islands/) |
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
+| `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |
 
 ## Server
 

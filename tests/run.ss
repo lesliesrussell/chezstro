@@ -11,7 +11,7 @@
         (chezstro env)  ; chezstro-pfu.5
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
-        (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
+        (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
         (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
@@ -1641,6 +1641,36 @@
         (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
         #t)
   (putenv "CHEZSTRO_NODE" ""))
+
+;; chezstro-ui2.6
+(group "prefetch"
+  (define (pf name config page)
+    (let ([root (make-project name `(("chezstro.config.ss" . ,config) ("src/pages/index.ss" . ,page)))])
+      (build-site root)
+      (list (let ([h (read-file-string (path-join root "dist/index.html"))])
+              (let ([i (string-contains h "<meta name=\"chezstro-prefetch\"")])
+                (and i (substring h i (+ (string-contains h "</script>" i) 9)))))
+            (file-exists? (path-join root "dist/_chezstro/prefetch.js")))))
+  (define page "`(html (head (title \"t\")) (body (a (@ (href \"/x/\") (data-prefetch \"\")) \"x\")))")
+  (test "(prefetch . #t): hover, links opt in"
+        (pf "pf-on" "((prefetch . #t))" page)
+        '("<meta name=\"chezstro-prefetch\" content=\"hover\"><script type=\"module\" src=\"/_chezstro/prefetch.js\"></script>" #t))
+  (test "prefetch-all and a default strategy"
+        (car (pf "pf-all" "((prefetch . ((prefetch-all . #t) (default-strategy . viewport))))" page))
+        "<meta name=\"chezstro-prefetch\" content=\"viewport all\"><script type=\"module\" src=\"/_chezstro/prefetch.js\"></script>")
+  (test "off by default"
+        (pf "pf-off" "()" page)
+        '(#f #f))
+  (test "a page with the client router prefetches through the router"
+        (car (pf "pf-router" "((prefetch . #t))" "`(html (head (title \"t\") (ViewTransitions (@ (router #t)))) (body))"))
+        #f)
+  (test-error "an unknown strategy"
+              (pf "pf-bad" "((prefetch . ((default-strategy . \"click\"))))" page)
+              "default-strategy must be hover, tap, viewport, load")
+  (test "the script exports prefetch and honours data-prefetch=false"
+        (list (and (string-contains prefetch-js "export function prefetch(") #t)
+              (and (string-contains prefetch-js "v === 'false'") #t))
+        '(#t #t)))
 
 ;; chezstro-2tg.5
 (group "fonts"
