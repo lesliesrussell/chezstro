@@ -162,6 +162,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
 | `prefetch` config, `data-astro-prefetch`, `prefetch()` from `astro:prefetch` | `(prefetch . #t)` or `((prefetch-all . #t) (default-strategy . "viewport"))`, `(data-prefetch "tap")` on links, `import { prefetch } from '/_chezstro/prefetch.js'`; see [Prefetch](#prefetch) |
+| `csp` (`experimental.csp`) | `(csp . #t)`: a policy meta with hashes of each page's inline scripts and styles; see [Content Security Policy](#content-security-policy) |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
@@ -737,6 +738,16 @@ has esbuild installed. `(minify . #f)` keeps everything as written.
   no suitable tool, chezstro serves the original and prints a warning. Set
   `CHEZSTRO_IMAGE_TOOLS=none` to force that.
 - **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
+
+### Content Security Policy
+
+`(csp . #t)` starts every built page's `<head>` with a
+`<meta http-equiv="content-security-policy">`: `script-src` and `style-src`
+allow `'self'`, the import map's sites and, by SHA-256 hash, that page's
+inline scripts and styles. `directives`, `script-resources`,
+`style-resources`, `script-hashes`, `style-hashes` and `strict-dynamic`
+adjust it. `style` attributes and `onclick`-style handlers are blocked;
+`chezstro dev` sends no policy.
 
 ### Prefetch
 

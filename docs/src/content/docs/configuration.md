@@ -44,6 +44,7 @@ order: 1
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
 | `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |
+| `csp` | `#f` | `#t`, or options: a [Content Security Policy](../content-security-policy/) meta on built pages, with hashes of their inline scripts and styles |
 
 ## Server
 

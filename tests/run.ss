@@ -1715,6 +1715,36 @@
   (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-ui2.6
+;; chezstro-ui2.8
+(group "csp"
+  (import (chezstro csp))
+  (define (csp name config page)
+    (let ([root (make-project name `(("chezstro.config.ss" . ,config) ("src/pages/index.ss" . ,page)))])
+      (build-site root)
+      (let* ([h (read-file-string (path-join root "dist/index.html"))]
+             [i (string-contains h "<meta http-equiv=\"content-security-policy\"")])
+        (and i (substring h (+ i 52) (string-contains h "\">" i))))))
+  (define page "`(html (head (title \"t\") (style \"a{color:red}\")) (body (script \"console.log(1)\") (script (@ (src \"/x.js\")) \"\")))")
+  (test "SHA-256 and base64"
+        (map (lambda (s) (base64-encode (sha256 (string->utf8 s)))) '("" "abc"))
+        '("47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="))
+  (test "(csp . #t): 'self' and the page's inline script and style, by hash; a script with src isn't hashed"
+        (csp "csp-on" "((csp . #t))" page)
+        (string-append "script-src 'self' " "'sha256-" (base64-encode (sha256 (string->utf8 "console.log(1)"))) "'"
+                       "; style-src 'self' 'sha256-" (base64-encode (sha256 (string->utf8 "a{color:red}"))) "'"))
+  (test "directives, resources, extra hashes, strict-dynamic and the import map's origin"
+        (csp "csp-opts" "((import-map . ((\"react\" . \"https://esm.sh/react@19\"))) (csp . ((directives . (\"img-src 'self' https://i.example\")) (script-resources . (\"'self'\" \"https://cdn.example\")) (style-hashes . (\"sha256-abc=\")) (strict-dynamic . #t))))"
+             "`(html (head (title \"t\")) (body))")
+        (string-append "img-src 'self' https://i.example; script-src 'self' https://cdn.example https://esm.sh 'sha256-"
+                       (base64-encode (sha256 (string->utf8 "{\"imports\":{\"react\":\"https://esm.sh/react@19\"}}")))
+                       "' 'strict-dynamic'; style-src 'self' 'sha256-abc='"))
+  (test "off by default"
+        (csp "csp-off" "()" page)
+        #f)
+  (test-error "script-src goes in script-resources" (csp "csp-bad" "((csp . ((directives . (\"script-src x\")))))" page)
+              "csp: set script-src with script-resources and script-hashes")
+  (test-error "an unknown key" (csp "csp-key" "((csp . ((script . (\"x\")))))" page) "csp: unknown key script"))
+
 (group "prefetch"
   (define (pf name config page)
     (let ([root (make-project name `(("chezstro.config.ss" . ,config) ("src/pages/index.ss" . ,page)))])

@@ -137,8 +137,11 @@
                    (loop (+ i 1))))))))
 
   ;; the policy for a page. extra-script-origins: the import map's hosts
+  ;; the islands runtime adds <style>chez-island{display:contents}</style>
+  (define runtime-styles '("chez-island{display:contents}"))
   (define (csp-meta setting html extra-script-origins)
-    (let-values ([(scripts styles) (inline-texts html)])
+    (let*-values ([(scripts styles0) (inline-texts html)]
+                  [(styles) (if (string-contains html "<chez-island") (append styles0 runtime-styles) styles0)])
       (define (opt k d) (let ([a (assq k setting)]) (if a (cdr a) d)))
       (define (q h) (if (string-prefix? "'" h) h (string-append "'" h "'")))
       (define (uniq xs) (let loop ([xs xs] [acc '()]) (cond [(null? xs) (reverse acc)] [(member (car xs) acc) (loop (cdr xs) acc)] [else (loop (cdr xs) (cons (car xs) acc))])))
