@@ -716,3 +716,7 @@ zone ids (`fe80::1%en0`) are not supported. Nested CSS rules (`a { &:hover {} }`
 combined into one sheet, so put `@import` in `public/` CSS instead. Without
 ImageMagick, JPEGs with EXIF rotation are served unresized, because `cwebp`
 and `sips` don't rotate pixels.
+
+## License
+
+chezstro is licensed under the [Apache License, Version 2.0](LICENSE).
