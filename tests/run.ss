@@ -1654,6 +1654,7 @@
                        "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
                        "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"\\([^\"]*\\)\".*/\\1/' | sed 's/.*\\/\\([^/]*\\/[^/]*\\)$/\\1/')\n"
                        "  case \"$line\" in\n"
+                       "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
@@ -1710,14 +1711,32 @@
   (test "which scripts need esbuild"
         (map (lambda (p) (script-needs-node? (car p) (cdr p)))
              '(("a.ts" . "") ("a.jsx" . "") ("a.js" . "console.log(1)") ("a.js" . "import {x} from 'y'") ("a.js" . "import 'y'")
-               ("a.js" . "const m = await import('y')") ("a.js" . "import x from 'y'") ("a.mjs" . "myimport(1); a.import = 2")))
-        '(#t #t #f #t #t #t #t #f))
+               ("a.js" . "const m = await import('y')") ("a.js" . "import x from 'y'") ("a.mjs" . "myimport(1); a.import = 2")
+               ("a.js" . "export { nanoid } from 'nanoid';") ("a.js" . "export * from './x.js'")
+               ("a.js" . "s.setProperty('color', 'red', 'important')") ("a.js" . "// imports nothing\nlet a = 'import(';")
+               ("a.js" . "const a = 1; export { a };") ("a.js" . "/* import x from 'y' */ let important = `import ${1}`")))
+        '(#t #t #f #t #t #t #t #f #t #t #f #f #f #f))
   (test-error "Script refuses a partial"
               (site "sc-part" '(("src/scripts/_p.ts" . "")) "`(html (head (Script (@ (src \"_p.ts\")))) (body))")
               "_p.ts is a partial or a hidden file: use it from another script (import)")
   (test-error "Script names a script"
               (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
               "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
+  (test-error "a compiled island sits in src/islands/ itself"
+              (site "im-sub" '(("src/islands/lib/S.tsx" . "x")) "`(p (island (@ (component \"lib/S\") (client \"load\"))))")
+              "src/islands/lib/S.js (or .ts, .tsx, .jsx) does not exist")
+  (test-error "JSX needs its runtime in the import map"
+              (site "im-jsxrt" '(("src/islands/J.tsx" . "x")) "`(p (island (@ (component \"J\") (client \"load\"))))"
+                    "((import-map . ((\"react\" . \"https://esm.sh/react@19\"))))")
+              "island J imports react/jsx-runtime, which the import map doesn't have: add (\"react/jsx-runtime\" . \"https://esm.sh/react@19/jsx-runtime\")")
+  (test "a deleted island's compiled file goes with the next build"
+        (let ([root (site "im-stale" '(("src/islands/Old.tsx" . "x")) "`(p (island (@ (component \"Old\") (client \"load\"))))")])
+          (let ([before (file-exists? (path-join root ".chezstro-cache/islands/Old.js"))])
+            (delete-file (path-join root "src/islands/Old.tsx"))
+            (write-file-string (path-join root "src/pages/index.ss") "`(p \"x\")")
+            (build-site root)
+            (list before (file-exists? (path-join root ".chezstro-cache/islands/Old.js")))))
+        '(#t #f))
   (test-error "one source per island"
               (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
               "island C has more than one source: C.js, C.tsx; keep one")

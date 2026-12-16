@@ -21,7 +21,13 @@
   (define lock (make-mutex))
   ;; island name -> compiled file, for this build
   (define done (make-hashtable string-hash string=?))
-  (define (reset-island-modules!) (with-mutex lock (hashtable-clear! done)))
+  ;; a new build compiles afresh, so a deleted island's file goes too
+  (define (reset-island-modules!)
+    (with-mutex lock
+      (hashtable-clear! done)
+      (let ([c (cache-dir)])
+        (when (file-directory? c)
+          (for-each (lambda (f) (guard (e [#t (void)]) (delete-file (path-join c f)))) (directory-list c))))))
 
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'island) (make-message-condition (apply format fmt args)))))
@@ -32,7 +38,9 @@
 
   ;; src/islands/<name>.{js,ts,tsx,jsx}, or #f
   (define (island-source name)
-    (let ([found (filter file-regular?
+    (let ([found (filter (lambda (f) (and (file-regular? f)
+                                          ;; a compiled island sits in src/islands/ itself, as it's served
+                                          (or (not (compiled-island-ext? f)) (not (string-contains name "/")))))
                          (map (lambda (e) (path-join (islands-dir) (string-append name e)))
                               (cons ".js" compiled-exts)))])
       (when (> (length found) 1)
@@ -84,6 +92,22 @@
                    (hashtable-set! done name out)
                    out))))])))
 
+  ;; The browser finds the JSX runtime through the import map: an island
+  ;; that imports react/jsx-runtime needs it there, next to react.
+  (define (check-jsx-runtime name js)
+    (let ([m (let ([m (config-ref 'import-map '())]) (if (list? m) m '()))])
+      (for-each
+        (lambda (pkg)
+          (let ([spec (string-append pkg "/jsx-runtime")])
+            (when (and (string? js)
+                       (or (string-contains js (string-append "\"" spec "\"")) (string-contains js (string-append "'" spec "'")))
+                       (assoc pkg m) (not (assoc spec m)))
+              (fail "island ~a imports ~a, which the import map doesn't have: add (~s . ~s) to import-map (chezstro add ~a adds it)"
+                    name spec spec
+                    (let ([base (cdr (assoc pkg m))]) (if (string? base) (string-append base "/jsx-runtime") "url"))
+                    pkg))))
+        '("react" "preact"))))
+
   ;; End of a build: every compiled island into out-dir/_islands/.
   (define (emit-island-modules! out-dir)
     (for-each
@@ -92,6 +116,7 @@
         (when (and (compiled-island-ext? rel) (not (string-contains rel "/"))
                    (not (string-suffix? ".d.ts" (string-downcase rel))))
           (let* ([name (path-root rel)] [f (island-module name)])
+            (check-jsx-runtime name (read-file-string f))
             (copy-file f (path-join out-dir "_islands" (string-append name ".js"))))))
       (directory-walk (islands-dir))))
   )

@@ -72,10 +72,16 @@ export default function Chart({ points }: { points: number[] }) {
   `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.
   JSX is React's unless the import map has Preact and not React. Set
   `(jsx-import-source . "preact")` in the config, or `jsx`/`jsxImportSource`
-  in a `tsconfig.json`, to choose.
+  in a `tsconfig.json`, to choose. With React and Preact islands side by
+  side, start a file with `/** @jsxImportSource preact */` to choose for
+  that file alone. A build fails if an island needs `react/jsx-runtime` (or
+  Preact's) and the import map has `react` without it.
 - **Types:** not checked, as in Astro's build: run `tsc --noEmit` for that.
 - **One source per island:** `Chart.js` and `Chart.tsx` together are an
   error. Files in subfolders and `.d.ts` files are helpers, never islands.
+- **CSS:** an island can't `import './chart.css'`. Put the styles in
+  `src/styles/` and link them with [`Stylesheet`](../stylesheets/), or use
+  [scoped CSS](../scoped-css/) in a Scheme component.
 - **Svelte, Solid and `.vue` files:** they need their own compilers. Build
   them into an ES module in `src/islands/` with your framework's tooling.
 

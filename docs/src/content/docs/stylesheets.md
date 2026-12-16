@@ -80,7 +80,8 @@ $('#party').addEventListener('click', () => confetti());
   as a script of its own. Keep modules that scripts only import in another
   folder (`src/lib/`), or name them with `_`.
 - **JSX and types:** JSX follows the [islands' setting](../framework-islands/#typescript-and-jsx),
-  and types aren't checked.
+  and types aren't checked. A script can't import CSS: link it with
+  `Stylesheet`.
 - **URL only:** `(script-url "main.ts")` gives the URL.
 
 ## Node and what runs where
