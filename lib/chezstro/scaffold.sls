@@ -185,7 +185,7 @@
       ;; chezstro-ui2.10
       ("robots" "Write robots.txt, pointing at the sitemap"
        (integrations "robots"))
-      ("analytics" "Analytics scripts in built pages (then set (analytics . ((plausible . \"your.domain\")))))"
+      ("analytics" "Analytics scripts in built pages; then set (analytics . ((plausible . \"your.domain\")))"
        (integrations "analytics"))
       ("react" "React islands: (island (@ (framework \"react\") ...))"
        (import-map ("react" . "https://esm.sh/react@19")

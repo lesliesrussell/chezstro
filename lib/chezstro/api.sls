@@ -164,7 +164,12 @@
     (unless (config-ref 'site #f) (bad "set (site . \"https://your.domain\") in the config: a feed's links are absolute"))
     (let* ([get (lambda (k d) (let ([p (assq k opts)]) (if p (cdr p) d)))]
            [title (get 'title #f)] [description (get 'description #f)]
-           [abs (lambda (u) (if (or (string-prefix? "http://" u) (string-prefix? "https://" u)) u (site-url u)))]
+           ;; a path from the site's root (base is added) or a full URL
+           [abs (lambda (u)
+                  (cond [(not (string? u)) (bad "a link is a string: ~s" u)]
+                        [(or (string-prefix? "http://" u) (string-prefix? "https://" u)) u]
+                        [(string-prefix? "/" u) (site-url u)]
+                        [else (bad "link ~s: give a path from the site's root (/blog/a/) or a full URL" u)]))]
            [items (get 'items '())]
            [content? (exists (lambda (i) (and (list? i) (assq 'content i))) items)])
       (unless (string? title) (bad "needs a title"))
@@ -176,7 +181,8 @@
            (link ,(abs (get 'link "/")))
            (description ,description)
            ,@(let ([l (get 'language #f)]) (if l `((language ,l)) '()))
-           ,@(get 'custom-data '())
+           ,@(let ([c (get 'custom-data '())])
+               (if (and (list? c) (for-all pair? c)) c (bad "custom-data is a list of SXML elements: ~s" c)))
            ,@(map (lambda (i)
                     (unless (and (list? i) (for-all pair? i)) (bad "an item is an alist: ~s" i))
                     (for-each (lambda (o) (unless (memq (car o) '(title link pub-date description content categories author))
@@ -190,14 +196,52 @@
                          (link ,(abs (g 'link)))
                          (guid (@ (isPermaLink "true")) ,(abs (g 'link)))
                          ,@(if (g 'description) `((description ,(g 'description))) '())
-                         ,@(if (g 'pub-date) `((pubDate ,(format-date (g 'pub-date) 'rfc822))) '())
-                         ,@(map (lambda (c) `(category ,c)) (or (g 'categories) '()))
+                         ,@(if (g 'pub-date) `((pubDate ,(rfc822-date (g 'pub-date) bad))) '())
+                         ,@(map (lambda (c) `(category ,c))
+                                (let ([c (or (g 'categories) '())]) (if (string? c) (list c) c)))
                          ,@(if (g 'author) `((author ,(g 'author))) '())
                          ,@(let ([c (g 'content)])
                              (cond [(not c) '()]
                                    [(string? c) `((content:encoded ,c))]
                                    [else `((content:encoded ,(sxml->html (expand-sxml c))))])))))
                   items)))))
+
+;; chezstro-ui2.10
+  ;; "YYYY-MM-DD", or with a time "THH:MM[:SS]" and Z or +HH:MM -> RFC 822 in
+  ;; GMT, as RSS wants; anything else is an error, not passed through.
+  (define (rfc822-date s bad)
+    (define (num a b) (and (<= b (string-length s)) (string->number (substring s a b) 10)))
+    (define (at i c) (and (< i (string-length s)) (char=? (string-ref s i) c)))
+    (let* ([n (if (string? s) (string-length s) 0)]
+           [y (and (string? s) (>= n 10) (at 4 #\-) (at 7 #\-) (num 0 4))]
+           [mo (and y (num 5 7))] [d (and y (num 8 10))]
+           [timed? (and y (> n 10) (memv (string-ref s 10) '(#\T #\space)))]
+           [h (if timed? (and (at 13 #\:) (num 11 13)) 0)]
+           [mi (if timed? (num 14 16) 0)]
+           [sec-end (if (and timed? (at 16 #\:)) 19 16)]
+           [sec (if (and timed? (= sec-end 19)) (num 17 19) 0)]
+           [zone (cond [(not timed?) (if (= n 10) "Z" #f)]
+                       [(>= n sec-end) (substring s sec-end n)]
+                       [else #f])]
+           [offset (cond [(member zone '("Z" "z" "")) 0]
+                         [(and zone (= (string-length zone) 6) (memv (string-ref zone 0) '(#\+ #\-)) (char=? (string-ref zone 3) #\:)
+                               (string->number (substring zone 1 3) 10) (string->number (substring zone 4 6) 10))
+                          (* (if (char=? (string-ref zone 0) #\-) -1 1)
+                             (+ (* 3600 (string->number (substring zone 1 3) 10)) (* 60 (string->number (substring zone 4 6) 10))))]
+                         [else #f])])
+      (unless (and y mo d h mi sec offset (<= 1 mo 12) (<= 1 d 31) (<= 0 h 23) (<= 0 mi 59) (<= 0 sec 60)
+                   ;; a real day: it survives the round trip
+                   (guard (e [#t #f])   ; make-date refuses Feb 30 itself
+                     (let ([dt (make-date 0 sec mi h d mo y 0)])
+                       (= (date-day (time-utc->date (date->time-utc dt) 0)) d))))
+        (bad "pub-date ~s: give \"YYYY-MM-DD\" or \"YYYY-MM-DDTHH:MM:SS+HH:MM\"" s))
+      (let* ([t (date->time-utc (make-date 0 sec mi h d mo y offset))]
+             [u (time-utc->date t 0)])
+        (format "~a, ~2,'0d ~a ~a ~2,'0d:~2,'0d:~2,'0d GMT"
+                (vector-ref '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (date-week-day u))
+                (date-day u)
+                (vector-ref '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec") (- (date-month u) 1))
+                (date-year u) (date-hour u) (date-minute u) (date-second u)))))
 
   (define (string-trim-trailing-slash s)
     (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))

@@ -2540,7 +2540,6 @@
               (render-page-html (open-container root) "/")
               "products is a live collection: read it per request with (get-live-collection 'products)"))
 
-;; chezstro-pfu.6
 ;; chezstro-ui2.10
 (group "ready-made integrations"
   (define (site name config files)
@@ -2575,10 +2574,34 @@
                    '(("src/pages/rss.xml.ss" . "(rss-feed `((title . \"F\") (description . \"D\") (items . (((title . \"A&B\") (link . \"/a/\") (pub-date . \"2026-03-07\") (categories . (\"x\")) (content . \"<p>c</p>\"))))))")))
              "rss.xml")
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\"><channel><title>F</title><link>https://ex.com/</link><description>D</description><item><title>A&amp;B</title><link>https://ex.com/a/</link><guid isPermaLink=\"true\">https://ex.com/a/</guid><pubDate>Sat, 07 Mar 2026 00:00:00 GMT</pubDate><category>x</category><content:encoded>&lt;p&gt;c&lt;/p&gt;</content:encoded></item></channel></rss>")
+  (test-error "robots: a misspelt setting is an error, not an open door"
+              (site "rb6" "((integrations . (\"robots\")) (robots . ((policy . (((disallow . \"/\")))))))" '())
+              "takes (policies . (...))")
+  (test "analytics: a page without </head> gets them after its doctype"
+        (let ([root (make-project "an4" '(("chezstro.config.ss" . "((integrations . (\"analytics\")) (analytics . ((plausible . \"a.com,b.com\"))))")
+                                          ("src/pages/index.ss" . "`(html (body (p \"x\")))")))])
+          (build-site root)
+          (contains? (out root "index.html") "data-domain=\"a.com,b.com\""))
+        #t)
+  (test "rss-feed: a time and its zone become GMT"
+        (contains? (out (site "rss3" "((site . \"https://ex.com\"))"
+                              '(("src/pages/rss.xml.ss" . "(rss-feed '((title . \"F\") (description . \"D\") (items . (((title . \"A\") (link . \"/a/\") (pub-date . \"2026-03-07T01:00:00+05:00\"))))))")))
+                        "rss.xml")
+                   "<pubDate>Fri, 06 Mar 2026 20:00:00 GMT</pubDate>")
+        #t)
+  (test-error "rss-feed: a date it can't read is an error"
+              (site "rss4" "((site . \"https://ex.com\"))"
+                    '(("src/pages/rss.xml.ss" . "(rss-feed '((title . \"F\") (description . \"D\") (items . (((title . \"A\") (link . \"/a/\") (pub-date . \"March 7, 2026\"))))))")))
+              "pub-date \"March 7, 2026\": give")
+  (test-error "rss-feed: a link is a path from the root or a URL"
+              (site "rss5" "((site . \"https://ex.com\"))"
+                    '(("src/pages/rss.xml.ss" . "(rss-feed '((title . \"F\") (description . \"D\") (items . (((title . \"A\") (link . \"a/b\"))))))")))
+              "give a path from the site's root")
   (test-error "rss-feed needs a site"
               (site "rss2" "()" '(("src/pages/rss.xml.ss" . "(rss-feed '((title . \"F\") (description . \"D\")))")))
               "set (site . \"https://your.domain\")"))
 
+;; chezstro-pfu.6
 (group "content loaders"
   (define (loader-site name config files page)
     (make-project name (append `(("chezstro.config.ss" . "()")

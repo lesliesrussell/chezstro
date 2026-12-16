@@ -158,15 +158,22 @@
       (lambda (out-dir pages)
         (let ([dest (path-join out-dir "robots.txt")])
           (unless (file-exists? dest)
-            (let* ([cfg (let ([c (config-ref 'robots '())]) (if (list? c) c (error 'robots "(robots . (...)) takes an alist" c)))]
+            (let* ([cfg (let ([c (config-ref 'robots '())])
+                          (unless (and (list? c) (for-all (lambda (e) (and (pair? e) (memq (car e) '(policies sitemap)))) c))
+                            ;; a typo mustn't open everything up
+                            (error 'robots "(robots . (...)) takes (policies . (...)) and (sitemap . #t/#f)" c))
+                          c)]
                    [policies (alist-ref cfg 'policies '(((user-agent . "*") (allow . ("/")))))]
                    [strings (lambda (v k) (cond [(string? v) (list v)]
                                                 [(and (list? v) (for-all string? v)) v]
                                                 [else (error 'robots (format "~a takes a path or a list of paths" k) v)]))]
-                   [line (lambda (k v) (when (string-index v #\newline) (error 'robots "no newlines in a value" v)) (string-append k ": " v "\n"))]
+                   [line (lambda (k v) (when (or (string-index v #\newline) (string-index v #\return)) (error 'robots "no line breaks in a value" v)) (string-append k ": " v "\n"))]
                    [site (config-ref 'site #f)]
-                   [sitemap? (and (alist-ref cfg 'sitemap #t) site (config-ref 'sitemap #t))])
-              (unless (and (list? policies) (pair? policies) (for-all list? policies))
+                   ;; the sitemap is written: on by default, or listed by name
+                   [sitemap? (and (alist-ref cfg 'sitemap #t) site
+                                  (or (config-ref 'sitemap #t)
+                                      (let ([l (config-ref 'integrations '())]) (and (list? l) (member "sitemap" l) #t))))])
+              (unless (and (list? policies) (pair? policies) (for-all (lambda (p) (and (list? p) (for-all pair? p))) policies))
                 (error 'robots "policies is a list of alists, each with a user-agent" policies))
               (write-file-string dest
                 (string-append
@@ -181,8 +188,8 @@
                              (apply string-append (map (lambda (a) (line "Disallow" a)) (strings (alist-ref p 'disallow '()) 'disallow)))
                              (let ([d (alist-ref p 'crawl-delay #f)])
                                (cond [(not d) ""]
-                                     [(and (number? d) (>= d 0)) (line "Crawl-delay" (number->string d))]
-                                     [else (error 'robots "crawl-delay is a number of seconds" d)]))
+                                     [(and (integer? d) (exact? d) (>= d 0)) (line "Crawl-delay" (number->string d))]
+                                     [else (error 'robots "crawl-delay is a whole number of seconds" d)]))
                              "\n"))
                          policies))
                   (if sitemap?
@@ -207,11 +214,21 @@
                  (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))) (string->list v)))
       (error 'analytics (format "~a: expected an id or domain of letters, digits, - _ and ." who) v))
     v)
+  (define (https-src who src)
+    (unless (and (string? src) (string-prefix? "https://" src)
+                 (not (exists (lambda (c) (or (memv c '(#\" #\< #\> #\space #\')) (char<? c #\space))) (string->list src))))
+      (error 'analytics (format "~a: src is an https URL" who) src))
+    src)
   (define (analytics-tags)
     (apply string-append
       (map (lambda (e)
              (case (car e)
-               [(plausible) (format "<script defer data-domain=\"~a\" src=\"https://plausible.io/js/script.js\"></script>" (safe-id 'plausible (cdr e)))]
+               [(plausible)   ; a domain ("a.com,b.com" for several), or ((domain . ...) (src . ...)) self-hosted
+                (let* ([o (cdr e)]
+                       [domain (if (string? o) o (alist-ref o 'domain #f))]
+                       [src (if (string? o) "https://plausible.io/js/script.js" (https-src 'plausible (alist-ref o 'src "https://plausible.io/js/script.js")))])
+                  (for-each (lambda (d) (safe-id 'plausible d)) (string-split (or domain "") #\,))
+                  (format "<script defer data-domain=\"~a\" src=\"~a\"></script>" domain src))]
                [(fathom) (format "<script defer data-site=\"~a\" src=\"https://cdn.usefathom.com/script.js\"></script>" (safe-id 'fathom (cdr e)))]
                [(google)
                 (let ([id (safe-id 'google (cdr e))])
@@ -220,10 +237,7 @@
                [(umami)
                 (let* ([o (cdr e)]
                        [id (safe-id 'umami (alist-ref o 'website-id #f))]
-                       [src (alist-ref o 'src "https://cloud.umami.is/script.js")])
-                  (unless (and (string? src) (string-prefix? "https://" src)
-                               (not (exists (lambda (c) (memv c '(#\" #\< #\> #\space))) (string->list src))))
-                    (error 'analytics "umami: src is an https URL" src))
+                       [src (https-src 'umami (alist-ref o 'src "https://cloud.umami.is/script.js"))])
                   (format "<script defer data-website-id=\"~a\" src=\"~a\"></script>" id src))]))
            (analytics-config))))
   (define analytics-integration
@@ -235,10 +249,13 @@
             (let ([tags (analytics-tags)])
               (if (string=? tags "")
                   html
+                  ;; before </head>, else after a leading doctype, else first
                   (let ([i (ci-index html "</head>")])
-                    (if i
-                        (string-append (substring html 0 i) tags (substring html i (string-length html)))
-                        html))))))
+                    (cond
+                      [i (string-append (substring html 0 i) tags (substring html i (string-length html)))]
+                      [(and (eqv? (ci-index html "<!doctype") 0) (string-index html #\>))
+                       => (lambda (gt) (string-append (substring html 0 (+ gt 1)) tags (substring html (+ gt 1) (string-length html))))]
+                      [else (string-append tags html)]))))))
       ;; Google's setup, as a file of its own
       'build-done
       (lambda (out-dir pages)
@@ -251,6 +268,6 @@
     (let ([n (string-length s)] [m (string-length sub)])
       (let loop ([i 0])
         (cond [(> (+ i m) n) #f]
-              [(string-ci=? (substring s i (+ i m)) sub) i]
+              [(let cmp ([k 0]) (or (= k m) (and (char-ci=? (string-ref s (+ i k)) (string-ref sub k)) (cmp (+ k 1))))) i]
               [else (loop (+ i 1))]))))
   )

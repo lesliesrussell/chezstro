@@ -15,8 +15,9 @@ Usage:
   chezstro dev [dir] [opts]     serve with rebuild-on-save and live reload
   chezstro preview [dir] [opts] serve the built dist/ (and on-demand pages)
   chezstro serve [dir] [opts]   production server: same as preview
-  chezstro add <name>... [dir]  set up sitemap, react, preact, vue, svelte,
-                                solid, or a src/integrations/*.ss file
+  chezstro add <name>... [dir]  set up sitemap, robots, analytics, react,
+                                preact, vue, svelte, solid, tailwind, or a
+                                src/integrations/*.ss file
   chezstro routes [dir]         list the routes in src/pages
   chezstro info [dir]           versions, install location and project settings
   chezstro check [dir]          build to a scratch dir and report broken

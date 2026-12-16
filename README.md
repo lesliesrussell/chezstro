@@ -635,10 +635,12 @@ domain only: with a `base`, publish the file there yourself.
 #### analytics
 
 `"analytics"` adds a provider's script to the `<head>` of every built page
-(not in `chezstro dev`):
+(not in `chezstro dev`, nor in an on-demand page that returns a response of
+its own):
 
 ```scheme
-(analytics . ((plausible . "example.com")))
+(analytics . ((plausible . "example.com")))   ; "a.com,b.com" for several
+(analytics . ((plausible . ((domain . "example.com") (src . "https://stats.example.com/js/script.js")))))
 (analytics . ((google . "G-XXXXXXX")))
 (analytics . ((umami . ((website-id . "94db1cb1-...") (src . "https://cloud.umami.is/script.js")))))
 (analytics . ((fathom . "ABCDEFG")))
@@ -646,12 +648,16 @@ domain only: with a `base`, publish the file there yourself.
 
 No script is inline (Google's setup is `/_chezstro/gtag.js`), so under a
 [Content Security Policy](#content-security-policy) add the provider's
-site to `script-resources`, and its collector to a `connect-src` directive.
+site to `script-resources`, keeping `'self'` (it replaces the default:
+`("'self'" "https://plausible.io")`), and its collector to a `connect-src`
+directive.
 
 #### RSS
 
 `rss-feed`, for an endpoint, makes an RSS 2.0 feed as `@astrojs/rss` does.
-It needs `site`; links are made absolute with it.
+It needs `site`. A link is a path from the site's root, made absolute with
+`site` and `base` (so leave `base` out of it, unlike Astro), or a full URL.
+With `(format . file)`, link to `/blog/a.html`.
 
 ```scheme title="src/pages/rss.xml.ss"
 (rss-feed
@@ -667,7 +673,8 @@ It needs `site`; links are made absolute with it.
 
 The feed takes `title`, `description`, `link` (`/` by default), `language`,
 `items` and `custom-data` (SXML for the channel). An item takes `title` or
-`description`, `link`, and optionally `pub-date` (`"YYYY-MM-DD"`), `content`
+`description`, `link`, and optionally `pub-date` (`"YYYY-MM-DD"`, or with a
+time and zone, `"2026-03-07T10:30:00+02:00"`; anything else is an error), `content`
 (an HTML string or SXML, as `content:encoded`), `categories` and `author`.
 
 ### Dev toolbar apps
