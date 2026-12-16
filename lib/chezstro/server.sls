@@ -14,7 +14,8 @@
           dev-middleware  ; chezstro-x8u
           rewrite-matcher  ; chezstro-pfu.1
           read-request-head  ; chezstro-pfu.7.2
-          accepts-gzip? compressible-type? gzip-negotiate)  ; chezstro-pfu.7.3
+          accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
+          send-stream client-http11?)  ; chezstro-2tg.8
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -203,6 +204,7 @@
   (define idle-ms 5000)             ; an open connection waits this long for the next request
   (define max-requests 100)         ; then closes, so no client holds a thread forever
   (define keep-alive? (make-thread-parameter #f))
+  (define client-http11? (make-thread-parameter #t))   ; chezstro-2tg.8: HTTP/1.0 has no chunked bodies
   (define (connection-header) (if (keep-alive?) "Connection: keep-alive\r\nKeep-Alive: timeout=4\r\n" "Connection: close\r\n"))   ; below idle-ms, so a client never races the close
   (define max-head-bytes 16384)
 
@@ -687,7 +689,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                      (< (+ count 1) max-requests)
                                      (< active-connections (- max-connections 16)))])
                      ;; chezstro-px0: headers and body for on-demand pages
-                     (parameterize ([keep-alive? keep]
+                     (parameterize ([keep-alive? keep] [client-http11? http11?]   ; chezstro-2tg.8
                                     ;; chezstro-pfu.7.3: every Accept-Encoding line, joined
                                     [accept-gzip? (let ([vs (map cdr (filter (lambda (h) (string=? (car h) "accept-encoding")) headers))])
                                                     (and (pair? vs) (accepts-gzip? (string-join vs ","))))]
@@ -863,8 +865,86 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                          [else default-type]))]
            [extra (map (lambda (h) (string-append (car h) ": " (cdr h)))
                        (filter (lambda (h) (not (string-ci=? (car h) "content-type"))) hs))])
-      (apply respond client (response-status res) type (response-body res) (string=? method "HEAD") extra)
-      (log-request method raw-path (response-status res) start)))
+      (if (stream-body? (response-body res))   ; chezstro-2tg.8
+          (log-request method raw-path
+                       (if (send-stream client (response-status res) type (stream-body-proc (response-body res)) (string=? method "HEAD") extra raw-path)
+                           (response-status res)
+                           (format "~a, cut short" (response-status res)))
+                       start)
+          (begin
+            (apply respond client (response-status res) type (response-body res) (string=? method "HEAD") extra)
+            (log-request method raw-path (response-status res) start)))))
+
+  ;; chezstro-2tg.8
+  ;; Chunked transfer: the head now, then a chunk per (send x). Not
+  ;; compressed. If the producer fails after the head went out, the stream
+  ;; is cut short (no final chunk) and the connection closed, so the client
+  ;; can tell it is incomplete.
+  ;; chezstro-2tg.8: open streams are capped below the connection limit, so
+  ;; long ones (server-sent events) can't take every connection
+  (define max-streams (quotient max-connections 2))
+  (define open-streams 0)
+  (define streams-lock (make-mutex))
+
+  ;; -> #t when the stream ended normally (or had no body), #f when cut short
+  (define (send-stream fd code type proc head? extra raw-path)
+    (let* ([no-body? (or (= code 204) (= code 304))]
+           ;; HTTP/1.0: the body runs until the connection closes
+           [chunked? (client-http11?)]
+           [fail-box (send-failed)]   ; this connection's, whichever thread sends
+           [close! (lambda () (when fail-box (set-box! fail-box #t)))]
+           [admitted? (or head? no-body?
+                          (with-mutex streams-lock
+                            (and (< open-streams max-streams) (begin (set! open-streams (+ open-streams 1)) #t))))])
+      (if (not admitted?)
+          (begin
+            (respond fd 503 "text/plain" "too many open streams; try again shortly" #f "Retry-After: 5")
+            #f)
+          (let ([head (string-append
+                        (format "HTTP/1.1 ~a ~a\r\n" code (status-text code))
+                        (if no-body? "" (format "Content-Type: ~a\r\n~a" type (if chunked? "Transfer-Encoding: chunked\r\n" "")))
+                        (if (exists (lambda (h) (string-ci-prefix? "cache-control:" h)) extra) "" "Cache-Control: no-store\r\n")
+                        ;; buffering proxies (nginx) would hold the chunks back
+                        (if (exists (lambda (h) (string-ci-prefix? "x-accel-buffering:" h)) extra) "" "X-Accel-Buffering: no\r\n")
+                        (if chunked? (connection-header) "Connection: close\r\n")
+                        (apply string-append (map (lambda (h) (string-append h "\r\n")) extra))
+                        "\r\n")])
+            (unless chunked? (close!))   ; the end of the body is the close
+            (if (or head? no-body?)
+                (begin (send-all fd (string->utf8 head)) #t)
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (and (send-all fd (string->utf8 head))
+                         (let* ([lock (make-mutex)]
+                                [done? #f]   ; once set, send never touches fd again
+                                [gone (condition (make-error) (make-who-condition 'send)
+                                                 (make-message-condition "the stream has ended (the client went away, or the response is finished)"))]
+                                [send (lambda (x)
+                                        (let ([bv (cond [(bytevector? x) x]
+                                                        [(string? x) (string->utf8 x)]
+                                                        [else (error 'send "send takes a string, a bytevector or an SXML element" x)])])
+                                          (with-mutex lock   ; one chunk at a time, from any thread
+                                            (when done? (raise gone))
+                                            (when (> (bytevector-length bv) 0)   ; an empty chunk would end the stream
+                                              (unless (parameterize ([send-failed fail-box])
+                                                        (send-all fd (if chunked?
+                                                                         (bytevector-append* (string->utf8 (format "~x\r\n" (bytevector-length bv))) bv (string->utf8 "\r\n"))
+                                                                         bv)))
+                                                (set! done? #t)
+                                                (raise gone))))))]
+                                [finish! (lambda () (with-mutex lock (set! done? #t)))])
+                           (guard (c [(eq? c gone) (finish!) (close!) #f]   ; the client went away
+                                     [#t (finish!)
+                                         (log-line (current-output-port) "  error streaming ~a (the response was cut short):\n  ~a\n"
+                                                   raw-path (string-replace-all (condition->string c) "\n" "\n  "))
+                                         (close!)
+                                         #f])
+                             ;; however proc leaves (a return, an error, a continuation), send is dead after
+                             (dynamic-wind void (lambda () (proc send)) finish!)
+                             (when chunked? (send-all fd (string->utf8 "0\r\n\r\n")))
+                             #t))))
+                  (lambda () (with-mutex streams-lock (set! open-streams (- open-streams 1))))))))))
 
   ;; chezstro-pfu.2
   ;; <base>_actions/name -> the action's symbol, or #f.

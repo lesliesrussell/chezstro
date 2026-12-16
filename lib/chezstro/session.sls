@@ -20,7 +20,7 @@
 ;; The memory driver forgets everything when the server restarts; fs keeps
 ;; it, and stores values with write, so they must read back equal.
 (library (chezstro session)
-  (export current-session make-session-slot session-finish
+  (export current-session make-session-slot session-finish seal-session!   ; chezstro-2tg.8
           session-get session-set! session-delete! session-keys session-id
           session-regenerate! session-destroy!)
   (import (chezscheme) (chezstro util) (chezstro context) (chezstro request))
@@ -158,10 +158,18 @@
   ;; refresh?: an old session more than half expired is saved again.
   (define-record-type slot
     (fields (mutable state) (mutable id) (mutable old) (mutable data) (mutable dirty?)
-            (mutable clear?) (mutable refresh?)))
+            (mutable clear?) (mutable refresh?)
+            (mutable sealed?)))   ; chezstro-2tg.8: the cookie went out; no more changes
 
   (define current-session (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
-  (define (make-session-slot) (make-slot 'unloaded #f #f #f #f #f #f))
+  (define (make-session-slot) (make-slot 'unloaded #f #f #f #f #f #f #f))
+  ;; chezstro-2tg.8
+  (define (seal-session! s) (when s (slot-sealed?-set! s #t)))
+  (define (writable-slot who)
+    (let ([s (the-slot who)])
+      (when (slot-sealed? s)
+        (error who "the session cookie was already sent: change the session before returning the stream-response"))
+      s))
 
   (define (the-slot who)
     (let ([s (current-session)])
@@ -193,14 +201,14 @@
       (equal? (read (open-string-input-port (format "~s" v))) v)))
 
   (define (session-set! key value)
-    (let ([s (the-slot 'session-set!)])
+    (let ([s (writable-slot 'session-set!)])
       (when (and (eq? (driver) 'fs) (not (and (storable? key) (storable? value))))
         (error 'session-set! "the fs driver stores values with write; this one would not read back equal" value))
       (hashtable-set! (slot-data s) key value)
       (slot-dirty?-set! s #t)))
 
   (define (session-delete! key)
-    (let ([s (the-slot 'session-delete!)])
+    (let ([s (writable-slot 'session-delete!)])
       (when (hashtable-contains? (slot-data s) key)
         (hashtable-delete! (slot-data s) key)
         (slot-dirty?-set! s #t))))
@@ -215,13 +223,14 @@
 
   ;; A new id for the same data; the old one stops working.
   (define (session-regenerate!)
-    (let ([s (the-slot 'session-regenerate!)])
+    (let ([s (writable-slot 'session-regenerate!)])
       (slot-id-set! s (random-id))
       (slot-dirty?-set! s #t)))
 
   (define (session-destroy!)
     (let ([s (current-session)])
       (unless s (the-slot 'session-destroy!))
+      (writable-slot 'session-destroy!)
       (let ([sent (request-cookie (cookie-name))])
         (when (valid-id? sent) (store-delete! sent))
         (when (and (slot-id s) (not (equal? (slot-id s) sent))) (store-delete! (slot-id s)))
