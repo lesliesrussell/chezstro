@@ -68,6 +68,7 @@
       ;; its folder is served: one of the project's own, not the project itself
       (let ([segs (string-split entry #\/)])
         (when (or (string-prefix? "/" entry) (< (length segs) 2)
+                  (and (= (length segs) 2) (string=? (car segs) "src"))   ; not all of src/
                   (exists (lambda (s) (or (member s '("" "." "..")) (string-prefix? "." s))) segs))
           (bad "entry ~s: give a path in a folder of the project (src/toolbar/app.js), without . or .. parts" entry)))
       (when (and icon (not (string? (cdr icon)))) (bad "icon must be a string"))

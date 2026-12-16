@@ -1131,7 +1131,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         ;; loads: scripts, styles, data, images, fonts
         [(or (not app) (null? (cdr segs))
              (exists (lambda (s) (or (string=? s "") (char=? (string-ref s 0) #\.)
-                                     (exists (lambda (c) (char<? c #\space)) (string->list s))))
+                                     (exists (lambda (c) (or (char<? c #\space) (char=? c #\delete))) (string->list s))))
                      (cdr segs))
              (not (exists (lambda (x) (string-suffix? x (string-downcase (car (last-pair segs)))))
                           '(".js" ".mjs" ".css" ".json" ".svg" ".png" ".jpg" ".jpeg" ".gif" ".webp" ".avif" ".woff" ".woff2"))))
@@ -1140,8 +1140,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
          (let* ([entry (cdr (assq 'entry app))]
                 [dir (path-parent (path-join root entry))]
                 [file (path-join dir (string-join (cdr segs) "/"))]
-                ;; and no links out of it
-                [linked? (let loop ([p dir] [rest (cdr segs)])
+                ;; and no links on the way, from the project down
+                [linked? (let loop ([p root]
+                                    [rest (append (let ([e (string-split entry #\/)]) (reverse (cdr (reverse e)))) (cdr segs))])
                            (and (pair? rest)
                                 (let ([q (path-join p (car rest))])
                                   (or (file-symbolic-link? q) (loop q (cdr rest))))))])

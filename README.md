@@ -628,15 +628,17 @@ export default {
 };
 ```
 
-- `id` (lowercase letters, digits and `-`), `name` and `entry` (a `.js` or
-  `.mjs` file in a folder of the project, `src/toolbar/app.js`) are needed; `icon` is SVG markup or a short text, and the
+- `id` (lowercase letters, digits and `-`), `name` and `entry` (a `.js`
+  or `.mjs` file in a folder of the project such as `src/toolbar/app.js`,
+  not `src/` itself) are needed; `icon` is SVG markup or a short text, and the
   name shows when there's none. Give `'dev-toolbar-app` more than once for
   more apps.
 - The toolbar imports the entry when it starts, and calls `init(canvas,
   app)`. `canvas` is the app's panel, inside the toolbar's shadow root, so
-  neither the page's CSS nor the toolbar's reaches it. The entry can import
+  the page's CSS doesn't reach it, and of the toolbar's only the panel's
+  box, colours and font do. The entry can import
   files from its own folder and below: the dev server serves that folder's
-  scripts, styles, JSON, images and fonts (no dotfiles, no links out of it),
+  scripts, styles, JSON, images and fonts (no dotfiles, no symbolic links),
   so keep the app in a folder of its own. Apps start side by side; one that
   never finishes `init` holds up no other.
 - `app` has `id`, `name`, `onToggled(callback)` (called with `{state}` when
