@@ -36,6 +36,7 @@
           (only (chezstro island-ssr) reset-island-ssr!)   ; chezstro-2tg.1
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro deploy)  ; chezstro-r4d.5
+          (only (chezstro css) minify-css)  ; chezstro-ui2.3
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
@@ -45,7 +46,8 @@
           (only (chezstro sodium) aead-random-nonce?)
           (only (chezstro fonts) reset-fonts! prepare-fonts! font-source-files font-cache-dir)   ; chezstro-2tg.5
           (only (chezstro assets) reset-assets! prepare-assets! asset-manifest-files)   ; chezstro-ui2.1, chezstro-ui2.2
-          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!))   ; chezstro-ui2.2
+          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!
+                maybe-minify-js))   ; chezstro-ui2.2
 
   (define default-config
     '((site . #f)
@@ -182,13 +184,20 @@
                    [styles (make-style-collector)])
                (parameterize ([page-islands islands] [page-styles styles]
                               ;; chezstro-ui2.14: its React islands' ids apart from the page's
-                              [island-prefix-base (string-append "s" (number->string (string-hash token) 36) "r")])
+                              ;; (i, its place on the page; the token if there's none)
+                              [island-prefix-base
+                               (let ([i (request-query "i")])
+                                 (string-append "s" (if (and i (> (string-length i) 0) (< (string-length i) 40)
+                                                             (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (char=? c #\-)))
+                                                                      (string->list i)))
+                                                        i
+                                                        (string-append (string-downcase (number->string (string-hash token) 36)) "-"))))])
                  (with-component-scope
                    (lambda ()
                      (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]
                             [css (collected-styles styles)]
                             [out (string-append
-                                   (if (null? css) "" (string-append "<style>" (escape-style-close (string-join css "\n")) "</style>"))
+                                   (if (null? css) "" (string-append "<style>" (style-text css) "</style>"))   ; chezstro-ui2.3
                                    (if (> (hashtable-size islands) 0)
                                        (format "<script type=\"module\" src=\"~a\"></script>"
                                                (path-join (config-ref 'base "/") "_chezstro/islands.js"))
@@ -255,7 +264,8 @@
     (if (not (stream-body? (response-body res)))
         res
         (let ([req (current-request)] [locals (current-locals)] [page (current-page)]
-              [sess (current-session)] [action (current-action-result)])
+              [sess (current-session)] [action (current-action-result)]
+              [islands (page-islands)])   ; chezstro-ui2.14
           (seal-session! sess)
           (wrap-stream res
             (lambda (proc)
@@ -265,7 +275,8 @@
                     (parameterize ([current-request req] [current-locals locals] [current-page page]
                                    [current-session sess] [current-action-result action]
                                    [current-response-state headers-sent] [aead-random-nonce? #t]
-                                   [page-styles #f])   ; components keep their styles inline
+                                   [page-styles #f]   ; components keep their styles inline
+                                   [page-islands islands])   ; chezstro-ui2.14: useId prefixes go on counting
                       (with-component-scope
                         (lambda ()
                           (proc (lambda (x)
@@ -843,6 +854,11 @@ export const actions = new Proxy({}, {
           (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
                          dev-toolbar-js "</script>"))))
 
+  ;; chezstro-ui2.3: a page's <style> text, minified in builds
+  (define (style-text css)
+    (let ([s (string-join css "\n")])
+      (escape-style-close (if (minify-output?) (minify-css s) s))))
+
 ;; chezstro-ui2.6
   ;; (prefetch . #t), or ((prefetch-all . #t) (default-strategy . "viewport")):
   ;; -> (strategy . all?), or #f when off
@@ -871,7 +887,7 @@ export const actions = new Proxy({}, {
                      ;; chezstro-7ua: hoisted component styles
                      (inject-before-head-close
                        html
-                       (string-append "<style>" (escape-style-close (string-join styles "\n")) "</style>")))]
+                       (string-append "<style>" (style-text styles) "</style>")))]   ; chezstro-ui2.3
            [html (if islands?
                      (inject-before-head-close
                        html
@@ -1276,9 +1292,10 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                 ;; chezstro-pfu.1
                                 (let ([html (prerender-with-middleware project file url '() '()
                                               (lambda ()
-                                                (finish-html (parameterize ([page-islands islands] [page-styles styles])
-                                                               (render-markdown-page file url))
-                                                             (> (hashtable-size islands) 0) (collected-styles styles))))])
+                                                ;; chezstro-u4o: render first, then ask what it used
+                                                (let ([out (parameterize ([page-islands islands] [page-styles styles])
+                                                             (render-markdown-page file url))])
+                                                  (finish-html out (> (hashtable-size islands) 0) (collected-styles styles)))))])
                                   (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                   (emit! route url (route-output-path route '() fmt) html)))]
                              [else
@@ -1398,7 +1415,12 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                  (for-each (lambda (rel)
                              ;; chezstro-ui2.2: TypeScript and JSX are served compiled
                              (unless (compiled-island-ext? rel)
-                               (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel))))
+                               ;; chezstro-ui2.3: plain JavaScript minified when esbuild is there
+                               (if (let ([r (string-downcase rel)]) (or (string-suffix? ".js" r) (string-suffix? ".mjs" r)))
+                                   (write-file-string (path-join out-dir "_islands" rel)
+                                                      (maybe-minify-js (string-append "src/islands/" rel)
+                                                                       (let ([s (read-file-string (path-join islands-dir rel))]) (if (string? s) s ""))))
+                                   (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))))
                            (directory-walk islands-dir))
                  (emit-island-modules! out-dir)   ; chezstro-ui2.2
                  ;; chezstro-px0: on-demand pages may use either runtime

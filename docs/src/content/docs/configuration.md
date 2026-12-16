@@ -38,6 +38,9 @@ order: 1
 | `highlight` | `#t` | `#f` turns [syntax highlighting](../syntax-highlighting/) off |
 | `code-theme` | `"ember"` | the highlighting theme: `ember`, `paper`, `auto` (follows the reader's light or dark setting) or `none` |
 | `import-map` | none | module URLs for [framework islands](../framework-islands/) |
+| `node-timeout` | `60` | seconds one Node render or asset build may take before it's stopped; `#f` for no limit |
+| `jsx-import-source` | React's, or Preact's with only Preact in `import-map` | the JSX runtime for [TypeScript and JSX](../framework-islands/#typescript-and-jsx) islands and scripts |
+| `minify` | `#t` | in builds (never in `dev`): stylesheets and scoped styles lose whitespace and comments; compiled islands and bundled scripts are minified by esbuild, and so is plain JavaScript when the project has esbuild installed. `#f` keeps everything as written |
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
 | `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |

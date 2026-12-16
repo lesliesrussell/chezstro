@@ -1451,6 +1451,63 @@
           (list (contains? (read-file-string (path-join root "dist/intro/index.html")) "<h1 id=\"hi-v2\">Hi v2</h1><aside class=\"tip\"><p>x</p></aside>")
                 (contains? (read-file-string (path-join root "dist/index.html")) "<aside class=\"note\"><p>y</p></aside>")))
         '(#t #t))
+  ;; chezstro-ui2.13
+  (test "a partial, relative to its file, with its own variables and the page's"
+        (let ([root (make-project "mdoc-partial" '(("chezstro.config.ss" . "((markdoc . ((variables . ((site . \"S\"))))))")
+                                                   ("src/pages/a.mdoc" . "{% partial file=\"_p/hi.mdoc\" variables={who: \"you\", \"n-x\": [1, 2]} /%}\n")
+                                                   ("src/pages/_p/hi.mdoc" . "Hi {% $who %} at {% $site %}\n\n{% partial file=\"_in.mdoc\" /%}\n")
+                                                   ("src/pages/_p/_in.mdoc" . "*in*\n")))])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist/a/index.html")) "<p>Hi you at S</p><p><em>in</em></p>"))
+        #t)
+  (test-error "a partial that includes itself"
+        (let ([root (make-project "mdoc-loop" '(("src/pages/a.mdoc" . "{% partial file=\"_l.mdoc\" /%}\n")
+                                                ("src/pages/_l.mdoc" . "{% partial file=\"_l.mdoc\" /%}\n")))])
+          (build-site root))
+        "partial _l.mdoc includes itself")
+  (test-error "a missing partial"
+        (let ([root (make-project "mdoc-nopart" '(("src/pages/a.mdoc" . "{% partial file=\"_x.mdoc\" /%}\n")))])
+          (build-site root))
+        "partial _x.mdoc: no file")
+  (test "a table: the first row is the head, cells hold Markdown, annotations apply"
+        (parameterize ([markdoc-enabled? #t])
+          (markdown->sxml "{% table .t %}\n* A\n* **B**\n---\n* 1\n* `2`\n---\n* 3\n* 4\n{% /table %}\n"))
+        '((table (@ (class "t")) (thead (tr (th "A") (th (strong "B"))))
+                 (tbody (tr (td "1") (td (code "2"))) (tr (td "3") (td "4"))))))
+  (test "a --- in a code block inside a cell doesn't split the row"
+        (let ([html (sxml->html (parameterize ([markdoc-enabled? #t])
+                                  (markdown->sxml "{% table %}\n* A\n---\n* x\n\n  ```\n  ---\n  ```\n{% /table %}\n")))])
+          (list (length (filter (lambda (i) (string-prefix? "<tr>" (substring html i (string-length html))))
+                                (iota (string-length html))))
+                (contains? html "<span class=\"line\">---</span>")))
+        '(2 #t))
+  (test-error "a partial that includes itself through ./ or .."
+        (let ([root (make-project "mdoc-loop2" '(("src/pages/a.mdoc" . "{% partial file=\"sub/_a.mdoc\" /%}\n")
+                                                 ("src/pages/sub/_a.mdoc" . "{% partial file=\"../sub/./_a.mdoc\" /%}\n")))])
+          (build-site root))
+        "includes itself")
+  (test "a partial: frontmatter dropped, its own link definitions, / from the root, errors name it"
+        (let ([root (make-project "mdoc-part2" '(("src/pages/a.mdoc" . "[d]\n\n{% partial file=\"/src/_p/x.mdoc\" /%}\n\nafter [d]\n")
+                                                 ("src/_p/x.mdoc" . "---\ntitle: X\n---\nin [d]\n\n[d]: /p\n")
+                                                 ("src/pages/b.mdoc" . "{% partial file=\"../_p/bad.mdoc\" /%}\n")
+                                                 ("src/_p/bad.mdoc" . "{% nosuch %}\nx\n{% /nosuch %}\n")))])
+          (list (guard (e [#t (contains? (condition-message e) "in partial tests/.tmp/mdoc-part2/src/_p/bad.mdoc: unknown tag {% nosuch %}")]) (build-site root) #f)
+                (begin (delete-file (path-join root "src/pages/b.mdoc")) (build-site root)
+                       (let ([h (read-file-string (path-join root "dist/a/index.html"))])
+                         (list (contains? h "<p>[d]</p><p>in <a href=\"/p\">d</a></p><p>after [d]</p>") (contains? h "title: X"))))))
+        '(#t (#t #f)))
+  (test "table rows: breaks inside a cell, ***, conditional rows, an empty head"
+        (parameterize ([markdoc-enabled? #t] [markdoc-variables '((x . #t) (y . #f))])
+          (map (lambda (s) (sxml->html (markdown->sxml s)))
+               '("{% table %}\n* A\n---\n* a\n\n  ---\n\n  after\n{% /table %}\n"
+                 "{% table %}\n* H\n***\n* a\n{% if $x %}\n---\n* b\n{% /if %}\n{% if $y %}\n---\n* c\n{% /if %}\n{% /table %}\n"
+                 "{% table %}\n---\n* a\n{% /table %}\n")))
+        '("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td><p>a</p><hr><p>after</p></td></tr></tbody></table>"
+          "<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>"
+          "<table><thead></thead><tbody><tr><td>a</td></tr></tbody></table>"))
+  (test-error "a table row that isn't a list"
+        (parameterize ([markdoc-enabled? #t]) (markdown->sxml "{% table %}\nplain\n{% /table %}\n"))
+        "each row is a list")
   (test-error "a bad tags table is an error"
         (let ([root (make-project "mdoc-bad" '(("chezstro.config.ss" . "((markdoc . ((tags . ((callout . \"Callout\"))))))") ("src/pages/a.mdoc" . "x")))])
           (build-site root))
@@ -1499,10 +1556,38 @@
         (let ([html (site "ssr-prefix" "`(div (island (@ (component \"C\") (framework \"react\") (client \"load\")))
                                               (island (@ (component \"C\") (framework \"vue\") (client \"load\")))
                                               (island (@ (component \"C\") (framework \"react\") (client \"only\"))))")])
-          (list (and (contains? html "prefix=\"r0-\"") (contains? html "prefix=\"r1-\""))
+          (list (let loop ([from 0] [acc '()])
+                  (let ([i (string-contains html "prefix=\"r" from)])
+                    (if i
+                        (loop (+ i 1) (cons (substring html (+ i 8) (string-contains html "\"" (+ i 8))) acc))
+                        (and (= (length acc) 2) (not (string=? (car acc) (cadr acc)))
+                             (for-all (lambda (p) (string-suffix? "-" p)) acc)))))
                 (contains? html "ssr=\"\" prefix=\"r")
                 (contains? html "framework=\"vue\" ssr=\"\" props")))
         '(#t #t #t))
+  ;; chezstro-ui2.7
+  (test-error "a render past (node-timeout . n) is stopped"
+              (let ([root (make-project "ssr-slow" `(("src/islands/Slow.js" . "export default () => null;")
+                                                     ("chezstro.config.ss" . "((node-timeout . 0.5))")
+                                                     ("src/pages/index.ss" . "`(p (island (@ (component \"Slow\") (framework \"react\"))))")))]
+                    [slow (path-join tmp "slow-node")])
+                (write-file-string slow "#!/bin/sh\nwhile IFS= read -r line; do sh -c 'sleep 30; true'; done\n")   ; a grandchild
+                (chmod slow #o755)
+                (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" slow))
+                              (lambda () (build-site root))
+                              (lambda () (putenv "CHEZSTRO_NODE" fake-node))))
+              "took longer than 0.5 seconds in Node, so it was stopped. If it needs longer, raise (node-timeout . 1.0)")
+  (test "after a timeout the next render starts a fresh Node"
+        (contains? (site "ssr-after-slow" "`(p (island (@ (component \"C\") (framework \"react\"))))") "<b>react:{}</b>")
+        #t)
+  ;; chezstro-u4o
+  (test "an island on an MDX page loads the islands runtime"
+        (let ([root (make-project "ssr-mdx" '(("src/islands/C.js" . "export default () => null;")
+                                              ("src/pages/m.mdx" . "# Hi\n\n{(island (@ (component \"C\") (framework \"react\") (client \"load\")))}\n")))])
+          (build-site root)
+          (let ([h (read-file-string (path-join root "dist/m/index.html"))])
+            (list (contains? h "<chez-island") (contains? h "_chezstro/islands.js"))))
+        '(#t #t))
   (test "a hydrated island carries the server HTML and the ssr attribute"
         (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
           (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))
@@ -1542,7 +1627,7 @@
                        "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
                        "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"[^\"]*\\/\\([^\"/]*\\)\".*/\\1/')\n"
                        "  case \"$f\" in bad.scss) printf '\\001chz {\"id\":%s,\"error\":\"Error: Undefined variable.\"}\\n' \"$id\";;\n"
-                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
+                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*!node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
       (chmod css-node #o755)
       (putenv "CHEZSTRO_NODE" css-node)
       #t))
@@ -1566,7 +1651,7 @@
         (linked (site "css-sass" '(("src/styles/s.scss" . "$a: 1px; p{margin:$a}"))
                       "`(html (head (Stylesheet (@ (src \"s.scss\")))) (body))")
                 "s")
-        "/*node:s.scss*/")
+        "/*!node:s.scss*/")
   (test "which sheets need Node"
         (let ([root (make-project "css-needs" '(("src/styles/a.css" . "")))])
           (list (needs-node? root "a.css" "a{}")
@@ -1699,6 +1784,7 @@
                        "  case \"$line\" in\n"
                        "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
+                       "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
                        "  *) printf '\\001chz {\"id\":%s,\"html\":\"<b>imported:%s</b>\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
@@ -1765,6 +1851,18 @@
   (test-error "Script names a script"
               (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
               "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
+  (test "plain JavaScript is minified when the project has esbuild, and not without it"
+        (map (lambda (esbuild? config)
+               (let ([root (site (format "im-min-~a-~a" esbuild? (and config #t))
+                                 `(("src/islands/C.js" . "export default 1;") ("src/scripts/p.js" . "console.log(1);")
+                                   ,@(if esbuild? '(("node_modules/esbuild/package.json" . "{}")) '()))
+                                 "`(html (head (Script (@ (src \"p.js\")))) (body (island (@ (component \"C\") (client \"load\")))))"
+                                 (or config "()"))])
+                 (let* ([html (out root "index.html")] [i (string-contains html "/_assets/js/p.")])
+                   (list (out root "_islands/C.js") (out root (substring html (+ i 1) (string-contains html "\"" i)))))))
+             '(#t #f #t) '(#f #f "((minify . #f))"))
+        '(("/*min*/" "/*min*/") ("export default 1;" "console.log(1);") ("export default 1;" "console.log(1);")))
+
   (test-error "a compiled island sits in src/islands/ itself"
               (site "im-sub" '(("src/islands/lib/S.tsx" . "x")) "`(p (island (@ (component \"lib/S\") (client \"load\"))))")
               "src/islands/lib/S.js (or .ts, .tsx, .jsx) does not exist")
@@ -1787,6 +1885,57 @@
               (site "im-none" '() "`(p (island (@ (component \"Nope\") (client \"load\"))))")
               "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
   (putenv "CHEZSTRO_NODE" ""))
+
+;; chezstro-ui2.3
+(group "minify"
+  (define (styled name config)
+    (let ([root (make-project name `(("src/components/C.ss" . "(define-component (C) `(p (style \"p { color : red ; }\") \"x\"))")
+                                     ("src/styles/g.css" . "a {\n  color : blue ;\n}\n")
+                                     ("src/pages/index.ss" . "`(html (head (Stylesheet (@ (src \"g.css\")))) (body (C)))")
+                                     ,@(if config (list (cons "chezstro.config.ss" config)) '())))])
+      (build-site root)
+      (let* ([html (read-file-string (path-join root "dist/index.html"))]
+             [i (string-contains html "/_assets/css/")]
+             [sheet (read-file-string (path-join root "dist" (substring html (+ i 1) (string-contains html "\"" i))))])
+        (list (and (string-contains html "{color :red}") #t) sheet))))
+  (test "whitespace and comments go; strings, url() and notices stay"
+        (map minify-css
+             '("a :hover , b > c {\n  color : red ;\n  margin: calc(1px + 2px) !important ;\n}\n"
+               "/* x */ a{b:c} /*! keep */ @media (min-width: 600px) { a { x: \"  s ; } \" } }"
+               "a { background: url( a.png ) no-repeat; content: 'it\\'s' }"
+               "a{x:y;}b{}  c{--v: 1 2}"
+               "div/**/p{}"
+               "a{x:1;;}"))
+        '("a :hover,b > c{color :red;margin:calc(1px + 2px)!important}"
+          "a{b:c}/*! keep */ @media (min-width:600px){a{x:\"  s ; } \"}}"
+          "a{background:url( a.png ) no-repeat;content:'it\\'s'}"
+          "a{x:y}b{}c{--v:1 2}"
+          "div/**/p{}"
+          "a{x:1;}"))
+  ;; chezstro-ui2.3
+  (test "escapes are text: quotes, ; } : , and hex escapes with their space"
+        (map minify-css
+             '(".b\\:c-\\[\\'\\'\\]::before { x: ''; } .t::after { content: 'a  b'; }"
+               ".a{font-family:x\\;}.b{color:red}"
+               ".x\\} .y, .w\\: .z, .e\\, .f {}"
+               ".u\\31  .v {}"
+               ".p/**/:hover, .q/* c */.r, a /* c */ b {}"
+               "@media screen and/**/(min-width: 1px){}"))
+        '(".b\\:c-\\[\\'\\'\\]::before{x:''}.t::after{content:'a  b'}"
+          ".a{font-family:x\\;}.b{color:red}"
+          ".x\\} .y,.w\\: .z,.e\\, .f{}"
+          ".u\\31  .v{}"
+          ".p:hover,.q.r,a b{}"
+          "@media screen and/**/(min-width:1px){}"))
+  (test "a build minifies scoped styles and stylesheets"
+        (styled "min-on" #f)
+        '(#t "a{color :blue}"))
+  (test "(minify . #f) keeps them as written"
+        (styled "min-off" "((minify . #f))")
+        '(#f "a {\n  color : blue ;\n}\n"))
+  (test "dev doesn't minify"
+        (parameterize ([current-dev? #t]) (minify-output?))
+        #f))
 
 ;; chezstro-2tg.5
 (group "fonts"
@@ -2060,7 +2209,7 @@
         '(200 #t #t))
   (test "changed tokens, other components and unknown names"
         (let* ([root (si-site "si-bad" island-page)] [_ (build-site root)] [src (island-src root)]
-               [i (- (string-length src) 4)]
+               [i (- (or (string-index src #\&) (string-length src)) 4)]   ; in the token
                [bad (string-append (substring src 0 i) (if (char=? (string-ref src i) #\A) "B" "A") (substring src (+ i 1) (string-length src)))])
           (list (car (fetch-island root bad))
                 (car (fetch-island root (string-replace-all src "Greeting" "Other")))

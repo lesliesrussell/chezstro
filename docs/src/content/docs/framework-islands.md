@@ -85,13 +85,22 @@ export default function Chart({ points }: { points: number[] }) {
 - **Svelte, Solid and `.vue` files:** they need their own compilers. Build
   them into an ES module in `src/islands/` with your framework's tooling.
 
-- **`useId`:** each React island on a page gets its own id prefix (`r0-`,
-  `r1-`, in its `prefix` attribute), used on the server and when it
-  hydrates, so two islands' `useId` ids never collide, as in Astro.
+- **`useId`:** each React island gets its own id prefix, in its `prefix`
+  attribute (`rt76a-0-`: the page's URL hashed, then a count), used on the
+  server and when it hydrates. Two islands' `useId` ids don't collide on
+  one page, nor when the router carries an island to another page; a
+  server island's islands count from its own place on the page.
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,
   `chezstro dev` uses `development`. What components log goes to
   `.chezstro-cache/ssr/node.log`.
+- **Time limit:** a render, or a stylesheet or script build, that takes longer
+  than `(node-timeout . 60)` seconds is stopped. The build fails with a
+  message naming it (`chezstro dev` shows it on the error page; `serve`
+  logs it and answers 500), and the next request starts a fresh `node`.
+  Each request's clock starts when its turn comes, so requests queued
+  behind a stuck one wait for it first. Set `(node-timeout . #f)` for no
+  limit.
 - A component that throws fails the build (or shows the dev error page),
   naming the island.
 - Svelte and Solid compile components differently for the server, so for
@@ -101,9 +110,9 @@ export default function Chart({ points }: { points: number[] }) {
   children: its HTML is the component's.
 - Renders run one at a time, so a component that waits on something slow
   (a fetch at render time) holds up the others; one that never finishes
-  holds up the build.
+  is stopped at the time limit (above).
 - Pages rendered per request render their islands every time; prerendered
-  ones reuse a render with the same props within a build.
+  ones reuse a render with the same props (and prefix) within a build.
 - A standalone server (`(adapter . standalone)`) rendering on-demand pages
   with framework islands needs Node and the packages where it runs:
   prerendered pages already hold their HTML.

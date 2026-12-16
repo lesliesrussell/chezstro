@@ -6,10 +6,11 @@
 ;; _islands/Counter.js and the server renders from. Its own imports
 ;; (./util.ts) are bundled in; npm packages stay imports, resolved by the
 ;; import map in the browser and by node_modules on the server, so one copy
-;; of a framework serves every island. A plain Counter.js is used as written.
+;; of a framework serves every island. A plain Counter.js is only minified.
 (library (chezstro island-modules)
   (export island-source island-module reset-island-modules! emit-island-modules!
-          compiled-island-ext? jsx-import-source)
+          compiled-island-ext? jsx-import-source
+          maybe-minify-js)   ; chezstro-ui2.3
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
@@ -67,7 +68,8 @@
                          (string-append "\"op\":\"js\",\"file\":" (json->string (absolute src))
                                         ",\"root\":" (json->string (absolute (current-root)))
                                         ",\"bundlePackages\":false"
-                                        ",\"jsxImportSource\":" (json->string (jsx-import-source))))]
+                                        ",\"jsxImportSource\":" (json->string (jsx-import-source))
+                                        ",\"minify\":" (if (minify-output?) "true" "false")))]   ; chezstro-ui2.3
            [out (assq 'js r)] [err (assq 'error r)])
       (cond
         [(and out (string? (cdr out))) (cdr out)]
@@ -91,6 +93,27 @@
                    (write-file-string out (compile-island name src))
                    (hashtable-set! done name out)
                    out))))])))
+
+  ;; chezstro-ui2.3
+  ;; Plain JavaScript, minified in a build when the project has esbuild
+  ;; (a project without it builds without Node, its JavaScript as written).
+  (define (maybe-minify-js who code)
+    (if (and (minify-output?) (file-directory? (path-join (current-root) "node_modules" "esbuild"))
+             (not (string=? code "")))
+        (let* ([r (node-call who
+                             (cons* (if (string-prefix? "src/scripts/" who) 'Script 'island)
+                                    (format "~a is minified with esbuild in Node.js" who)
+                                    ", or build with (minify . #f).")
+                             (string-append "\"op\":\"minify-js\",\"file\":" (json->string who)
+                                            ",\"code\":" (json->string code)))]
+               [out (assq 'js r)] [err (assq 'error r)])
+          (cond
+            [(and out (string? (cdr out))) (cdr out)]
+            [err (raise (condition (make-error) (make-who-condition (if (string-prefix? "src/scripts/" who) 'Script 'island))
+                                   (make-message-condition
+                                     (format "~a failed to minify:\n  ~a" who (string-replace-all (format "~a" (cdr err)) "\n" "\n  ")))))]
+            [else code]))
+        code))
 
   ;; The browser finds the JSX runtime through the import map: an island
   ;; that imports react/jsx-runtime needs it there, next to react.

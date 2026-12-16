@@ -297,7 +297,8 @@
         (error 'server-island (format "~a is defined in the page; a server island's component must be in src/components/, where its request can find it" name)))
       (unless (and (list? island-props) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) island-props))
         (error 'server-island (format "~a: props must be an alist like ((user . \"ada\"))" name)))
-      (server-island-placeholder name island-props (expand-children (sxml-children node)))))
+      (server-island-placeholder name island-props (expand-children (sxml-children node))
+                                 (next-island-prefix!))))   ; chezstro-ui2.14
 
   (define (expand-sxml node)
     (cond

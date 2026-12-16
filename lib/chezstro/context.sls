@@ -5,6 +5,7 @@
   (export current-root current-config current-dev? current-page current-out-dir current-route
           config-ref src-path page-islands note-island!
           next-island-prefix! island-prefix-base   ; chezstro-ui2.14
+          minify-output?   ; chezstro-ui2.3
           page-styles make-style-collector note-style! collected-styles
           make-page-info page-info? page-info-file page-info-url page-info-params page-info-props
           current-locals make-locals local-ref local-set! locals)   ; chezstro-pfu.1
@@ -38,7 +39,9 @@
   ;; chezstro-ui2.14
   ;; A prefix for a React island's useId ids, unique on its page: r0-, r1-
   ;; (a server island's render counts from its own base). #f outside a page.
-  (define island-prefix-base (make-thread-parameter "r"))
+  ;; #f: r and a hash of the page's URL, so an island the router carries to
+  ;; another page keeps ids that page doesn't use
+  (define island-prefix-base (make-thread-parameter #f))
   (define island-counts (make-weak-eq-hashtable))
   (define island-counts-lock (make-mutex))
   (define (next-island-prefix!)
@@ -47,7 +50,13 @@
            (with-mutex island-counts-lock
              (let ([n (hashtable-ref island-counts t 0)])
                (hashtable-set! island-counts t (+ n 1))
-               (format "~a~a-" (island-prefix-base) n))))))
+               (format "~a~a-"
+                       (or (island-prefix-base)
+                           (let ([pg (current-page)])
+                             (if (and pg (string? (page-info-url pg)))
+                                 (string-append "r" (string-downcase (number->string (modulo (string-hash (page-info-url pg)) 1679616) 36)) "-")
+                                 "r")))
+                       n))))))
 
   ;; chezstro-7ua
   ;; Component CSS collected while rendering the current page: deduplicated,
@@ -70,6 +79,9 @@
       [(key default) (alist-ref (current-config) key default)]))
 
   (define (src-path . parts) (apply path-join (current-root) "src" parts))
+  ;; chezstro-ui2.3: CSS and compiled JS are minified in builds (not dev),
+  ;; unless (minify . #f)
+  (define (minify-output?) (and (not (current-dev?)) (config-ref 'minify #t) #t))
   ;; chezstro-pfu.1
   ;; Per-request (per-page, in a build) values that middleware hands to
   ;; pages, layouts and components, like Astro.locals.
