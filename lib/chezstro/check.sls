@@ -253,20 +253,37 @@
 
   ;; Build root into <root>/.chezstro-cache/check, audit, delete.
   ;; -> (values problems page-count)
+  ;; chezstro-2tg.7: a build that failed, with what the source check found
+  (define-record-type static-failure (fields problems))
+
   (define (check-site root)
+    (guard (c [(static-failure? c) (values (static-failure-problems c) 0)])
+      (check-site* root)))
+
+  (define (check-site* root)
     (let ([scratch (path-join root ".chezstro-cache" "check")])
       (dynamic-wind
         void
         (lambda ()
-          (let* ([r (parameterize ([build-out-dir-override scratch]) (build-site root))]
+          ;; chezstro-2tg.7: read the source first, so its problems are
+          ;; reported even when they stop the build
+          (let* ([statics (map (lambda (fp) (make-problem (car fp) (cdr fp)))
+                               (let ([p (open-project root #f)])
+                                 (with-project p (lambda () (static-problems p)))))]
+                 [r (guard (c [(pair? statics)
+                               (raise (make-static-failure
+                                        (append statics (list (make-problem "build" (string-append "the build failed:\n  " (condition->string c)))))))])
+                      (parameterize ([build-out-dir-override scratch]) (build-site root)))]
                  [config (load-config root)]
                  [base (alist-ref config 'base "/")]
                  [site (alist-ref config 'site #f)])
-            (values (check-output-dir scratch base (and (string? site) site)
+            (values (append
+                      statics
+                      (check-output-dir scratch base (and (string? site) site)
                                       ;; chezstro-px0
                                       (let ([fmt (let ([f (alist-ref config 'format 'directory)]) (if (string? f) (string->symbol f) f))])
                                         (lambda (path)
-                                          (exists (lambda (rt) (route-match rt path fmt)) (build-result-on-demand r)))))
+                                          (exists (lambda (rt) (route-match rt path fmt)) (build-result-on-demand r))))))
                     (length (build-result-pages r)))))
         ;; chezstro-xm6: only delete what a build created (marker present)
         (lambda () (when (file-exists? (path-join scratch ".chezstro-output")) (remove-tree scratch)))))))

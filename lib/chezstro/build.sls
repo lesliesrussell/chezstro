@@ -27,6 +27,7 @@
           open-project project? project-out-dir project-config project-dev? project-on-demand with-project render-on-demand
           project-actions render-action  ; chezstro-pfu.2
           render-server-island  ; chezstro-pfu.4
+          static-problems  ; chezstro-2tg.7
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)
   (import (chezscheme)
@@ -579,6 +580,126 @@ export const actions = new Proxy({}, {
         (append user (filter (lambda (p) (not (assq (car p) user))) default-config)))))
 
   ;; ------------------------------------------------------------ evaluation
+
+;; chezstro-2tg.7
+  ;; Problems found without rendering: names a page, layout or component
+  ;; uses that nothing defines, and props a component doesn't declare.
+  ;; -> ((file . message) ...), file relative to the root
+  (define (static-problems p)
+    (let* ([root (project-root p)]
+           [env (project-base-env p)]
+           [bound (lambda (s) (top-level-bound? s env))]
+           [rel (lambda (f) (let ([r (string-append root "/")]) (if (string-prefix? r f) (substring f (string-length r) (string-length f)) f)))]
+           [names #f]   ; every name in env, for suggestions (made on first use)
+           [suggest (lambda (s pool)
+                      (let* ([s (symbol->string s)]
+                             [best (fold-left (lambda (b c)
+                                                (let ([d (edit-distance s (symbol->string c))])
+                                                  (if (and (<= d (if (<= (string-length s) 4) 1 2)) (or (not b) (< d (car b)))) (cons d c) b)))
+                                              #f pool)])
+                        (if best (format " (did you mean `~a`?)" (cdr best)) "")))]
+           [problems '()]
+           [add! (lambda (f fmt . args) (set! problems (cons (cons (rel f) (apply format fmt args)) problems)))])
+      ;; files: (path . forms-to-expand)
+      (define (check-file f forms)
+        (let* ([fenv (copy-environment env #t)]
+               [expanded (guard (c [#t #f]) (expand forms fenv))])
+          (when expanded
+            (for-each (lambda (s)
+                        (unless names (set! names (environment-symbols env)))
+                        (add! f "`~a` isn't defined~a" s (suggest s names)))
+                      (unbound-references expanded bound (env-prefix fenv)))))
+        (check-props f forms))
+      (define (check-props f forms)
+        (let walk ([x forms])
+          (when (pair? x)
+            (when (and (symbol? (car x)) (pair? (cdr x)) (pair? (cadr x)) (eq? (car (cadr x)) '@) (list? (cadr x)))
+              (let* ([proc (hashtable-ref (project-components p) (car x) #f)]
+                     [info (and proc (component-fields proc))])
+                (when (and info (not (cdr info)))
+                  (for-each (lambda (a)
+                              (when (and (pair? a) (symbol? (car a)) (not (memq (car a) (car info))) (not (eq? (car a) 'slot)))
+                                (add! f "~a has no prop `~a`~a (its props: ~a)" (car x) (car a) (suggest (car a) (car info))
+                                      (if (null? (car info)) "none" (string-join (map symbol->string (car info)) " ")))))
+                            (cdr (cadr x))))))
+            (walk (car x))
+            (walk (cdr x)))))
+      ;; pages, as build compiles them
+      (let ([pages (src-path "pages")])
+        (when (file-directory? pages)
+          (for-each (lambda (r)
+                      (let ([f (path-join pages r)])
+                        (when (string-suffix? ".ss" f)
+                          (let ([forms (guard (c [#t #f]) (read-forms f))])
+                            (when (pair? forms) (check-file f (page-lambda forms)))))))
+                    (sort string<? (directory-walk pages)))))
+      ;; components and layouts: top-level forms
+      (for-each (lambda (d)
+                  (let ([dir (src-path d)])
+                    (when (file-directory? dir)
+                      (for-each (lambda (r)
+                                  (when (string-suffix? ".ss" r)
+                                    (let* ([f (path-join dir r)] [forms (guard (c [#t #f]) (read-forms f))])
+                                      (when (pair? forms) (check-file f `(begin ,@forms))))))
+                                (sort string<? (directory-walk dir))))))
+                '("components" "layouts"))
+      (reverse problems)))
+
+  ;; symbols the expanded code reads from the top level that bound? says aren't there
+  ;; In a copied environment, top-level names expand to gensyms whose unique
+  ;; name starts with the environment's own prefix; a library's internal
+  ;; bindings carry the library's. -> the prefix, or #f
+  (define (env-prefix env)
+    (guard (c [#t #f])
+      (let ([x (expand 'chezstro-env-probe env)])
+        (let ([s (quoted-symbol (and (pair? x) (pair? (cdr x)) (cadr x)))])
+          (and s (gensym? s) (prefix-of s))))))
+  (define (prefix-of g)
+    (let* ([u (gensym->unique-string g)] [i (let loop ([i 0]) (cond [(= i (string-length u)) #f] [(char=? (string-ref u i) #\:) i] [else (loop (+ i 1))]))])
+      (and i (substring u 0 i))))
+
+  (define (unbound-references x bound prefix)
+    (let ([defined '()] [refs '()]
+          ;; the name the file wrote, or #f for a library's own binding
+          [name (lambda (s) (cond [(not (gensym? s)) s]
+                                  [(and prefix (equal? (prefix-of s) prefix)) (string->symbol (symbol->string s))]
+                                  [else #f]))])
+      (let walk ([x x])
+        (when (pair? x)
+          (let ([h (car x)])
+            (cond
+              [(eq? h 'quote) (void)]
+              [(and (top-level-op? h '$top-level-value) (pair? (cdr x)) (quoted-symbol (cadr x)))
+               => (lambda (s) (let ([n (name s)]) (when n (set! refs (cons n refs)))))]
+              [(and (or (top-level-op? h '$set-top-level-value!) (top-level-op? h 'define-top-level-value))
+                    (pair? (cdr x)) (quoted-symbol (cadr x)))
+               => (lambda (s) (let ([n (name s)]) (when n (set! defined (cons n defined)))) (walk (cddr x)))]
+              [else (walk h) (walk (cdr x))]))))
+      (let loop ([rs (reverse refs)] [seen '()] [out '()])
+        (cond [(null? rs) (reverse out)]
+              [(or (memq (car rs) seen) (memq (car rs) defined) (bound (car rs))) (loop (cdr rs) seen out)]
+              [else (loop (cdr rs) (cons (car rs) seen) (cons (car rs) out))]))))
+
+  ;; `name` or (#%$primitive n name) as expand writes it
+  (define (top-level-op? h name)
+    (or (eq? h name)
+        (and (pair? h) (eq? (car h) '$primitive) (pair? (cdr h)) (eq? (car (last-pair h)) name))))
+  (define (quoted-symbol x) (and (pair? x) (eq? (car x) 'quote) (pair? (cdr x)) (symbol? (cadr x)) (cadr x)))
+
+  (define (edit-distance a b)
+    (let* ([n (string-length a)] [m (string-length b)])
+      (if (> (abs (- n m)) 2)
+          99
+          (let ([row (make-vector (+ m 1) 0)])
+            (do ([j 0 (+ j 1)]) ((> j m)) (vector-set! row j j))
+            (do ([i 1 (+ i 1)]) ((> i n) (vector-ref row m))
+              (let loop ([j 1] [diag (vector-ref row 0)])
+                (vector-set! row 0 i)
+                (when (<= j m)
+                  (let ([up (vector-ref row j)])
+                    (vector-set! row j (min (+ up 1) (+ (vector-ref row (- j 1)) 1)
+                                            (+ diag (if (char=? (string-ref a (- i 1)) (string-ref b (- j 1))) 0 1))))
+                    (loop (+ j 1) up)))))))))
 
   (define (read-forms file)
     (call-with-port (open-input-file file)

@@ -23,7 +23,8 @@
 (library (chezstro components)
   (export define-component register-component! lookup-component reset-components!
           component-names expand-sxml prop-ref with-component-scope
-          component-registry)   ; chezstro-pfu.7.1
+          component-registry   ; chezstro-pfu.7.1
+          component-fields note-component-fields!)   ; chezstro-2tg.7
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
           (chezstro server-islands)   ; chezstro-pfu.4
           (only (chezstro fonts) expand-font))   ; chezstro-2tg.5
@@ -54,6 +55,15 @@
   ;; server island's request sees
   (define project-registry (make-thread-parameter #f))
 
+;; chezstro-2tg.7
+  ;; What a component declares, for `chezstro check`: proc -> (fields . open?);
+  ;; open? when its body reads `props` itself and so may take anything.
+  (define fields-table (make-weak-eq-hashtable))
+  (define fields-lock (make-mutex))
+  (define (note-component-fields! proc fields open?)
+    (with-mutex fields-lock (hashtable-set! fields-table proc (cons fields open?))))
+  (define (component-fields proc) (with-mutex fields-lock (hashtable-ref fields-table proc #f)))
+
   (define prop-ref
     (case-lambda
       [(props key) (prop-ref props key #f)]
@@ -67,6 +77,10 @@
       (syntax-case x ()
         [(k (name field ...) body0 body ...)
          (with-syntax ([props (datum->syntax #'k 'props)]
+                       ;; chezstro-2tg.7
+                       [(fname ...) (map (lambda (f) (syntax-case f () [(v d) #'v] [v #'v])) #'(field ...))]
+                       [open? (let mentions? ([x (syntax->datum #'(body0 body ...))])
+                                (cond [(eq? x 'props) #t] [(pair? x) (or (mentions? (car x)) (mentions? (cdr x)))] [else #f]))]
                        [children (datum->syntax #'k 'children)]
                        [((var default) ...)
                         (map (lambda (f)
@@ -81,6 +95,7 @@
                              (let* ([var (prop-ref props 'var default)] ...)
                                body0 body ...))])
                  (register-component! 'name proc)
+                 (note-component-fields! proc '(fname ...) open?)   ; chezstro-2tg.7
                  proc)))])))
 
   ;; ------------------------------------------------------------ expansion
