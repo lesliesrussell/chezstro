@@ -65,6 +65,11 @@
         (bad "id ~s: use lowercase letters, digits and -" id))
       (unless (let ([e (string-downcase entry)]) (or (string-suffix? ".js" e) (string-suffix? ".mjs" e)))
         (bad "entry ~s must be a .js or .mjs file" entry))
+      ;; its folder is served: one of the project's own, not the project itself
+      (let ([segs (string-split entry #\/)])
+        (when (or (string-prefix? "/" entry) (< (length segs) 2)
+                  (exists (lambda (s) (or (member s '("" "." "..")) (string-prefix? "." s))) segs))
+          (bad "entry ~s: give a path in a folder of the project (src/toolbar/app.js), without . or .. parts" entry)))
       (when (and icon (not (string? (cdr icon)))) (bad "icon must be a string"))
       app))
 
@@ -78,8 +83,9 @@
       (let loop ([l apps] [seen '()])
         (when (pair? l)
           (let ([id (cdr (assq 'id (cdar l)))])
-            (when (member id seen) (error 'integration (format "~a: two dev toolbar apps have the id ~s" (caar l) id)))
-            (loop (cdr l) (cons id seen)))))
+            (let ([prev (assoc id seen)])
+              (when prev (error 'integration (format "~a and ~a: two dev toolbar apps have the id ~s" (cdr prev) (caar l) id))))
+            (loop (cdr l) (cons (cons id (caar l)) seen)))))
       apps))
 
   ;; Procedures for hook across integrations, as (name . proc) in order.

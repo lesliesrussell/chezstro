@@ -1127,14 +1127,25 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                        (and a (cdr a))))]
            [not-found (list 404 "text/plain; charset=utf-8" "no such toolbar file")])
       (cond
+        ;; no dotfiles (.env), no control characters, only what a module
+        ;; loads: scripts, styles, data, images, fonts
         [(or (not app) (null? (cdr segs))
-             (exists (lambda (s) (member s '("" "." ".."))) (cdr segs)))
+             (exists (lambda (s) (or (string=? s "") (char=? (string-ref s 0) #\.)
+                                     (exists (lambda (c) (char<? c #\space)) (string->list s))))
+                     (cdr segs))
+             (not (exists (lambda (x) (string-suffix? x (string-downcase (car (last-pair segs)))))
+                          '(".js" ".mjs" ".css" ".json" ".svg" ".png" ".jpg" ".jpeg" ".gif" ".webp" ".avif" ".woff" ".woff2"))))
          not-found]
         [else
          (let* ([entry (cdr (assq 'entry app))]
-                [dir (path-parent (if (path-absolute? entry) entry (path-join root entry)))]
-                [file (path-join dir (string-join (cdr segs) "/"))])
-           (if (file-regular? file)
+                [dir (path-parent (path-join root entry))]
+                [file (path-join dir (string-join (cdr segs) "/"))]
+                ;; and no links out of it
+                [linked? (let loop ([p dir] [rest (cdr segs)])
+                           (and (pair? rest)
+                                (let ([q (path-join p (car rest))])
+                                  (or (file-symbolic-link? q) (loop q (cdr rest))))))])
+           (if (and (file-regular? file) (not linked?))
                (list 200 (mime-type file) (read-file-bytes file))
                not-found))])))
 
@@ -1246,7 +1257,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               ;; chezstro-ui2.9: a dev toolbar app's module, and the files beside it
               [(string-prefix? "/__chezstro/toolbar/" raw-path)
                (maybe-rebuild!)
-               (let ([r (toolbar-module root raw-path)])
+               (let ([r (if (and project (not (alist-ref (project-config project) 'dev-toolbar #t)))
+                            (list 404 "text/plain; charset=utf-8" "the dev toolbar is off")
+                            (toolbar-module root raw-path))])
                  (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                  (log-request method raw-path (car r) start))]
               ;; chezstro-x8u

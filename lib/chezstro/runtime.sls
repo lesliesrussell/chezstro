@@ -468,22 +468,22 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     .bar { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
       display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: #1d1a16; color: #f4ead8;
       font: 13px/1 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
-    button { all: unset; position: relative; cursor: pointer; padding: 7px 12px; border-radius: 999px; color: inherit; }
-    button:hover, button[aria-pressed=true] { background: #3a332b; }
-    button:focus-visible { outline: 2px solid #ff8a65; }
+    .bar button, .panel:not(.app) button { all: unset; position: relative; cursor: pointer; padding: 7px 12px; border-radius: 999px; color: inherit; }
+    .bar button:hover, .bar button[aria-pressed=true] { background: #3a332b; }
+    .bar button:focus-visible, .panel:not(.app) button:focus-visible { outline: 2px solid #ff8a65; }
     .count { display: inline-block; min-width: 1.4em; margin-left: 4px; padding: 1px 5px; border-radius: 999px;
       background: #ff8a65; color: #1d1a16; font-size: 11px; text-align: center; }
     .panel { position: fixed; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
       width: min(560px, calc(100vw - 24px)); max-height: 50vh; overflow: auto; padding: 14px 16px; border-radius: 10px;
       background: #1d1a16; color: #f4ead8; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
-    .panel h2 { margin: 0 0 8px; font-size: 13px; color: #ff8a65; }
-    .panel ul { margin: 0; padding: 0; list-style: none; }
-    .panel li { padding: 6px 0; border-top: 1px solid #3a332b; }
-    .panel li button { padding: 0; border-radius: 0; text-decoration: underline; }
-    .panel code { font: 12px ui-monospace, Menlo, monospace; color: #ffd8c9; }
-    .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
-    .panel dt { color: #b9ab95; }
-    .panel dd { margin: 0; }
+    .panel:not(.app) h2 { margin: 0 0 8px; font-size: 13px; color: #ff8a65; }
+    .panel:not(.app) ul { margin: 0; padding: 0; list-style: none; }
+    .panel:not(.app) li { padding: 6px 0; border-top: 1px solid #3a332b; }
+    .panel:not(.app) li button { padding: 0; border-radius: 0; text-decoration: underline; }
+    .panel:not(.app) code { font: 12px ui-monospace, Menlo, monospace; color: #ffd8c9; }
+    .panel:not(.app) dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+    .panel:not(.app) dt { color: #b9ab95; }
+    .panel:not(.app) dd { margin: 0; }
     .hidden { display: none; }
     .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #8fd0ff; }
     .dot[data-level=warning] { background: #ffd166; }
@@ -525,7 +525,8 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
       + '<span class=dot hidden></span>';
     bar.insertBefore(b, bar.querySelector('[data-hide]'));
     const canvas = document.createElement('div');
-    canvas.className = 'panel hidden';
+    canvas.className = 'panel app hidden';   // the toolbar's own styles stay off it
+    canvas.innerHTML = `<p data-starting>Starting ${esc(a.name)}…</p>`;
     canvas.setAttribute('role', 'region');
     canvas.setAttribute('aria-label', a.name);
     canvas.tabIndex = -1;
@@ -540,21 +541,24 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     };
     apps.set(tab, app);
   }
-  async function startApps() {
+  // each on its own: one that never finishes doesn't hold up the others
+  function startApps() {
     for (const app of apps.values()) {
-      if (app.started) continue;
-      app.started = true;
+      if (!app.started) { app.started = true; startApp(app); }
+    }
+  }
+  async function startApp(app) {
       try {
         const mod = await import(`/__chezstro/toolbar/${encodeURIComponent(app.id)}/${encodeURIComponent(app.file)}`);
         const def = mod.default || mod;
         if (typeof def.init !== 'function') throw new Error('its module needs a default export with init(canvas, app)');
+        app.canvas.querySelector(':scope > [data-starting]')?.remove();
         await def.init(app.canvas, app.api);
       } catch (err) {
         console.error(`[chezstro] toolbar app ${app.id} failed to start`, err);
         app.canvas.innerHTML = `<h2>${esc(app.name)}</h2><p>This app failed to start: <code>${esc(err && err.message || err)}</code>. See the console.</p>`;
         app.api.toggleNotification({ level: 'error' });
       }
-    }
   }
 
   function islands() {

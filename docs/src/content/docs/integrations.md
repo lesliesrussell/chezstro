@@ -65,17 +65,21 @@ export default {
 ```
 
 - `id` (lowercase letters, digits and `-`), `name` and `entry` (a `.js` or
-  `.mjs` file) are needed; `icon` is SVG markup or a short text, and the
+  `.mjs` file in a folder of the project, `src/toolbar/app.js`) are needed; `icon` is SVG markup or a short text, and the
   name shows when there's none. Give `'dev-toolbar-app` more than once for
   more apps.
 - The toolbar imports the entry when it starts, and calls `init(canvas,
   app)`. `canvas` is the app's panel, inside the toolbar's shadow root, so
-  the page's CSS doesn't reach it. The entry can import files from its own
-  folder and below.
+  neither the page's CSS nor the toolbar's reaches it. The entry can import
+  files from its own folder and below: the dev server serves that folder's
+  scripts, styles, JSON, images and fonts (no dotfiles, no links out of it),
+  so keep the app in a folder of its own. Apps start side by side; one that
+  never finishes `init` holds up no other.
 - `app` has `id`, `name`, `onToggled(callback)` (called with `{state}` when
   the panel opens or closes), `toggleState({state})` to open or close it, and
   `toggleNotification({state, level})`, a dot on its button (`level`:
   `info`, `warning` or `error`).
 - To talk to the server, answer a `dev-request` hook and `fetch` it.
+- The client router keeps the toolbar across pages: listen for
+  `chezstro:page-load` on `document` to see a new page.
 - An app that throws in `init` shows the error in its panel and the console.
-
