@@ -47,21 +47,42 @@ class ChezIsland extends HTMLElement {
     const name = this.getAttribute('component');
     const props = JSON.parse(this.getAttribute('props') || '{}');
     try {
-      const mod = await import(new URL(`../_islands/${name}.js`, import.meta.url));
+      // chezstro-ui2.4: dev hot reload asks for the island's new module
+      const v = window.__chzIslandVersion;
+      const mod = await import(new URL(`../_islands/${name}.js${v ? `?v=${v}` : ''}`, import.meta.url));
       const framework = this.getAttribute('framework');
+      if (this.initialHTML === undefined) this.initialHTML = this.innerHTML;
+      let unmount;
       if (framework) {
         // chezstro-apz: a framework component, mounted by its adapter
         const adapter = await import(new URL(`./frameworks/${framework}.js`, import.meta.url));
-        await adapter.default(this, mod.default, props);
+        unmount = await adapter.default(this, mod.default, props);
       } else {
-        await mod.default(this, props);
+        unmount = await mod.default(this, props);
       }
+      this.unmount = typeof unmount === 'function' ? unmount : null;   // chezstro-ui2.4
       this.setAttribute('hydrated', '');
     } catch (err) {
       console.error(`[chezstro] island ${name} failed to hydrate`, err);
     }
   }
+  // chezstro-ui2.4: unmounted and mounted afresh from its new module (dev)
+  async remount() {
+    if (!this.hydrated) return;
+    try { this.unmount?.(); } catch (_) { /* it's going anyway */ }
+    this.unmount = null;
+    this.hydrated = false;
+    this.removeAttribute('hydrated');
+    this.removeAttribute('ssr');   // mounted, not hydrated, this time
+    this.innerHTML = this.initialHTML ?? '';
+    await this.hydrate();
+  }
 }
+// chezstro-ui2.4
+window.__chzRemountIslands = async (version) => {
+  window.__chzIslandVersion = version;
+  await Promise.all([...document.querySelectorAll('chez-island')].map((el) => el.remount()));
+};
 if (!customElements.get('chez-island')) customElements.define('chez-island', ChezIsland);
 ")
 
@@ -113,11 +134,16 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
       const id = await res.text();
       if (current === null) current = id;
       else if (id !== current) {
-        const [n, full] = id.split(' ');
-        const was = current.split(' ')[1];
+        const [n, full, islands] = id.split(' ');
+        const [, was, islandsWas] = current.split(' ');
         current = id;
         // the dev error page comes back on any change, CSS too
         if (full === undefined || full !== was || window.__chzErrorPage) return location.reload();
+        // chezstro-ui2.4: only islands changed: they're mounted afresh, the page stays
+        if (islands !== islandsWas) {
+          if (!window.__chzRemountIslands) return location.reload();
+          swapping = swapping.then(() => window.__chzRemountIslands(n)).then(() => console.debug('[chezstro] islands updated')).catch(() => location.reload());
+        } else
         swapping = swapping.then(() => hotCss(n)).then(() => console.debug('[chezstro] CSS updated')).catch(() => location.reload());
       }
     } catch (_) { /* server restarting */ }
@@ -385,28 +411,34 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 export default (el, Component, props) => {
   // chezstro-ui2.14: the server's useId prefix
   const options = el.hasAttribute('prefix') ? { identifierPrefix: el.getAttribute('prefix') } : undefined;
-  if (el.hasAttribute('ssr')) return void hydrateRoot(el, createElement(Component, props), options);
-  el.textContent = ''; createRoot(el, options).render(createElement(Component, props));
+  let root;
+  if (el.hasAttribute('ssr')) root = hydrateRoot(el, createElement(Component, props), options);
+  else { el.textContent = ''; root = createRoot(el, options); root.render(createElement(Component, props)); }
+  return () => root.unmount();   // chezstro-ui2.4
 };
 ")
       ("preact" . "import { h, render, hydrate } from 'preact';
 export default (el, Component, props) => {
-  if (el.hasAttribute('ssr')) return void hydrate(h(Component, props), el);
-  el.textContent = ''; render(h(Component, props), el);
+  if (el.hasAttribute('ssr')) hydrate(h(Component, props), el);
+  else { el.textContent = ''; render(h(Component, props), el); }
+  return () => render(null, el);   // chezstro-ui2.4
 };
 ")
       ("vue" . "import { createApp, createSSRApp } from 'vue';
 export default (el, Component, props) => {
-  if (el.hasAttribute('ssr')) return void createSSRApp(Component, props).mount(el);
-  el.textContent = ''; createApp(Component, props).mount(el);
+  let app;
+  if (el.hasAttribute('ssr')) app = createSSRApp(Component, props);
+  else { el.textContent = ''; app = createApp(Component, props); }
+  app.mount(el);
+  return () => app.unmount();   // chezstro-ui2.4
 };
 ")
-      ("svelte" . "import { mount } from 'svelte';
-export default (el, Component, props) => { el.textContent = ''; mount(Component, { target: el, props }); };
+      ("svelte" . "import { mount, unmount } from 'svelte';
+export default (el, Component, props) => { el.textContent = ''; const c = mount(Component, { target: el, props }); return () => unmount(c); };
 ")
       ("solid" . "import { createComponent } from 'solid-js';
 import { render } from 'solid-js/web';
-export default (el, Component, props) => { el.textContent = ''; render(() => createComponent(Component, props), el); };
+export default (el, Component, props) => { el.textContent = ''; return render(() => createComponent(Component, props), el); };
 ")))
 
   ;; chezstro-2tg.4

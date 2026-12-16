@@ -10,6 +10,7 @@
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           browse-url  ; chezstro-r4d.7
           css-only-change?  ; chezstro-2tg.2
+          islands-only-change?  ; chezstro-ui2.4
           foreground-terminal? controlling-terminal?  ; chezstro-r4d.8, chezstro-e11
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
@@ -601,6 +602,24 @@
                                      (not (and islands-dir (string-prefix? islands-dir (car e))))))
                     changed))))
 
+;; chezstro-ui2.4
+  ;; Signatures differ only in island files that were and still are there:
+  ;; pages remount their islands. A helper in a subfolder counts only when
+  ;; every island is compiled (a plain .js island's imports stay cached).
+  (define (islands-only-change? old new islands-dir)
+    (let* ([dir (string-append islands-dir "/")]
+           [index (lambda (sig) (let ([h (make-hashtable string-hash string=?)]) (for-each (lambda (e) (hashtable-set! h (car e) (cdr e))) sig) h))]
+           [ho (index old)] [hn (index new)]
+           [changed (append (filter (lambda (e) (not (equal? (hashtable-ref hn (car e) #f) (cdr e)))) old)
+                            (filter (lambda (e) (not (hashtable-contains? ho (car e)))) new))]
+           [top? (lambda (f) (not (string-index (substring f (string-length dir) (string-length f)) #\/)))]
+           [plain? (lambda (f) (let ([f (string-downcase f)]) (or (string-suffix? ".js" f) (string-suffix? ".mjs" f))))])
+      (and (pair? changed)
+           (for-all (lambda (e) (and (string-prefix? dir (car e)) (hashtable-contains? ho (car e)) (hashtable-contains? hn (car e))))
+                    changed)
+           (or (for-all (lambda (e) (top? (car e))) changed)
+               (not (exists (lambda (e) (and (string-prefix? dir (car e)) (top? (car e)) (plain? (car e)))) new))))))
+
   (define (error-page message)
     (sxml->html
       `(html (head (meta (@ (charset "utf-8"))) (title "Build error · chezstro")
@@ -1144,15 +1163,20 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
     (let ([dev-nonce (number->string (time-second (current-time)) 36)]   ; chezstro-2tg.2
           [build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
           [project #f]   ; chezstro-px0
-          [full-id 0])   ; chezstro-2tg.2: the last rebuild pages must reload for
+          [full-id 0]   ; chezstro-2tg.2: the last rebuild pages must reload for
+          [islands-id 0])   ; chezstro-ui2.4: the last one that remounts islands
       (define (rebuild!)
         ;; chezstro-2tg.2: only .css files changed, and the build was and is
         ;; fine; full-id moves first (an unlucky poll can still pair them
         ;; wrong, and the next poll reloads)
         (let ([old signature] [ok-before (not last-error)])
           (set! signature (watch-signature root))
-          (unless (and old ok-before (css-only-change? old signature (path-join root "src" "islands")))
-            (set! full-id (+ build-id 1))))
+          (cond
+            [(and old ok-before (css-only-change? old signature (path-join root "src" "islands"))) (void)]
+            ;; chezstro-ui2.4
+            [(and old ok-before (islands-only-change? old signature (path-join root "src" "islands")))
+             (set! islands-id (+ build-id 1))]
+            [else (set! full-id (+ build-id 1))]))
         (set! build-id (+ build-id 1))
         (guard (c [#t (set! last-error (condition->string c))
                       (log-line (current-output-port) "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
@@ -1180,7 +1204,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (respond client 200 "text/plain"
                         ;; chezstro-2tg.2: a failed build reloads to show its error
                         ;; and a restarted server is always a full reload
-                        (format "~a-~a ~a-~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce) #f)]
+                        (format "~a-~a ~a-~a ~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce islands-id) #f)]   ; chezstro-ui2.4
               ;; chezstro-x8u
               [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)
