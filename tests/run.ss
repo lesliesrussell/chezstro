@@ -10,7 +10,8 @@
         (chezstro gzip)  ; chezstro-pfu.7.3
         (chezstro env)  ; chezstro-pfu.5
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
-        (chezstro sodium) (chezstro server-islands))  ; chezstro-pfu.4
+        (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
+        (only (chezstro fonts) parse-google-css))  ; chezstro-2tg.5
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1326,6 +1327,79 @@
     (test "the project's components are untouched"
           (list (hashtable-contains? (project-components p) 'Box) (hashtable-contains? (project-components p) 'Me))
           '(#t #f))))
+
+;; chezstro-2tg.5
+(group "fonts"
+  (define google-css "/* cyrillic */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/c.woff2) format('woff2');\n  unicode-range: U+0400-045F;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 700;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n")
+  ;; a fake curl on PATH: the CSS above for the css2 URL, bytes for files
+  (define fake-bin (path-join tmp "fake-curl-bin"))
+  (define fake-ready
+   (begin
+    (mkdir-p fake-bin)
+    (write-file-string (path-join tmp "google.css") google-css)
+    (write-file-string (path-join fake-bin "curl")
+    (string-append "#!/bin/sh\nout=''; url=''\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=\"$2\"; shift;; -A) shift;; --) url=\"$2\"; shift;; esac; shift; done\n"
+                   "echo \"$url\" >> " (path-join tmp "curl.log") "\n"
+                   "case \"$url\" in *css2*) cp " (path-join tmp "google.css") " \"$out\";; *) printf 'font:%s' \"$url\" > \"$out\";; esac\n"))
+    (chmod (path-join fake-bin "curl") #o755)))
+  (define (with-fake-curl thunk)
+    (let ([old (getenv "PATH")])
+      (dynamic-wind (lambda () (putenv "PATH" (string-append fake-bin ":" old))) thunk (lambda () (putenv "PATH" old)))))
+  (define inter "((name . \"Inter\") (css-variable . \"--font-inter\") (provider . google) (weights 400 700) (subsets latin) (fallbacks \"Helvetica Neue\" \"sans-serif\"))")
+  (define (string-split-on s sep)
+    (let loop ([i 0] [acc '()])
+      (let ([j (let find ([k i]) (cond [(> (+ k (string-length sep)) (string-length s)) #f]
+                                       [(string=? (substring s k (+ k (string-length sep))) sep) k]
+                                       [else (find (+ k 1))]))])
+        (if j (loop (+ j (string-length sep)) (cons (substring s i j) acc)) (reverse (cons (substring s i (string-length s)) acc))))))
+  (define (font-site name fonts page . files)
+    (make-project name (append `(("chezstro.config.ss" . ,(string-append "((fonts . (" fonts ")))")) ("src/pages/index.ss" . ,page)) files)))
+  (define head-page "`(html (head (Font (@ (css-variable \"--font-inter\") (preload #t)))) (body (p \"x\")))")
+  (test "parse Google's CSS"
+        (map (lambda (f) (list (car f) (caddr f) (cadddr f))) (parse-google-css google-css))
+        '(("cyrillic" "400" "https://fonts.gstatic.com/c.woff2") ("latin" "400" "https://fonts.gstatic.com/l.woff2") ("latin" "700" "https://fonts.gstatic.com/l.woff2")))
+  (test "Google: one file for both weights, preloaded once, subsets filtered"
+        (with-fake-curl
+          (lambda ()
+            (let ([root (font-site "fonts-google" inter head-page)])
+              (build-site root)
+              (let ([html (read-file-string (path-join root "dist" "index.html"))]
+                    [assets (directory-list (path-join root "dist" "_assets"))])
+                (list (length assets)
+                      (- (length (string-split-on html "rel=\"preload\"")) 1)
+                      (contains? html "font-weight:700")
+                      (contains? html "U+0400")
+                      (contains? html "--font-inter:\"Inter\", \"Helvetica Neue\", sans-serif"))))))
+        '(1 1 #t #f #t))
+  (test "Google files are cached: a second build doesn't download"
+        (with-fake-curl
+          (lambda ()
+            (let ([root (font-site "fonts-cache" inter head-page)] [log (path-join tmp "curl.log")])
+              (build-site root)
+              (when (file-exists? log) (delete-file log))
+              (build-site root)
+              (file-exists? log))))
+        #f)
+  (test "local fonts"
+        (let ([root (font-site "fonts-local"
+                      "((name . \"Brand\") (css-variable . \"--font-brand\") (provider . local) (src ((path . \"src/fonts/b.woff2\") (weight . 400)) ((path . \"src/fonts/b-i.ttf\") (weight . 700) (style . italic))))"
+                      "`(html (head (Font (@ (css-variable \"--font-brand\")))) (body))"
+                      '("src/fonts/b.woff2" . "aaa") '("src/fonts/b-i.ttf" . "bbb"))])
+          (build-site root)
+          (let ([html (read-file-string (path-join root "dist" "index.html"))])
+            (list (length (directory-list (path-join root "dist" "_assets")))
+                  (contains? html "format(\"truetype\")") (contains? html "font-style:italic") (contains? html "rel=\"preload\""))))
+        '(2 #t #t #f))
+  (test "a project's own Font component wins"
+        (let ([root (font-site "fonts-own" inter "`(html (head (Font)) (body))" '("src/components/Font.ss" . "(define-component (Font) `(meta (@ (name \"mine\"))))"))])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist" "index.html")) "<meta name=\"mine\">"))
+        #t)
+  (test-error "an unknown css-variable" (build-site (font-site "fonts-unknown" inter "`(Font (@ (css-variable \"--font-x\")))"))
+        "no font with css-variable \"--font-x\"")
+  (test-error "a missing local file"
+        (build-site (font-site "fonts-missing" "((name . \"B\") (css-variable . \"--b\") (provider . local) (src ((path . \"nope.woff2\"))))" "`(Font (@ (css-variable \"--b\")))"))
+        "no file nope.woff2"))
 
 ;; chezstro-pfu.7.2
 (group "keep-alive"

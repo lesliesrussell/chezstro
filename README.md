@@ -691,6 +691,20 @@ setup. Back and forward restore each page's scroll position.
 two pages morph into each other. Customise the animation with
 `::view-transition-old(name)` / `::view-transition-new(name)` CSS.
 
+### Fonts
+
+```scheme
+;; chezstro.config.ss
+((fonts . (((name . "Inter") (css-variable . "--font-inter") (provider . google)
+            (weights 400 700) (subsets latin) (fallbacks "system-ui" "sans-serif")))))
+;; in a layout's head
+(Font (@ (css-variable "--font-inter") (preload #t)))
+```
+
+`Font` writes `@font-face` rules for self-hosted files in `_assets/` and sets
+the CSS variable. Google fonts are fetched once with curl and cached in
+`.chezstro-cache/fonts/`; `(provider . local)` takes `(src ((path . "src/fonts/x.woff2") (weight . 400)) ...)`.
+
 ### Syntax highlighting
 
 Fenced code blocks are highlighted at build time, with no client JavaScript.

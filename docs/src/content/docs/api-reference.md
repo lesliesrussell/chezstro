@@ -40,6 +40,7 @@ bindings, plus all of `(chezscheme)`.
 | Name | |
 |---|---|
 | `define-collection`, `get-collection`, `get-entry`, `get-entries` | see [Content collections](../content-collections/) |
+| `(Font (@ (css-variable "--font-x") (preload #t)))` | a configured [font](../fonts/): `@font-face` rules, the variable, preloads |
 | `(server-island (@ (component "Name") (props alist)) fallback ...)` | a [server island](../server-islands/) |
 | `(glob pattern)`, `(file path)` | [loaders](../content-collections/#loaders) for `define-collection` |
 | `(fetch-text url)`, `(fetch-json url)` | a GET through `curl` |
