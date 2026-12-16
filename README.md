@@ -114,7 +114,7 @@ understood, and it checks that the change took before writing.
 |---|---|
 | `sitemap` | `"sitemap"` to `integrations` (it needs `site` to be set) |
 | `react`, `preact`, `vue`, `svelte`, `solid` | the framework's packages to `import-map`, served from esm.sh, for [framework islands](#framework-islands) |
-| `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
+| `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-scripts-and-tailwind) |
 | `src/integrations/x.ss` | a local integration file to `integrations` |
 
 Import-map entries you have already pointed somewhere else are left alone.
@@ -131,6 +131,7 @@ src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
 src/styles/            stylesheets linked with Stylesheet (Sass, PostCSS, Tailwind)
+src/scripts/           scripts linked with Script (TypeScript, npm packages)
 src/middleware.ss      (define (on-request next) ...): runs around every page
 src/actions.ss         (define-action 'name schema handler): server functions
 ```
@@ -151,7 +152,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `.astro` components | `(define-component (Card title [href "#"]) ...)` used as `(Card (@ (title "x")) children...)` |
 | `<slot />`, `<slot name="x" />` | `(slot)`, `(slot (@ (name "x")) fallback...)`; fill with `(@ (slot "x"))` on a child |
 | `<style>` in a component (scoped) | `(style "...")` in a component's template: scoped and moved into `<head>` |
-| `import '../styles/global.css'`, Tailwind (`astro add tailwind`), Sass, PostCSS | `(Stylesheet (@ (src "global.css")))` for `src/styles/global.css`, under a hashed name; `chezstro add tailwind`; `.scss`, `postcss.config.mjs` and Tailwind run through Node with the project's packages; see [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
+| `import '../styles/global.css'`, Tailwind (`astro add tailwind`), Sass, PostCSS | `(Stylesheet (@ (src "global.css")))` for `src/styles/global.css`, under a hashed name; `chezstro add tailwind`; `.scss`, `postcss.config.mjs` and Tailwind run through Node with the project's packages; see [Stylesheets and Tailwind](#stylesheets-scripts-and-tailwind) |
 | `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
@@ -169,6 +170,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` (server-rendered, hydrated), `svelte` / `solid-js` (`client:only`) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
 | TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
+| `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](#stylesheets-scripts-and-tailwind) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -678,7 +680,7 @@ content written there, gets a `data-cs-<id>` attribute. Each selector gets
 not. Pages only carry CSS for the components they render. Styles written
 directly in a page aren't touched.
 
-### Stylesheets and Tailwind
+### Stylesheets, scripts and Tailwind
 
 ```scheme
 (head (Stylesheet (@ (src "global.css"))))   ; src/styles/global.css
@@ -693,6 +695,13 @@ through Node with the project's own packages (`sass`, `postcss`,
 finds the classes in `.ss` files itself. Every sheet but `_partials` is
 processed in each build, so pages rendered per request link the same files
 without Node. In `dev`, a stylesheet edit updates styles without a reload.
+
+`(Script (@ (src "main.ts")))` links `src/scripts/main.ts` as a module script
+in `_assets/js/`. TypeScript, JSX, or JavaScript that imports anything is
+bundled with esbuild (`npm install esbuild`), npm packages included, as Astro
+bundles a component's `<script>`. JavaScript with no imports is copied as
+written. Every file in `src/scripts/` but `_partials` is built, so keep
+import-only modules elsewhere (`src/lib/`).
 
 ### Images
 

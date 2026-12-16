@@ -13,7 +13,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
-        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
+        (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1694,6 +1694,30 @@
         (out (site "im-dts" '(("src/islands/types.d.ts" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
              "_islands/types.d.js")
         #f)
+  (test "Script: TypeScript and importing JavaScript are bundled, plain JavaScript copied"
+        (let* ([root (site "sc-basic" '(("src/scripts/main.ts" . "let a: number = 1;") ("src/scripts/imp.js" . "import x from \"y\";")
+                                        ("src/scripts/plain.js" . "console.log(1);") ("src/scripts/_part.ts" . "x"))
+                           "`(html (head (Script (@ (src \"main.ts\")) ) (Script (@ (src \"imp.js\")) ) (Script (@ (src \"plain.js\") (async #t)))) (body))")]
+               [html (out root "index.html")]
+               [file (lambda (stem) (let* ([i (string-contains html (string-append "/_assets/js/" stem "."))])
+                                      (out root (substring html (+ i 1) (string-contains html "\"" i)))))])
+          (list (and (string-contains html "<script type=\"module\" src=\"/_assets/js/main.") #t)
+                (and (string-contains html "async") #t)
+                (file "main") (file "imp") (file "plain")
+                (map car (call-with-input-file (path-join root ".chezstro-cache/scripts.ss") read))))
+        '(#t #t "/*compiled:scripts/main.ts jsx:react*/export default 1;" "/*compiled:scripts/imp.js jsx:react*/export default 1;"
+          "console.log(1);" ("imp.js" "main.ts" "plain.js")))
+  (test "which scripts need esbuild"
+        (map (lambda (p) (script-needs-node? (car p) (cdr p)))
+             '(("a.ts" . "") ("a.jsx" . "") ("a.js" . "console.log(1)") ("a.js" . "import {x} from 'y'") ("a.js" . "import 'y'")
+               ("a.js" . "const m = await import('y')") ("a.js" . "import x from 'y'") ("a.mjs" . "myimport(1); a.import = 2")))
+        '(#t #t #f #t #t #t #t #f))
+  (test-error "Script refuses a partial"
+              (site "sc-part" '(("src/scripts/_p.ts" . "")) "`(html (head (Script (@ (src \"_p.ts\")))) (body))")
+              "_p.ts is a partial or a hidden file: use it from another script (import)")
+  (test-error "Script names a script"
+              (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
+              "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
   (test-error "one source per island"
               (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
               "island C has more than one source: C.js, C.tsx; keep one")

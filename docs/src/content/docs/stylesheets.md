@@ -1,6 +1,6 @@
 ---
-title: Stylesheets and Tailwind
-description: Global stylesheets in src/styles/, processed with Sass, PostCSS or Tailwind and served under hashed names.
+title: Stylesheets, scripts and Tailwind
+description: Global stylesheets in src/styles/ (Sass, PostCSS, Tailwind) and scripts in src/scripts/ (TypeScript, npm packages), served under hashed names.
 section: Guides
 order: 2
 ---
@@ -53,6 +53,36 @@ each class name out whole: Tailwind can't see a name built from pieces
 
   With a config of your own, list Tailwind's plugin in it too, if you use it.
 
+## Scripts
+
+Scripts live in `src/scripts/`. `Script` links one as a module script, as a
+`<script>` in an Astro component is bundled:
+
+```ts title="src/scripts/main.ts"
+import confetti from 'canvas-confetti';
+import { $ } from '../lib/dom.ts';
+
+$('#party').addEventListener('click', () => confetti());
+```
+
+```scheme
+(head (Script (@ (src "main.ts"))))
+```
+
+- **Bundling:** a `.ts`, `.mts`, `.tsx` or `.jsx` file, or JavaScript that
+  imports anything, is bundled with esbuild (`npm install esbuild`), npm
+  packages included, into `_assets/js/main.<hash>.js`. JavaScript with no
+  imports is copied as written, without Node.
+- **Running:** module scripts are deferred, and a script runs once per page
+  however many components name it. Other attributes pass through:
+  `(Script (@ (src "late.ts") (async #t)))`.
+- **Shared modules:** every file in `src/scripts/` but `_partials` is built
+  as a script of its own. Keep modules that scripts only import in another
+  folder (`src/lib/`), or name them with `_`.
+- **JSX and types:** JSX follows the [islands' setting](../framework-islands/#typescript-and-jsx),
+  and types aren't checked.
+- **URL only:** `(script-url "main.ts")` gives the URL.
+
 ## Node and what runs where
 
 Plain CSS is copied as written and needs nothing else. Sass, a PostCSS config
@@ -61,8 +91,8 @@ npm packages: the same Node process that renders
 [framework islands](../framework-islands/). A missing package is named in the
 error, with the `npm install` that fixes it.
 
-Every sheet in `src/styles/` (but partials and files whose names start with
-`.`) is processed in each build, whether a prerendered page links it or not,
+Every sheet in `src/styles/` and script in `src/scripts/` (but partials and
+files whose names start with `.`) is processed in each build, whether a prerendered page links it or not,
 so a broken sheet fails the build even when nothing links it. Pages rendered
 per request link those same files, so a production server doesn't run Node
 for stylesheets.

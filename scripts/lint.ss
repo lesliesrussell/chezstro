@@ -16,6 +16,6 @@
         (chezstro router) (chezstro runtime) (chezstro css) (chezstro images) (chezstro highlight) (chezstro api) (chezstro build) (chezstro server)
         (chezstro redirects) (chezstro check) (chezstro i18n) (chezstro integrations)
         (chezstro scaffold) (chezstro deploy)
-        (chezstro session) (chezstro actions) (chezstro gzip) (chezstro env) (chezstro sodium) (chezstro server-islands) (chezstro fonts) (chezstro island-ssr) (chezstro styles) (chezstro island-modules)))))  ; chezstro-ui2.2  ; chezstro-ui2.1  ; chezstro-2tg.1  ; chezstro-2tg.5  ; chezstro-pfu.4  ; chezstro-pfu.7.3, chezstro-pfu.5  ; chezstro-pfu.3, chezstro-pfu.2  ; chezstro-s5o, chezstro-dx4, chezstro-x8u, chezstro-r4d.2
+        (chezstro session) (chezstro actions) (chezstro gzip) (chezstro env) (chezstro sodium) (chezstro server-islands) (chezstro fonts) (chezstro island-ssr) (chezstro island-modules) (chezstro assets)))))  ; chezstro-ui2.2  ; chezstro-ui2.1  ; chezstro-2tg.1  ; chezstro-2tg.5  ; chezstro-pfu.4  ; chezstro-pfu.7.3, chezstro-pfu.5  ; chezstro-pfu.3, chezstro-pfu.2  ; chezstro-s5o, chezstro-dx4, chezstro-x8u, chezstro-r4d.2
 (printf "lint: ~a warning(s)\n" warned)
 (exit (if (= warned 0) 0 1))

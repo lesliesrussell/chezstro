@@ -28,7 +28,7 @@
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
           (chezstro server-islands)   ; chezstro-pfu.4
           (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
-          (only (chezstro styles) expand-stylesheet)   ; chezstro-ui2.1
+          (only (chezstro assets) expand-stylesheet expand-script)   ; chezstro-ui2.1, chezstro-ui2.2
           (only (chezstro island-modules) island-module)   ; chezstro-ui2.2
           (chezstro island-ssr))   ; chezstro-2tg.1
 
@@ -312,6 +312,7 @@
               [(eq? (car node) 'Font) (expand-font (attrs->props (sxml-attrs node)))]
               ;; chezstro-ui2.1
               [(eq? (car node) 'Stylesheet) (expand-stylesheet (attrs->props (sxml-attrs node)))]
+              [(eq? (car node) 'Script) (expand-script (attrs->props (sxml-attrs node)))]   ; chezstro-ui2.2
               [else (expand-plain node)]))])]
       [(pair? node) (expand-children node)]
       [else node]))

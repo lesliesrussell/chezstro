@@ -10,7 +10,7 @@
           known-additions config-add-items add-integration  ; chezstro-r4d.3
           template-symlinks)  ; chezstro-r4d.8
   (import (chezscheme) (chezstro util)
-          (only (chezstro styles) tailwind-v4-import?))   ; chezstro-ui2.1
+          (only (chezstro assets) tailwind-v4-import?))   ; chezstro-ui2.1
 
   ;; name, location under CHEZSTRO_HOME, one-line description
   (define builtin-templates

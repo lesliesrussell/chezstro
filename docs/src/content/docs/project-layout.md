@@ -16,6 +16,7 @@ src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
 src/styles/            stylesheets linked with Stylesheet (Sass, PostCSS, Tailwind)
+src/scripts/           scripts linked with Script (TypeScript, npm packages)
 src/middleware.ss      (define (on-request next) ...): runs around every page
 src/actions.ss         (define-action 'name schema handler): server functions
 ```

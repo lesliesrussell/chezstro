@@ -41,6 +41,7 @@ bindings, plus all of `(chezscheme)`.
 |---|---|
 | `define-collection`, `get-collection`, `get-entry`, `get-entries` | see [Content collections](../content-collections/) |
 | `(Stylesheet (@ (src "global.css")))` | a [stylesheet](../stylesheets/) from `src/styles/`, processed and linked under a hashed name |
+| `(Script (@ (src "main.ts")))` | a [script](../stylesheets/#scripts) from `src/scripts/`, bundled and loaded as a module |
 | `(Font (@ (css-variable "--font-x") (preload #t)))` | a configured [font](../fonts/): `@font-face` rules, the variable, preloads |
 | `(server-island (@ (component "Name") (props alist)) fallback ...)` | a [server island](../server-islands/) |
 | `(glob pattern)`, `(file path)` | [loaders](../content-collections/#loaders) for `define-collection` |
@@ -74,7 +75,7 @@ and [actions](../actions/).
 
 | Name | |
 |---|---|
-| `(stylesheet-url "global.css")` | a processed [stylesheet](../stylesheets/)'s URL |
+| `(stylesheet-url "global.css")`, `(script-url "main.ts")` | a processed [stylesheet](../stylesheets/) or [script](../stylesheets/#scripts)'s URL |
 | `(image-url "hero.jpg" [width] [format])`, `(image-size "hero.jpg")` | a processed [image](../images/)'s URL, and `(width . height)` |
 | `(highlight-code code lang)`, `(code-block code info)` | [highlighting](../syntax-highlighting/) as data or as a code block |
 | `(current-locale)`, `(locale-url "fr" [path])`, `(i18n-locales)`, `(i18n-default-locale)`, `(strip-locale url)` | [locales](../i18n/) |
