@@ -40,7 +40,8 @@
           (chezstro actions)  ; chezstro-pfu.2
           (chezstro env)  ; chezstro-pfu.5
           (chezstro server-islands)  ; chezstro-pfu.4
-          (only (chezstro sodium) aead-random-nonce?))
+          (only (chezstro sodium) aead-random-nonce?)
+          (only (chezstro fonts) reset-fonts!))   ; chezstro-2tg.5
 
   (define default-config
     '((site . #f)
@@ -937,6 +938,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (validate-i18n!)  ; chezstro-dx4
              (reset-components!)
              (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
+             (reset-fonts!)   ; chezstro-2tg.5
              ;; chezstro-7n4
              (reset-images!)
              (register-image-components!)
