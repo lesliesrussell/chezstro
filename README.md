@@ -168,7 +168,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `prefetch` config, `data-astro-prefetch`, `prefetch()` from `astro:prefetch` | `(prefetch . #t)` or `((prefetch-all . #t) (default-strategy . "viewport"))`, `(data-prefetch "tap")` on links, `import { prefetch } from '/_chezstro/prefetch.js'`; see [Prefetch](#prefetch) |
 | `csp` (`experimental.csp`) | `(csp . #t)`: a policy meta with hashes of each page's inline scripts and styles; see [Content Security Policy](#content-security-policy) |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
-| Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
+| Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)`, and `'dev-toolbar-app` for a dev toolbar app (`addDevToolbarApp`) |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
 | Server islands (`server:defer`) | `(server-island (@ (component "Name") (props alist)) fallback ...)`; props encrypted with libsodium; see [Server islands](#server-islands) |
 | Actions (`astro:actions`, `defineAction`, `accept: 'form'`, `Astro.getActionResult`, `ActionError`) | `src/actions.ss` with `(define-action 'name schema handler)`; `(action-url 'name)` for forms, `(action-result 'name)`, `(action-error 'code "msg")`; `_chezstro/actions.js` for scripts; see [Actions](#actions) |
@@ -600,6 +600,49 @@ sitemap is the built-in `"sitemap"` integration. It's added automatically
 unless you list it yourself or set `(sitemap . #f)`. An error inside a hook is
 reported with the integration's name. Keep integration files under `src/` so
 `chezstro dev` reloads them. `dev-request` gets no request body.
+
+### Dev toolbar apps
+
+An integration can add an app to the dev toolbar of `chezstro dev`:
+a button, and a panel its module draws in.
+
+```scheme
+(integration "tokens"
+  'dev-toolbar-app '((id . "tokens") (name . "Design tokens")
+                     (icon . "<svg viewBox='0 0 16 16'>...</svg>")
+                     (entry . "src/toolbar/tokens.js"))
+  'dev-request (lambda (method path)
+                 (and (string=? path "/__tokens")
+                      (list 200 "application/json" "{\"count\": 42}"))))
+```
+
+```js
+// src/toolbar/tokens.js
+export default {
+  async init(canvas, app) {
+    const { count } = await (await fetch('/__tokens')).json();
+    canvas.innerHTML = `<h2>Design tokens</h2><p>${count} in use</p>`;
+    app.onToggled(({ state }) => { /* the panel opened or closed */ });
+    app.toggleNotification({ state: true, level: 'warning' });
+  },
+};
+```
+
+- `id` (lowercase letters, digits and `-`), `name` and `entry` (a `.js` or
+  `.mjs` file) are needed; `icon` is SVG markup or a short text, and the
+  name shows when there's none. Give `'dev-toolbar-app` more than once for
+  more apps.
+- The toolbar imports the entry when it starts, and calls `init(canvas,
+  app)`. `canvas` is the app's panel, inside the toolbar's shadow root, so
+  the page's CSS doesn't reach it. The entry can import files from its own
+  folder and below.
+- `app` has `id`, `name`, `onToggled(callback)` (called with `{state}` when
+  the panel opens or closes), `toggleState({state})` to open or close it, and
+  `toggleNotification({state, level})`, a dot on its button (`level`:
+  `info`, `warning` or `error`).
+- To talk to the server, answer a `dev-request` hook and `fetch` it.
+- An app that throws in `init` shows the error in its panel and the console.
+
 
 ### Internationalization
 

@@ -468,7 +468,7 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     .bar { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
       display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: #1d1a16; color: #f4ead8;
       font: 13px/1 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
-    button { all: unset; cursor: pointer; padding: 7px 12px; border-radius: 999px; color: inherit; }
+    button { all: unset; position: relative; cursor: pointer; padding: 7px 12px; border-radius: 999px; color: inherit; }
     button:hover, button[aria-pressed=true] { background: #3a332b; }
     button:focus-visible { outline: 2px solid #ff8a65; }
     .count { display: inline-block; min-width: 1.4em; margin-left: 4px; padding: 1px 5px; border-radius: 999px;
@@ -485,6 +485,12 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     .panel dt { color: #b9ab95; }
     .panel dd { margin: 0; }
     .hidden { display: none; }
+    .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #8fd0ff; }
+    .dot[data-level=warning] { background: #ffd166; }
+    .dot[data-level=error] { background: #ff4d4d; }
+    .dot[hidden] { display: none; }
+    .icon { display: inline-flex; width: 16px; height: 16px; vertical-align: middle; }
+    .icon svg { width: 16px; height: 16px; }
   </style>
   <div class=\"bar\" role=\"toolbar\" aria-label=\"chezstro dev toolbar\">
     <button data-tab=\"islands\" aria-pressed=\"false\">Islands<span class=\"count\" data-n=\"islands\" aria-hidden=\"true\">0</span></button>
@@ -505,6 +511,51 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     const cls = el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '';
     return tag + id + cls;
   };
+
+  // chezstro-ui2.9: integrations' apps, a button each and a panel of their own
+  const apps = new Map();
+  for (const a of (window.__chezstroDev || {}).apps || []) {
+    const tab = 'app:' + a.id;
+    const b = document.createElement('button');
+    b.dataset.tab = tab;
+    b.setAttribute('aria-pressed', 'false');
+    b.setAttribute('aria-label', a.name);
+    b.title = a.name;
+    b.innerHTML = (a.icon ? (a.icon.trim().startsWith('<') ? `<span class=icon aria-hidden=true>${a.icon}</span>` : esc(a.icon)) : esc(a.name))
+      + '<span class=dot hidden></span>';
+    bar.insertBefore(b, bar.querySelector('[data-hide]'));
+    const canvas = document.createElement('div');
+    canvas.className = 'panel hidden';
+    canvas.setAttribute('role', 'region');
+    canvas.setAttribute('aria-label', a.name);
+    canvas.tabIndex = -1;
+    root.appendChild(canvas);
+    const app = { ...a, canvas, listeners: [], on: false, started: false };
+    app.api = {
+      id: a.id,
+      name: a.name,
+      onToggled: (cb) => { app.listeners.push(cb); },
+      toggleState: ({ state } = {}) => { const want = state ?? open !== tab; if (want !== (open === tab)) { open = want ? tab : null; render(); } },
+      toggleNotification: ({ state = true, level = 'info' } = {}) => { const d = b.querySelector('.dot'); d.hidden = !state; d.dataset.level = level; },
+    };
+    apps.set(tab, app);
+  }
+  async function startApps() {
+    for (const app of apps.values()) {
+      if (app.started) continue;
+      app.started = true;
+      try {
+        const mod = await import(`/__chezstro/toolbar/${encodeURIComponent(app.id)}/${encodeURIComponent(app.file)}`);
+        const def = mod.default || mod;
+        if (typeof def.init !== 'function') throw new Error('its module needs a default export with init(canvas, app)');
+        await def.init(app.canvas, app.api);
+      } catch (err) {
+        console.error(`[chezstro] toolbar app ${app.id} failed to start`, err);
+        app.canvas.innerHTML = `<h2>${esc(app.name)}</h2><p>This app failed to start: <code>${esc(err && err.message || err)}</code>. See the console.</p>`;
+        app.api.toggleNotification({ level: 'error' });
+      }
+    }
+  }
 
   function islands() {
     return [...document.querySelectorAll('chez-island, chez-server-island')];
@@ -576,6 +627,16 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
   function render() {
     clearOutlines();
     bar.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === open)));
+    // chezstro-ui2.9
+    for (const [tab, app] of apps) {
+      const on = open === tab;
+      app.canvas.classList.toggle('hidden', !on);
+      if (on !== app.on) {
+        app.on = on;
+        app.listeners.forEach((cb) => { try { cb({ state: on }); } catch (err) { console.error(err); } });
+      }
+    }
+    if (open && apps.has(open)) { panel.classList.add('hidden'); return; }
     if (!open) { panel.classList.add('hidden'); return; }
     panel.classList.remove('hidden');
     if (open === 'islands') {
@@ -624,7 +685,7 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
     if (b.hasAttribute('data-hide')) { localStorage.setItem(KEY, '1'); open = null; render(); host.remove(); return; }
     open = open === b.dataset.tab ? null : b.dataset.tab;
     render();
-    if (open) panel.focus();
+    if (open) (apps.has(open) ? apps.get(open).canvas : panel).focus();   // chezstro-ui2.9
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open = null; render(); } });
   addEventListener('resize', () => { if (open === 'islands') render(); });
@@ -632,6 +693,7 @@ export default (el, Component, props) => { el.textContent = ''; return render(()
   function mount() {
     if (!document.body.contains(host)) document.body.appendChild(host);
     counts();
+    startApps();   // chezstro-ui2.9
   }
   window.chezstroToolbar = () => { localStorage.removeItem(KEY); mount(); };
   const start = () => { if (!localStorage.getItem(KEY)) mount(); };

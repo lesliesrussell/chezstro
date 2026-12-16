@@ -103,8 +103,10 @@
                    [markdown-transforms (project-md-transforms p)]
                    ;; chezstro-pfu.7.1: a copy, so a request can't change the project's
                    [component-registry (hashtable-copy (project-components p) #t)]
-                   [current-env (project-env p)])   ; chezstro-pfu.5
+                   [current-env (project-env p)]   ; chezstro-pfu.5
+                   [toolbar-apps (dev-toolbar-apps (project-integrations p))])   ; chezstro-ui2.9
       (thunk)))
+  (define toolbar-apps (make-thread-parameter '()))   ; chezstro-ui2.9: (integration . app)
 
   ;; When set (an escape procedure), build-site returns the project right
   ;; before writing output: preview/serve open a project without building.
@@ -865,7 +867,15 @@ export const actions = new Proxy({}, {
                [rel (and (string? file)
                          (let ([root (string-append (current-root) "/")])
                            (if (string-prefix? root file) (substring file (string-length root) (string-length file)) file)))]
-               [info (json->string `((file . ,(or rel 'null)) (onDemand . ,(if (current-request) #t #f)) (base . ,(config-ref 'base "/"))))])
+               [info (json->string `((file . ,(or rel 'null)) (onDemand . ,(if (current-request) #t #f)) (base . ,(config-ref 'base "/"))
+                                     ;; chezstro-ui2.9: integrations' apps
+                                     (apps . ,(list->vector
+                                                (map (lambda (na)
+                                                       (let ([a (cdr na)])
+                                                         `((id . ,(cdr (assq 'id a))) (name . ,(cdr (assq 'name a)))
+                                                           (icon . ,(let ([i (assq 'icon a)]) (if i (cdr i) "")))
+                                                           (file . ,(path-last (cdr (assq 'entry a)))))))
+                                                     (toolbar-apps))))))])
           (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
                          dev-toolbar-js "</script>"))))
 
@@ -1203,7 +1213,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                         [markdown-evaluator #f]
                         [markdown-transforms '()]   ; chezstro-x8u
                         [component-registry (make-eq-hashtable)]   ; chezstro-pfu.7.1: the build's own
-                        [current-env #f])   ; chezstro-pfu.5
+                        [current-env #f]   ; chezstro-pfu.5
+                        [toolbar-apps '()])   ; chezstro-ui2.9
            (let* ([integrations (begin
                                   ;; chezstro-pfu.5: config hooks may read the env too
                                   (current-env (load-env root (config-ref 'env #f)))
@@ -1213,6 +1224,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                        (markdown-transforms (map (lambda (np) (lambda (nodes) (run-hook np nodes)))   ; chezstro-hxn
                                                  (integration-procs integrations 'transform-markdown))))]
                   [html-transforms (integration-procs integrations 'transform-html)]
+                  [_ (toolbar-apps (dev-toolbar-apps integrations))]   ; chezstro-ui2.9
                   ;; chezstro-pfu.5: again if an integration changed the declarations
                   [_ (unless (equal? (config-ref 'env #f) (alist-ref config 'env #f))
                        (current-env (load-env root (config-ref 'env #f))))]

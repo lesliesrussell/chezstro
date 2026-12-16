@@ -1369,6 +1369,33 @@
                   (contains? dev "chezstro-dev-toolbar")
                   (contains? (page root) "__chezstroDev"))))
         '(#t #t #f))
+  ;; chezstro-ui2.9
+  (test "an integration's toolbar apps: in the page's info, their files served from the entry's folder"
+        (let ([root (make-project "tb-apps"
+                      '(("chezstro.config.ss" . "((integrations . (\"src/integrations/t.ss\")))")
+                        ("src/integrations/t.ss" . "(integration \"t\" 'dev-toolbar-app '((id . \"tok\") (name . \"Tokens\") (icon . \"T\") (entry . \"src/toolbar/tok.js\")) 'dev-toolbar-app '((id . \"two\") (name . \"Two\") (entry . \"src/toolbar/two.mjs\")))")
+                        ("src/toolbar/tok.js" . "export default { init() {} };")
+                        ("src/toolbar/lib/x.js" . "export const x = 1;")
+                        ("src/toolbar/two.mjs" . "export default { init() {} };")
+                        ("src/pages/index.ss" . "`(html (head (title \"t\")) (body))")))])
+          (build-site root #t)
+          (list (contains? (page root) "\"apps\":[{\"id\":\"tok\",\"name\":\"Tokens\",\"icon\":\"T\",\"file\":\"tok.js\"},{\"id\":\"two\",\"name\":\"Two\",\"icon\":\"\",\"file\":\"two.mjs\"}]")
+                (car (toolbar-module root "/__chezstro/toolbar/tok/tok.js"))
+                (car (toolbar-module root "/__chezstro/toolbar/tok/lib/x.js?v=1"))
+                (car (toolbar-module root "/__chezstro/toolbar/tok/../../chezstro.config.ss"))
+                (car (toolbar-module root "/__chezstro/toolbar/tok/%2e%2e/%2e%2e/chezstro.config.ss"))
+                (car (toolbar-module root "/__chezstro/toolbar/nope/tok.js"))
+                (car (toolbar-module root "/__chezstro/toolbar/tok/missing.js"))))
+        '(#t 200 200 404 404 404 404))
+  (test-error "a toolbar app needs an id, a name and a .js entry"
+              (integration "t" 'dev-toolbar-app '((id . "x") (entry . "a.js")))
+              "dev-toolbar-app needs name")
+  (test-error "a toolbar app's id is lowercase"
+              (integration "t" 'dev-toolbar-app '((id . "X y") (name . "n") (entry . "a.js")))
+              "use lowercase letters")
+  (test-error "a toolbar app's entry is JavaScript"
+              (integration "t" 'dev-toolbar-app '((id . "x") (name . "n") (entry . "a.ts")))
+              "must be a .js or .mjs file")
   (test "(dev-toolbar . #f) turns it off"
         (let ([root (make-project "tb-off" '(("chezstro.config.ss" . "((dev-toolbar . #f))") ("src/pages/index.ss" . "`(html (head (title \"t\")) (body))")))])
           (build-site root #t)

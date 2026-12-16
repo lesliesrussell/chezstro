@@ -36,3 +36,46 @@ sitemap is the built-in `"sitemap"` integration. It's added automatically
 unless you list it yourself or set `(sitemap . #f)`. An error inside a hook is
 reported with the integration's name. Keep integration files under `src/` so
 `chezstro dev` reloads them. `dev-request` gets no request body.
+
+## Dev toolbar apps
+
+An integration can add an app to the [dev toolbar](../cli/#the-dev-toolbar):
+a button, and a panel its module draws in.
+
+```scheme
+(integration "tokens"
+  'dev-toolbar-app '((id . "tokens") (name . "Design tokens")
+                     (icon . "<svg viewBox='0 0 16 16'>...</svg>")
+                     (entry . "src/toolbar/tokens.js"))
+  'dev-request (lambda (method path)
+                 (and (string=? path "/__tokens")
+                      (list 200 "application/json" "{\"count\": 42}"))))
+```
+
+```js
+// src/toolbar/tokens.js
+export default {
+  async init(canvas, app) {
+    const { count } = await (await fetch('/__tokens')).json();
+    canvas.innerHTML = `<h2>Design tokens</h2><p>${count} in use</p>`;
+    app.onToggled(({ state }) => { /* the panel opened or closed */ });
+    app.toggleNotification({ state: true, level: 'warning' });
+  },
+};
+```
+
+- `id` (lowercase letters, digits and `-`), `name` and `entry` (a `.js` or
+  `.mjs` file) are needed; `icon` is SVG markup or a short text, and the
+  name shows when there's none. Give `'dev-toolbar-app` more than once for
+  more apps.
+- The toolbar imports the entry when it starts, and calls `init(canvas,
+  app)`. `canvas` is the app's panel, inside the toolbar's shadow root, so
+  the page's CSS doesn't reach it. The entry can import files from its own
+  folder and below.
+- `app` has `id`, `name`, `onToggled(callback)` (called with `{state}` when
+  the panel opens or closes), `toggleState({state})` to open or close it, and
+  `toggleNotification({state, level})`, a dot on its button (`level`:
+  `info`, `warning` or `error`).
+- To talk to the server, answer a `dev-request` hook and `fetch` it.
+- An app that throws in `init` shows the error in its panel and the console.
+
