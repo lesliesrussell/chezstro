@@ -243,6 +243,8 @@
            (vector->list (hashtable-values loaders)))))
 
   (define (register-loader! name loader opts)
+    (when (and (live-loader? loader) (pair? opts))   ; chezstro-ui2.11
+      (error 'define-collection (format "collection ~a: a live loader takes no options (~s)" name opts)))
     (set! loader-out-dir (path-join (current-root) (let ([o (config-ref 'out-dir "dist")]) (if (string? o) o "dist"))))
     (unless (or (glob-loader? loader) (file-loader? loader) (procedure? loader) (live-loader? loader))   ; chezstro-ui2.11
       (error 'define-collection "a loader is (glob pattern), (file path), (live-loader ...) or a procedure" loader))
@@ -264,7 +266,8 @@
           (for-each
             (lambda (p)
               (for-each (lambda (r)
-                          (when (and (reference? r) (not (get-entry r)))
+                          ;; chezstro-ui2.11: a live collection's entries exist only per request
+                          (when (and (reference? r) (not (live-collection? (reference-collection r))) (not (get-entry r)))
                             (error 'content (format "~a: field `~a` refers to ~a/~a, ~a"
                                                     (entry-label e) (car p) (reference-collection r) (reference-id r)
                                                     (if (any-entry r) "which is a draft" "which doesn't exist")))))
@@ -423,12 +426,14 @@
     (case-lambda
       [(collection) (live-loader collection #f)]
       [(collection entry)
-       (unless (procedure? collection) (error 'live-loader "expected a procedure that loads the collection" collection))
-       (unless (or (not entry) (procedure? entry)) (error 'live-loader "expected a procedure that loads one entry, or #f" entry))
+       (unless (and (procedure? collection) (logtest (procedure-arity-mask collection) 3))
+         (error 'live-loader "expected a procedure of no argument or one (the filter) that loads the collection" collection))
+       (unless (or (not entry) (and (procedure? entry) (logbit? 1 (procedure-arity-mask entry))))
+         (error 'live-loader "expected a procedure of one argument (the id) that loads one entry, or #f" entry))
        (make-live-loader-rec collection entry)]))
 
   ;; request -> hashtable (name kind arg) -> result
-  (define live-memo (make-weak-eq-hashtable))
+  (define live-memo (make-ephemeron-eq-hashtable))   ; the request alone keeps its answers
   (define live-lock (make-mutex))
   (define (live-call name kind arg thunk)
     (let ([req (current-request)])
@@ -446,6 +451,9 @@
                 (with-mutex live-lock (hashtable-set! memo key (list v)))
                 v))))))
 
+  (define (live-collection? name)
+    (let ([l (hashtable-ref loaders (if (symbol? name) (symbol->string name) name) #f)])
+      (and l (live-loader? (car l)) #t)))
   (define (live-of name)
     (let* ([name (if (symbol? name) (symbol->string name) name)]
            [l (hashtable-ref loaders name #f)])
@@ -561,8 +569,10 @@
        (get-entry (reference-collection ref) (reference-id ref))]
       [(name key)
        (let ([key (if (symbol? key) (symbol->string key) key)])
-         (find (lambda (e) (or (string=? (entry-id e) key) (string=? (entry-slug e) key)))
-               (get-collection name)))]))
+         (if (live-collection? name)   ; chezstro-ui2.11: a reference to a live entry, per request
+             (get-live-entry name key)
+             (find (lambda (e) (or (string=? (entry-id e) key) (string=? (entry-slug e) key)))
+                   (get-collection name))))]))
 
   ;; chezstro-pfu.6: the entries a list of references points at
   (define (get-entries refs) (map get-entry refs))
