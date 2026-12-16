@@ -97,10 +97,11 @@
       [(and (list? c) (for-all pair? c))
        (for-each
          (lambda (e)
-           (when (eq? (car e) 'strict-dynamic)
+           (when (and (eq? (car e) 'strict-dynamic) (cdr e))
              (bad "csp: strict-dynamic isn't supported: it turns 'self' off, and chezstro's scripts load from files"))
-           (unless (memq (car e) keys) (bad "csp: unknown key ~a (there are ~a)" (car e) (string-join (map symbol->string keys) ", ")))
+           (unless (or (memq (car e) keys) (eq? (car e) 'strict-dynamic)) (bad "csp: unknown key ~a (there are ~a)" (car e) (string-join (map symbol->string keys) ", ")))
            (case (car e)
+             [(strict-dynamic) (void)]
              [(algorithm) (unless (member (cdr e) '("sha256" sha256 "SHA-256"))
                             (bad "csp: algorithm can only be \"sha256\""))]
              [else (unless (and (list? (cdr e)) (for-all string? (cdr e)))
@@ -110,6 +111,7 @@
            (when (eq? (car e) 'directives)
              (for-each (lambda (d)
                          (when (string-index d #\;) (bad "csp: one directive per string, without ; (~s)" d))
+                         (when (string=? (string-trim d) "") (bad "csp: an empty directive"))
                          (let ([name (string-downcase (car (string-split (string-trim d) #\space)))])
                            (when (or (string-prefix? "script-src" name) (string-prefix? "style-src" name))
                              (bad "csp: ~a would override chezstro's hashes: set script-resources, style-resources and their hashes instead" name))
