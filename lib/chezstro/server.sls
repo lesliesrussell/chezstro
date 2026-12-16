@@ -620,8 +620,8 @@
            ;; a plain file another plain file imports ("./util.js") is a helper the
            ;; browser keeps in its module map: the page reloads
            [imported? (lambda (f)
-                        (let ([stem (string-append "./" (path-root (path-last f)))])
-                          (exists (lambda (e) (and (not (string=? (car e) f)) (string-prefix? dir (car e)) (top? (car e)) (plain? (car e))
+                        (let ([stem (string-append "/" (path-root (path-last f)))])   ; ./util, ../util
+                          (exists (lambda (e) (and (not (string=? (car e) f)) (string-prefix? dir (car e)) (plain? (car e))
                                                    (let ([s (guard (c [#t #f]) (read-file-string (car e)))])
                                                      (and (string? s) (string-contains s stem)))))
                                   new)))])
