@@ -13,7 +13,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
-        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file))  ; chezstro-ui2.1
+        (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1605,6 +1605,38 @@
               (let-values ([(d3 k3 a3) (add-integration root "tailwind")])
                 (list k1 a1 a2 first a3 (read-file-string (path-join root "src/styles/global.css")))))))
         '(file ("src/styles/global.css") () "@import \"tailwindcss\";\n" ("src/styles/global.css") "@import \"tailwindcss\";\nb{}\n"))
+  (test "src is normalized: ./g.css and g.css are one sheet"
+        (let* ([root (site "css-norm" '(("src/styles/g.css" . "a{}"))
+                           "`(html (head (Stylesheet (@ (src \"./g.css\"))) (Stylesheet (@ (src \"g.css\")))) (body))")]
+               [html (index root)]
+               [i (string-contains html "/_assets/css/g.")]
+               [url (substring html i (string-contains html "\"" i))])
+          (list (and (string-contains html url (+ i 1)) #t)
+                (equal? (cdr (assoc "g.css" (parameterize ([current-root root]) (call-with-input-file (stylesheet-manifest-file) read)))) url)))
+        '(#t #t))
+  (test-error "a partial isn't linked on its own"
+              (site "css-partial" '(("src/styles/_p.scss" . "")) "`(html (head (Stylesheet (@ (src \"_p.scss\")))) (body))")
+              "_p.scss is a partial or a hidden file")
+  (test "output names are safe in a URL"
+        (let ([html (index (site "css-hash" '(("src/styles/a#b c.css" . "a{}")) "`(html (head (Stylesheet (@ (src \"a#b c.css\")))) (body))"))])
+          (and (string-contains html "/_assets/css/a-b-c.") #t))
+        #t)
+  (test "Tailwind imports, however written"
+        (map tailwind-import? '("@import \"tailwindcss\";" "@import  'tailwindcss';" "@import\n\"tailwindcss\";" "@import\"tailwindcss\";"
+                                "@import url( \"tailwindcss\" );" "@import \"tailwindcss/utilities\";" "@tailwind base;"
+                                "@import \"tailwindcss-animate\";" "@import \"other.css\";" "a{}"))
+        '(#t #t #t #t #f #t #t #f #f #f))
+  (test "add tailwind wants Tailwind 4's import, outside comments"
+        (map tailwind-v4-import? '("@import 'tailwindcss';" "@tailwind base;" "/* @import \"tailwindcss\"; */ a{}" "/* x */ @import \"tailwindcss\";"))
+        '(#t #f #f #t))
+  (test "add tailwind keeps @charset first and knows a single-quoted import"
+        (let ([root (make-project "css-add2" '(("src/pages/index.ss" . "1") ("src/styles/global.css" . "@charset \"utf-8\";\nb{}\n")))])
+          (let-values ([(d1 k1 a1) (add-integration root "tailwind")])
+            (let ([text (read-file-string (path-join root "src/styles/global.css"))])
+              (write-file-string (path-join root "src/styles/global.css") "@import 'tailwindcss';\n")
+              (let-values ([(d2 k2 a2) (add-integration root "tailwind")])
+                (list k1 text a2)))))
+        '(file-edit "@charset \"utf-8\";\n@import \"tailwindcss\";\nb{}\n" ()))
   (test "a Sass change is a CSS-only change"
         (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
         #t)
@@ -1662,6 +1694,30 @@
         (out (site "im-dts" '(("src/islands/types.d.ts" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
              "_islands/types.d.js")
         #f)
+  (test "Script: TypeScript and importing JavaScript are bundled, plain JavaScript copied"
+        (let* ([root (site "sc-basic" '(("src/scripts/main.ts" . "let a: number = 1;") ("src/scripts/imp.js" . "import x from \"y\";")
+                                        ("src/scripts/plain.js" . "console.log(1);") ("src/scripts/_part.ts" . "x"))
+                           "`(html (head (Script (@ (src \"main.ts\")) ) (Script (@ (src \"imp.js\")) ) (Script (@ (src \"plain.js\") (async #t)))) (body))")]
+               [html (out root "index.html")]
+               [file (lambda (stem) (let* ([i (string-contains html (string-append "/_assets/js/" stem "."))])
+                                      (out root (substring html (+ i 1) (string-contains html "\"" i)))))])
+          (list (and (string-contains html "<script type=\"module\" src=\"/_assets/js/main.") #t)
+                (and (string-contains html "async") #t)
+                (file "main") (file "imp") (file "plain")
+                (map car (call-with-input-file (path-join root ".chezstro-cache/scripts.ss") read))))
+        '(#t #t "/*compiled:scripts/main.ts jsx:react*/export default 1;" "/*compiled:scripts/imp.js jsx:react*/export default 1;"
+          "console.log(1);" ("imp.js" "main.ts" "plain.js")))
+  (test "which scripts need esbuild"
+        (map (lambda (p) (script-needs-node? (car p) (cdr p)))
+             '(("a.ts" . "") ("a.jsx" . "") ("a.js" . "console.log(1)") ("a.js" . "import {x} from 'y'") ("a.js" . "import 'y'")
+               ("a.js" . "const m = await import('y')") ("a.js" . "import x from 'y'") ("a.mjs" . "myimport(1); a.import = 2")))
+        '(#t #t #f #t #t #t #t #f))
+  (test-error "Script refuses a partial"
+              (site "sc-part" '(("src/scripts/_p.ts" . "")) "`(html (head (Script (@ (src \"_p.ts\")))) (body))")
+              "_p.ts is a partial or a hidden file: use it from another script (import)")
+  (test-error "Script names a script"
+              (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
+              "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
   (test-error "one source per island"
               (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
               "island C has more than one source: C.js, C.tsx; keep one")

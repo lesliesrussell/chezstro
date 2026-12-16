@@ -307,6 +307,7 @@ Options for dev, preview and serve:
           [(null? added) (printf "  · ~a is already set up\n" name)]
           ;; chezstro-ui2.1
           [(eq? key 'file) (printf "  ✓ ~a: wrote ~a\n" name (string-join added ", "))]
+          [(eq? key 'file-edit) (printf "  ✓ ~a: added its @import to ~a\n" name (string-join added ", "))]
           [else
            (printf "  ✓ ~a: added ~a to ~a\n" name
                    (string-join (map (lambda (a) (format "~s" (if (pair? a) (car a) a))) added) ", ") key)])
