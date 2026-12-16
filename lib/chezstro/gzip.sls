@@ -36,6 +36,7 @@
   ;; -> the gzip member for bv, or #f when there is no zlib or it failed
   ;; (zlib counts input in 32 bits: larger inputs aren't compressed)
   (define (gzip-bytevector bv)
+    (guard (c [#t #f])
     (and (gzip-available?)
          (< (bytevector-length bv) #xFFFFFFFF)
          (let* ([n (bytevector-length bv)]
@@ -55,6 +56,7 @@
                     (begin
                       (set! ready? #t)
                       (let ([bound (deflate-bound addr n)])
+                        (unless (< bound #xFFFFFFFF) (error 'gzip "input too large"))
                         (set! out (foreign-alloc bound))
                         (copy-in in bv n)
                         (ftype-set! z-stream (next-in) strm in)
@@ -70,7 +72,7 @@
                (when ready? (deflate-end addr))
                (when addr (foreign-free addr))
                (when in (foreign-free in))
-               (when out (foreign-free out)))))))
+               (when out (foreign-free out))))))))
 
   ;; The uncompressed size a gzip member records (mod 2^32), for tests.
   (define (gunzip-size gz)

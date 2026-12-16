@@ -1383,6 +1383,10 @@
     (test "strong ETag weakened when gzipped" (cadr (neg "text/html" big '("ETag: \"v1\"") #t))
           '("ETag: W/\"v1\"" "Vary: Accept-Encoding" "Content-Encoding: gzip"))
     (test "own Vary kept, not doubled" (neg "text/html" big '("Vary: accept-encoding, cookie") #f) '(#t ("Vary: accept-encoding, cookie")))
+    (test "a static file too big to cache goes uncompressed"
+          (let-values ([(b h) (gzip-negotiate "application/javascript" (make-bytevector (* 9 1024 1024) 97) '() #t "big.js|e")])
+            (list (bytevector-length b) h))
+          (list (* 9 1024 1024) '("Vary: Accept-Encoding")))
     (test "no-transform respected" (neg "text/html" big '("Cache-Control: no-transform") #t) '(#t ("Cache-Control: no-transform")))
     (test "random bytes don't grow"
           (let ([rnd (make-bytevector 4096)])

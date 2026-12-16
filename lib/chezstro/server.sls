@@ -483,7 +483,7 @@
           (let* ([z (gzip-bytevector body)]
                  [gz (if (and z (< (bytevector-length z) (bytevector-length body))) z 'no)]
                  [cost (+ (bytevector-length body) (if (bytevector? gz) (bytevector-length gz) 0))])
-            (when (and key (<= cost (quotient gzip-cache-limit 4)))
+            (when (and key (<= cost (quotient gzip-cache-limit 2)))
               (with-mutex gzip-cache-lock
                 (let ([old (hashtable-ref gzip-cache key #f)])
                   (when old
@@ -519,7 +519,10 @@
               (not (gzip-available?)))
           (values body extra)
           (let ([extra (vary-header extra)])
-            (if (and accept? (>= (bytevector-length body) 1024) (<= (bytevector-length body) (* 64 1024 1024)))
+            ;; a static file too big to cache is sent as it is, not
+            ;; compressed again on every request
+            (if (and accept? (>= (bytevector-length body) 1024)
+                     (<= (bytevector-length body) (if key (quotient gzip-cache-limit 4) (* 64 1024 1024))))
                 (let ([gz (cached-gzip key body)])
                   (if (bytevector? gz)
                       (values gz (append (map weaken-etag extra) '("Content-Encoding: gzip")))

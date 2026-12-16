@@ -314,7 +314,9 @@ response that sets its own `Content-Encoding` or
 `Cache-Control: no-transform` is left as it is. Send that header from
 a page that shows a secret (a token, say) next to text taken from the
 request: compressing both together can leak the secret a byte at a time
-(the BREACH attack). Each request's state (request, locals,
+(the BREACH attack). A gzipped response's ETag is weak (`W/"..."`), so a
+page that answers `If-None-Match` itself should compare ETags without
+the `W/`. Static files of more than 8 MiB are sent uncompressed. Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
 mutex. Each page is compiled once and then called per request. A page
