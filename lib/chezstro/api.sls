@@ -11,6 +11,7 @@
     entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
     entry-ref render-entry entry-headings entry-draft?
     glob file fetch-text fetch-json reference? reference-collection reference-id get-entries  ; chezstro-pfu.6
+    live-loader get-live-collection get-live-entry  ; chezstro-ui2.11
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url

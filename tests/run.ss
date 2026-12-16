@@ -2510,6 +2510,29 @@
         "props must be plain data"))
 
 ;; chezstro-pfu.6
+;; chezstro-ui2.11
+(group "live collections"
+  (define root
+    (make-project "live"
+      '(("src/content/config.ss" . "(define calls (box 0))\n(define-collection products\n  (loader (live-loader (lambda (filter) (set-box! calls (+ 1 (unbox calls))) (filter-it filter (list '((id . \"a\") (title . \"Apple\") (price . 3)) '((id . \"b\") (title . \"Bean\") (price . 1)))))\n                       (lambda (id) (and (string=? id \"b\") '((id . \"b\") (title . \"Bean!\") (price . 1))))))\n  (title string) (price number))\n(define (filter-it f l) (if f (filter (lambda (r) (< (cdr (assq 'price r)) f)) l) l))\n(define-collection gadgets (loader (live-loader (lambda () (list '((id . \"g\") (title . 5)))))) (title string))")
+        ("src/pages/shop.ss" . "(define prerender #f)\n(define all (get-live-collection 'products))\n(define again (get-live-collection 'products))\n(define cheap (get-live-collection 'products 2))\n`(p ,(format \"~a|~a|~a|~a|~a\" (map entry-id all) (map entry-id cheap) (entry-ref (get-live-entry 'products \"b\") 'title) (get-live-entry 'products \"zz\") (unbox calls)))")
+        ("src/pages/bad.ss" . "(define prerender #f)\n`(p ,(length (get-live-collection 'gadgets)))")
+        ("src/pages/static.ss" . "`(p ,(length (get-live-collection 'products)))")
+        ("src/pages/index.ss" . "`(p ,(length (get-collection 'products)))"))))
+  (test "loaded per request, filtered, each call once, an entry from its own loader"
+        (let ([c (open-container root)])
+          (list (render-page-html c "/shop/") (render-page-html c "/shop/")))
+        '("<p>(a b)|(b)|Bean!|#f|2</p>" "<p>(a b)|(b)|Bean!|#f|4</p>"))
+  (test-error "records are checked against the fields"
+              (render-page-html (open-container root) "/bad/")
+              "field `title` should be string")
+  (test-error "not in a prerendered page"
+              (render-page-html (open-container root) "/static/")
+              "products is a live collection, loaded per request")
+  (test-error "nor with get-collection"
+              (render-page-html (open-container root) "/")
+              "products is a live collection: read it per request with (get-live-collection 'products)"))
+
 (group "content loaders"
   (define (loader-site name config files page)
     (make-project name (append `(("chezstro.config.ss" . "()")
