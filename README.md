@@ -126,6 +126,7 @@ src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
 src/middleware.ss      (define (on-request next) ...): runs around every page
+src/actions.ss         (define-action 'name schema handler): server functions
 ```
 
 ## Concepts, mapped from Astro
@@ -155,6 +156,7 @@ src/middleware.ss      (define (on-request next) ...): runs around every page
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
+| Actions (`astro:actions`, `defineAction`, `accept: 'form'`, `Astro.getActionResult`, `ActionError`) | `src/actions.ss` with `(define-action 'name schema handler)`; `(action-url 'name)` for forms, `(action-result 'name)`, `(action-error 'code "msg")`; `_chezstro/actions.js` for scripts; see [Actions](#actions) |
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (client-rendered) | `(island (@ (component "Chart") (framework "react") (client "visible")))` with `(import-map . (("react" . "https://esm.sh/react@19") ...))` |
@@ -356,6 +358,62 @@ none); `(define prerender #f)` makes it answer per request. `set-status!` and
 `set-header!` in middleware before `(next)` set defaults the page can
 change (a `Cache-Control` the page sets wins); after `(next)` they win. Static files served
 by `dev`, `preview` and `serve` don't pass through middleware.
+
+### Actions
+
+Actions are server functions with checked input, callable from a form or
+from a script. Define them in `src/actions.ss`:
+
+```scheme
+(define-action 'subscribe
+  '((email string (min . 3))                 ; (name type option ...)
+    (count integer optional (default . 1))
+    (plan (one-of "free" "pro"))
+    (agree boolean))
+  (lambda (input)                            ; an alist, already checked
+    (unless (session-get 'user) (action-error 'unauthorized "log in first"))
+    `((subscribed . ,(alist-ref input 'email)))))
+```
+
+Types are `string`, `number`, `integer`, `boolean`, `any` and
+`(one-of v ...)`; options are `optional`, `(default . v)`, and `(min . n)` /
+`(max . n)` (a length for strings). Form values are text, so they are
+converted: `"3"` for an `integer`, a checkbox for a `boolean` (unticked means
+`#f`), and an empty field counts as missing. A schema of `#f` passes the
+input through as it came.
+
+From a form, post to the page itself; the action runs first, then the page
+renders and reads the result:
+
+```scheme
+(let ([r (action-result 'subscribe)])        ; #f unless this request ran it
+  `(form (@ (method "post") (action ,(action-url 'subscribe)))   ; "?_action=subscribe"
+     (input (@ (name "email")))
+     ,(if (and r (alist-ref r 'error)) `(p "Check your email address") "")
+     (button "Subscribe")))
+```
+
+From a script, `POST <base>_actions/subscribe` with a JSON object or a form
+body, or use the generated helper:
+
+```js
+import { actions } from "/_chezstro/actions.js";
+const { data, error } = await actions.subscribe({ email: "ada@example.com", agree: true });
+// error: { code: "bad-request", message: "invalid input", fields: { email: "required" } }
+```
+
+A result is `((data . value))` or `((error . ((code . "...") (message .
+"...") (fields . ((email . "required"))))))`; over HTTP it's the same as
+JSON, with the error's status. `(action-error code message)` stops an
+action with one of `bad-request` 400, `unauthorized` 401, `forbidden` 403,
+`not-found` 404, `method-not-allowed` 405, `conflict` 409,
+`payload-too-large` 413, `unprocessable-content` 422, `too-many-requests`
+429 or `internal-server-error` 500. Any other error is a 500 whose message
+shows only in `dev`. Actions run inside the middleware and can use
+sessions, cookies and locals. A POST whose `Origin` isn't the site's own
+host, or whose `Sec-Fetch-Site` is `cross-site`, is refused with a 403
+(CSRF protection). A page that also handles its own POSTs should leave
+those with `?_action=` alone.
 
 ### Sessions
 
@@ -634,6 +692,7 @@ and its intrinsic size.
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
 | `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment; middleware |
+| `lib/chezstro/actions.sls` | actions: input checking, the `_actions/` endpoint, form results |
 | `lib/chezstro/session.sls` | server-side sessions: memory and file stores |
 | `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
 | `lib/chezstro/main.ss` | CLI |

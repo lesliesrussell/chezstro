@@ -4,7 +4,8 @@
 ;; Mapping: alist with symbol keys -> object, vector or list -> array,
 ;; string -> string, number -> number, #t/#f -> true/false, 'null -> null.
 (library (chezstro json)
-  (export json->string)
+  (export json->string
+          string->json)   ; chezstro-pfu.2
   (import (chezscheme))
 
   (define (object-alist? x)
@@ -67,4 +68,105 @@
 
   (define (json->string x)
     (call-with-string-output-port (lambda (p) (write-json x p))))
+  
+  ;; chezstro-pfu.2
+  ;; Parse JSON text with the writer's mapping: object -> alist with symbol
+  ;; keys, array -> list, null -> 'null. Raises on anything malformed.
+  (define (string->json text)
+    (let ([n (string-length text)] [i 0])
+      (define (bad what) (error 'string->json (format "invalid JSON: ~a at offset ~a" what i)))
+      (define (peek) (and (< i n) (string-ref text i)))
+      (define (skip-ws) (let loop () (when (and (< i n) (memv (string-ref text i) '(#\space #\tab #\newline #\return))) (set! i (+ i 1)) (loop))))
+      (define (expect c) (skip-ws) (if (eqv? (peek) c) (set! i (+ i 1)) (bad (format "expected ~a" c))))
+      (define (literal word value)
+        (if (and (<= (+ i (string-length word)) n) (string=? (substring text i (+ i (string-length word))) word))
+            (begin (set! i (+ i (string-length word))) value)
+            (bad "unknown literal")))
+      (define (hex4)
+        (unless (<= (+ i 4) n) (bad "short \\u escape"))
+        (let ([v (string->number (substring text i (+ i 4)) 16)])
+          (unless v (bad "bad \\u escape"))
+          (set! i (+ i 4))
+          v))
+      (define (parse-string)
+        (set! i (+ i 1))
+        (let-values ([(o get) (open-string-output-port)])
+          (let loop ()
+            (let ([c (peek)])
+              (cond
+                [(not c) (bad "unterminated string")]
+                [(char=? c #\") (set! i (+ i 1)) (get)]
+                [(char<? c #\space) (bad "control character in string")]
+                [(char=? c #\\)
+                 (set! i (+ i 1))
+                 (let ([e (peek)])
+                   (set! i (+ i 1))
+                   (case e
+                     [(#\") (put-char o #\")] [(#\\) (put-char o #\\)] [(#\/) (put-char o #\/)]
+                     [(#\b) (put-char o #\backspace)] [(#\f) (put-char o #\page)]
+                     [(#\n) (put-char o #\newline)] [(#\r) (put-char o #\return)] [(#\t) (put-char o #\tab)]
+                     [(#\u)
+                      (let ([u (hex4)])
+                        (cond
+                          [(and (<= #xD800 u #xDBFF) (< (+ i 1) n) (char=? (string-ref text i) #\\) (char=? (string-ref text (+ i 1)) #\u))
+                           (set! i (+ i 2))
+                           (let ([lo (hex4)])
+                             (unless (<= #xDC00 lo #xDFFF) (bad "unpaired surrogate"))
+                             (put-char o (integer->char (+ #x10000 (* (- u #xD800) #x400) (- lo #xDC00)))))]
+                          [(<= #xD800 u #xDFFF) (bad "unpaired surrogate")]
+                          [else (put-char o (integer->char u))]))]
+                     [else (bad "bad escape")]))
+                 (loop)]
+                [else (put-char o c) (set! i (+ i 1)) (loop)])))))
+      (define (parse-number)
+        (let ([start i])
+          (let loop () (when (and (< i n) (memv (string-ref text i) (string->list "+-0123456789.eE"))) (set! i (+ i 1)) (loop)))
+          (let* ([s (substring text start i)]
+                 [v (and (> (string-length s) 0)
+                         (not (memv (string-ref s 0) '(#\+ #\.)))
+                         (for-all (lambda (c) (not (char=? c #\+))) (cdr (string->list (string-append s "x"))))
+                         (string->number s 10))])
+            (unless (and v (real? v)) (bad "bad number"))
+            (if (and (exact? v) (not (integer? v))) (inexact v) v))))
+      (define (parse-value depth)
+        (when (> depth 200) (bad "nested too deeply"))
+        (skip-ws)
+        (let ([c (peek)])
+          (cond
+            [(not c) (bad "unexpected end")]
+            [(char=? c #\{)
+             (set! i (+ i 1)) (skip-ws)
+             (if (eqv? (peek) #\})
+                 (begin (set! i (+ i 1)) '())
+                 (let loop ([acc '()])
+                   (skip-ws)
+                   (unless (eqv? (peek) #\") (bad "expected a key"))
+                   (let ([k (string->symbol (parse-string))])
+                     (expect #\:)
+                     (let ([acc (cons (cons k (parse-value (+ depth 1))) acc)])
+                       (skip-ws)
+                       (case (peek)
+                         [(#\,) (set! i (+ i 1)) (loop acc)]
+                         [(#\}) (set! i (+ i 1)) (reverse acc)]
+                         [else (bad "expected , or }")])))))]
+            [(char=? c #\[)
+             (set! i (+ i 1)) (skip-ws)
+             (if (eqv? (peek) #\])
+                 (begin (set! i (+ i 1)) '())
+                 (let loop ([acc '()])
+                   (let ([acc (cons (parse-value (+ depth 1)) acc)])
+                     (skip-ws)
+                     (case (peek)
+                       [(#\,) (set! i (+ i 1)) (loop acc)]
+                       [(#\]) (set! i (+ i 1)) (reverse acc)]
+                       [else (bad "expected , or ]")]))))]
+            [(char=? c #\") (parse-string)]
+            [(char=? c #\t) (literal "true" #t)]
+            [(char=? c #\f) (literal "false" #f)]
+            [(char=? c #\n) (literal "null" 'null)]
+            [else (parse-number)])))
+      (let ([v (parse-value 0)])
+        (skip-ws)
+        (unless (= i n) (bad "trailing text"))
+        v)))
   )

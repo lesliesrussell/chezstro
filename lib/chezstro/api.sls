@@ -18,6 +18,8 @@
     request-form request-body set-status! set-header! set-cookie! response redirect on-demand? url-encode
     ;; middleware (chezstro-pfu.1)
     sequence local-ref local-set! locals response? response-status response-body response-headers response-with-header
+    ;; actions (chezstro-pfu.2)
+    define-action action-error action-result action-url action-endpoint
     ;; sessions (chezstro-pfu.3)
     session-get session-set! session-delete! session-keys session-id session-regenerate! session-destroy!
     ;; integrations (chezstro-x8u)
@@ -41,7 +43,8 @@
           (chezstro context) (chezstro components) (chezstro content) (chezstro images) (chezstro highlight)
           (chezstro i18n) (chezstro integrations)
           (chezstro request)
-          (chezstro session))  ; chezstro-pfu.3
+          (chezstro session)  ; chezstro-pfu.3
+          (chezstro actions))  ; chezstro-pfu.2
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

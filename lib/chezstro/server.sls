@@ -564,6 +564,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                              (let-values ([(dest status) (redirect-for redirects path base)])
                                (or dest (memq (car (resolve-request-path out-dir path base)) '(file redirect)))))])
       (cond
+        ;; chezstro-pfu.2
+        [(and project (action-path project path base)) => (lambda (m) (serve-action client method raw-path headers body project m start))]
         [static-hit? (serve-static client method raw-path headers out-dir base start redirects)]
         [(and project (on-demand-match project path base))
          => (lambda (m)
@@ -631,18 +633,47 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                 (printf "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))
                                 (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
                                           500 '(("Content-Type" . "text/html; charset=utf-8"))))])
-                  (with-mutex render-lock (render-on-demand project route params req rematch)))]   ; chezstro-8y4
-           [hs (response-headers res)]
+                  (with-mutex render-lock (render-on-demand project route params req rematch)))])   ; chezstro-8y4
+      (send-rendered client method raw-path res start
+                     (if (eq? (route-kind route) 'page) "text/html; charset=utf-8" (mime-type path)))))
+
+  ;; chezstro-pfu.2: split out of serve-on-demand, shared with actions
+  (define (send-rendered client method raw-path res start default-type)
+    (let* ([hs (response-headers res)]
            [type (let ([h (find (lambda (h) (string-ci=? (car h) "content-type")) hs)])
                    (cond [h (cdr h)]
                          ;; chezstro-hxn
                          [(equal? (response-body res) "") "text/plain"]
-                         [(eq? (route-kind route) 'page) "text/html; charset=utf-8"]
-                         [else (mime-type path)]))]
+                         [else default-type]))]
            [extra (map (lambda (h) (string-append (car h) ": " (cdr h)))
                        (filter (lambda (h) (not (string-ci=? (car h) "content-type"))) hs))])
       (apply respond client (response-status res) type (response-body res) (string=? method "HEAD") extra)
       (log-request method raw-path (response-status res) start)))
+
+  ;; chezstro-pfu.2
+  ;; <base>_actions/name -> the action's symbol, or #f.
+  (define (action-path project path base)
+    (let ([p (cond [(string=? base "/") path]
+                   [(under-base? base path) (substring path (string-length (string-trim-right* base)) (string-length path))]
+                   [else #f])])
+      (and p (project-actions project) (string-prefix? "/_actions/" p)
+           (let ([name (substring p 10 (string-length p))])
+             (and (> (string-length name) 0)
+                  (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list name))
+                  (cons (string->symbol name) p))))))
+
+  (define (json-error code status message)
+    (response (string-append "{\"error\":{\"code\":\"" code "\",\"message\":\"" message "\",\"fields\":{}}}")
+              status '(("Content-Type" . "application/json"))))
+
+  (define (serve-action client method raw-path headers body project m start)
+    (let* ([req (make-request method (cdr m) raw-path headers body)]
+           [res (if (string=? method "POST")
+                    (guard (c [#t (printf "  error in action ~a:\n  ~a\n" (car m) (string-replace-all (condition->string c) "\n" "\n  "))
+                                  (json-error "internal-server-error" 500 "the action failed")])
+                      (with-mutex render-lock (render-action project (car m) req)))
+                    (response-with-header (json-error "method-not-allowed" 405 "actions are called with POST") "Allow" "POST"))])
+      (send-rendered client method raw-path res start "application/json")))
 
 ;; chezstro-r4d.6
   ;; Host and port from args (--host/--port), else HOST/PORT, else the

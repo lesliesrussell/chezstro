@@ -5,7 +5,8 @@
         (chezstro frontmatter) (chezstro router) (chezstro components)
         (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
         (chezstro integrations) (chezstro request)
-        (chezstro scaffold) (chezstro deploy))  ; chezstro-r4d.2, chezstro-r4d.5
+        (chezstro scaffold) (chezstro deploy)
+        (chezstro actions))  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1159,6 +1160,87 @@
   (test-error "dir spelled another way" ((runner (site "sess-pub2" "(session . ((driver . fs) (dir . \"./x/../Src/s\")))")) "count.ss" #f) "inside public/")
   (test-error "bad driver" ((runner (site "sess-bad" "(session . ((driver . redis)))")) "count.ss" #f) "memory or fs")
   (test-error "build time" (build-site (make-project "sess-static" '(("src/pages/index.ss" . "(session-get 'x)")))) "only available in pages rendered on demand"))
+
+;; chezstro-pfu.2
+(group "actions"
+  (test "json round trip" (string->json (json->string '((a . (1 2.5 "x\n")) (b . #t) (c . null)))) '((a 1 2.5 "x\n") (b . #t) (c . null)))
+  (test "json escapes" (string->json "\"\\u00e9\\ud83d\\ude00\\/\"") "é😀/")
+  (test-error "json trailing" (string->json "{} x") "trailing text")
+  (test-error "json depth" (string->json (make-string 500 #\[)) "nested too deeply")
+  (let* ([root (make-project "act"
+                 '(("chezstro.config.ss" . "((output . server) (base . \"/app\"))")
+                   ("src/actions.ss" . "
+(define-action 'subscribe
+  '((email string (min . 3))
+    (count integer optional (default . 1))
+    (plan (one-of \"free\" \"pro\") optional)
+    (agree boolean))
+  (lambda (input)
+    (session-set! 'subscribed (alist-ref input 'email))
+    `((email . ,(alist-ref input 'email)) (count . ,(alist-ref input 'count)) (agree . ,(alist-ref input 'agree)))))
+(define-action 'secret #f
+  (lambda (input)
+    (unless (local-ref 'user) (action-error 'unauthorized \"log in first\"))
+    \"ok\"))
+(define-action 'boom #f (lambda (input) (car '())))
+(define-action 'proc #f (lambda (input) car))")
+                   ("src/middleware.ss" . "(define (on-request next) (when (on-demand?) (local-set! 'user (request-cookie \"user\"))) (next))")
+                   ("src/pages/form.ss" . "
+(let ([r (action-result 'subscribe)])
+  `(p ,(action-url 'subscribe) \" \" ,(action-endpoint 'subscribe) \" \" ,(format \"~s\" r)))")))]
+         [r (build-site root)]
+         [p (build-result-project r)]
+         [out (build-result-out-dir r)])
+    (define (call name type body . headers)
+      (render-action p name (make-request "POST" (string-append "/_actions/" (symbol->string name)) "/app/_actions/x"
+                                          (append (if type (list (cons "content-type" type)) '()) (if (pair? headers) (car headers) '()))
+                                          (string->utf8 body))))
+    (define (json res) (string->json (response-body res)))
+    (define (hdr res name) (let ([h (assoc name (response-headers res))]) (and h (cdr h))))
+    (let ([res (call 'subscribe "application/json" "{\"email\":\"ada@x.dev\",\"agree\":true}")])
+      (test "json call" (list (response-status res) (hdr res "Content-Type") (json res))
+            '(200 "application/json" ((data . ((email . "ada@x.dev") (count . 1) (agree . #t))))))
+      (test "actions use sessions" (and (hdr res "Set-Cookie") #t) #t))
+    (test "form call coerces" (json (call 'subscribe "application/x-www-form-urlencoded" "email=ada%40x.dev&count=3&agree=on"))
+          '((data . ((email . "ada@x.dev") (count . 3) (agree . #t)))))
+    (let ([res (call 'subscribe "application/json" "{\"email\":\"a\",\"count\":1.5,\"plan\":\"gold\"}")])
+      (test "validation errors" (list (response-status res) (json res))
+            '(400 ((error . ((code . "bad-request") (message . "invalid input")
+                             (fields . ((email . "must be at least 3 characters") (count . "must be a whole number")
+                                        (plan . "must be one of free, pro") (agree . "required")))))))))
+    (test "unchecked box is false" (alist-ref (alist-ref (json (call 'subscribe "application/x-www-form-urlencoded" "email=abc")) 'data) 'agree) #f)
+    (test "action-error status" (response-status (call 'secret #f "")) 401)
+    (test "middleware runs for actions" (json (call 'secret #f "" '(("cookie" . "user=ada")))) '((data . "ok")))
+    (test "unknown action" (response-status (call 'nope #f "")) 404)
+    (test "bad json" (alist-ref (alist-ref (json (call 'subscribe "application/json" "{nope")) 'error) 'message) "the body is not valid JSON")
+    (test "json must be an object" (response-status (call 'subscribe "application/json" "[1]")) 400)
+    (test "other bodies refused" (response-status (call 'subscribe "text/plain" "x")) 400)
+    (test "handler errors are 500s" (response-status (call 'boom #f "")) 500)
+    (test "unserializable result" (response-status (call 'proc #f "")) 500)
+    (test "cross-site refused" (response-status (call 'secret #f "" '(("origin" . "https://evil.example") ("host" . "site.example")))) 403)
+    (test "same origin ok" (response-status (call 'secret #f "" '(("origin" . "https://site.example") ("host" . "site.example") ("cookie" . "user=a")))) 200)
+    (test "fetch metadata" (response-status (call 'secret #f "" '(("sec-fetch-site" . "cross-site")))) 403)
+    (test "actions.js under base" (contains? (read-file-string (path-join out "_chezstro/actions.js")) "\"/app/\" + \"_actions/\"") #t)
+    (let* ([route (find (lambda (rt) (string=? (route-file rt) "form.ss")) (project-on-demand p))]
+           [page (lambda (method raw body)
+                   (response-body (render-on-demand p route '()
+                                    (make-request method "/form/" raw '(("content-type" . "application/x-www-form-urlencoded")) (string->utf8 body)))))])
+      (test "form action result" (contains? (page "POST" "/app/form/?_action=subscribe" "email=ada%40x.dev")
+                                            "?_action=subscribe /app/_actions/subscribe ((data (email . \"ada@x.dev\") (count . 1) (agree . #f)))")
+            #t)
+      (test "no result on GET" (contains? (page "GET" "/app/form/?_action=subscribe" "") " #f</p>") #t)))
+  (test-error "duplicate action"
+    (build-site (make-project "act-dup" '(("src/actions.ss" . "(define-action 'a #f car) (define-action 'a #f car)") ("src/pages/index.ss" . "\"x\""))))
+    "defined twice")
+  (test-error "bad field spec"
+    (build-site (make-project "act-spec" '(("src/actions.ss" . "(define-action 'a '((x text)) car)") ("src/pages/index.ss" . "\"x\""))))
+    "a field is")
+  (test-error "define-action only in actions.ss"
+    (build-site (make-project "act-page" '(("src/pages/index.ss" . "(define-action 'a #f car)"))))
+    "src/actions.ss")
+  (test "no actions, no actions.js"
+        (let ([root (make-project "act-none" '(("src/pages/index.ss" . "\"x\"")))]) (build-site root) (file-exists? (path-join root "dist/_chezstro/actions.js")))
+        #f))
 
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"

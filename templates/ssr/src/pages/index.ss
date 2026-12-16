@@ -5,7 +5,8 @@
   ;; chezstro-r4d.4: request-form raises unless the body is a urlencoded form
   (guard (c [#t #f]) (or (request-form "name") "")))
 
-(if (string=? (request-method) "POST")
+;; chezstro-pfu.2: a POST to ?_action=... is the shout form, handled by its action
+(if (and (string=? (request-method) "POST") (not (request-query "_action")))
     (let ([name (posted-name)])
       (cond
         [(not name) (set-status! 400) "expected a form submission"]
@@ -35,6 +36,19 @@
              (input (@ (id "name") (name "name") (value ,(or name "")) (autocomplete "given-name")))
              (button (@ (type "submit")) "Save"))
            (p (@ (class "hint")) "Saved in an http-only cookie. Submit it empty to forget."))
+         ;; chezstro-pfu.2: posts here; the action runs before the page renders
+         ,(let ([r (action-result 'shout)])
+            `(form (@ (class "card") (method "post") (action ,(action-url 'shout)))
+               (label (@ (for "message")) "Say something (an action checks it on the server)")
+               (div (@ (class "row"))
+                 (input (@ (id "message") (name "message") (maxlength "80")))
+                 (button (@ (type "submit")) "Shout"))
+               ,@(cond
+                   [(not r) '()]
+                   [(alist-ref r 'data) => (lambda (d) `((p (@ (class "hint")) "The server says: " (strong ,d))))]
+                   [else `((p (@ (class "hint")) "Not accepted: "
+                              ,(let ([fields (alist-ref (alist-ref r 'error) 'fields)])
+                                 (if (pair? fields) (format "~a ~a" (caar fields) (cdar fields)) (alist-ref (alist-ref r 'error) 'message)))))])))
          (div (@ (class "card"))
            (h2 "Where to look")
            (ul
@@ -42,6 +56,7 @@
              (li (code "src/pages/api/hello.json.ss") ": a JSON endpoint that reads the query string.")
              (li (code "src/pages/about.ss") ": prerendered at build time with " (code "(define prerender #t)") ".")
              ;; chezstro-pfu.1
+             (li (code "src/actions.ss") ": the shout action, with its input rules.")
              (li (code "src/middleware.ss") ": runs around every request. It adds headers and reads your name into "
                  (code "locals") ".")))
          (style "
