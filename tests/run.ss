@@ -1743,6 +1743,18 @@
                                       '(("/p/src/islands/P.js" . 1) ("/p/src/islands/A.tsx" . 1) ("/p/src/islands/lib/f.ts" . 2) ("/p/src/pages/index.ss" . 1)) d)
                 (islands-only-change? base base d)))
         '(#t #t #f #f #f #f))
+  ;; chezstro-ui2.4
+  (test "CSS under src/islands/, and a plain file another imports, reload the page"
+        (let* ([root (make-project "hot-helper" '(("src/islands/P.js" . "import { w } from './util.js';\n")
+                                                  ("src/islands/util.js" . "export const w = 1;\n")
+                                                  ("src/islands/Q.js" . "export default () => {};\n")
+                                                  ("src/islands/s.css" . "b{}")))]
+               [d (path-join root "src" "islands")]
+               [sig (lambda (n) (map (lambda (f) (cons (path-join d f) (if (string=? f n) 2 1))) '("P.js" "util.js" "Q.js" "s.css")))])
+          (list (islands-only-change? (sig "") (sig "s.css") d)
+                (islands-only-change? (sig "") (sig "util.js") d)
+                (islands-only-change? (sig "") (sig "Q.js") d)))
+        '(#f #f #t))
   (test "a Sass change is a CSS-only change"
         (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
         #t)

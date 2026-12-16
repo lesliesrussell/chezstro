@@ -40,10 +40,15 @@ class ChezIsland extends HTMLElement {
       run();
     }
   }
-  async hydrate() {
-    if (this.hydrated) return;
+  hydrate() {
+    // chezstro-ui2.4: one at a time, so a remount waits for a first hydrate
+    if (this.hydrated) return this.loading;
     this.hydrated = true;
     this.querySelector(':scope > [data-chz-sentinel]')?.remove();
+    if (this.initialHTML === undefined) this.initialHTML = this.innerHTML;   // before any await
+    return (this.loading = this.load());
+  }
+  async load() {
     const name = this.getAttribute('component');
     const props = JSON.parse(this.getAttribute('props') || '{}');
     try {
@@ -51,7 +56,6 @@ class ChezIsland extends HTMLElement {
       const v = window.__chzIslandVersion;
       const mod = await import(new URL(`../_islands/${name}.js${v ? `?v=${v}` : ''}`, import.meta.url));
       const framework = this.getAttribute('framework');
-      if (this.initialHTML === undefined) this.initialHTML = this.innerHTML;
       let unmount;
       if (framework) {
         // chezstro-apz: a framework component, mounted by its adapter
@@ -68,7 +72,9 @@ class ChezIsland extends HTMLElement {
   }
   // chezstro-ui2.4: unmounted and mounted afresh from its new module (dev)
   async remount() {
-    if (!this.hydrated) return;
+    // not hydrated yet: its server HTML is the old module's, so it mounts instead
+    if (!this.hydrated) return this.removeAttribute('ssr');
+    await this.loading;
     try { this.unmount?.(); } catch (_) { /* it's going anyway */ }
     this.unmount = null;
     this.hydrated = false;
@@ -82,6 +88,7 @@ class ChezIsland extends HTMLElement {
 window.__chzRemountIslands = async (version) => {
   window.__chzIslandVersion = version;
   await Promise.all([...document.querySelectorAll('chez-island')].map((el) => el.remount()));
+  window.__chzRouterForget?.();   // prefetched pages carry the old server HTML
 };
 if (!customElements.get('chez-island')) customElements.define('chez-island', ChezIsland);
 ")
@@ -134,8 +141,8 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
       const id = await res.text();
       if (current === null) current = id;
       else if (id !== current) {
-        const [n, full, islands] = id.split(' ');
-        const [, was, islandsWas] = current.split(' ');
+        const [n, full, islands, css] = id.split(' ');
+        const [, was, islandsWas, cssWas] = current.split(' ');
         current = id;
         // the dev error page comes back on any change, CSS too
         if (full === undefined || full !== was || window.__chzErrorPage) return location.reload();
@@ -143,7 +150,9 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
         if (islands !== islandsWas) {
           if (!window.__chzRemountIslands) return location.reload();
           swapping = swapping.then(() => window.__chzRemountIslands(n)).then(() => console.debug('[chezstro] islands updated')).catch(() => location.reload());
-        } else
+        }
+        // both may have changed between two polls
+        if (islands === islandsWas || css !== cssWas)
         swapping = swapping.then(() => hotCss(n)).then(() => console.debug('[chezstro] CSS updated')).catch(() => location.reload());
       }
     } catch (_) { /* server restarting */ }

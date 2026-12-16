@@ -613,8 +613,21 @@
            [changed (append (filter (lambda (e) (not (equal? (hashtable-ref hn (car e) #f) (cdr e)))) old)
                             (filter (lambda (e) (not (hashtable-contains? ho (car e)))) new))]
            [top? (lambda (f) (not (string-index (substring f (string-length dir) (string-length f)) #\/)))]
-           [plain? (lambda (f) (let ([f (string-downcase f)]) (or (string-suffix? ".js" f) (string-suffix? ".mjs" f))))])
+           [plain? (lambda (f) (let ([f (string-downcase f)]) (or (string-suffix? ".js" f) (string-suffix? ".mjs" f))))]
+           ;; scripts only: CSS under src/islands/ reloads the page
+           [script? (lambda (f) (let ([f (string-downcase f)])
+                                  (exists (lambda (x) (string-suffix? x f)) '(".js" ".mjs" ".ts" ".tsx" ".jsx" ".svelte"))))]
+           ;; a plain file another plain file imports ("./util.js") is a helper the
+           ;; browser keeps in its module map: the page reloads
+           [imported? (lambda (f)
+                        (let ([stem (string-append "./" (path-root (path-last f)))])
+                          (exists (lambda (e) (and (not (string=? (car e) f)) (string-prefix? dir (car e)) (top? (car e)) (plain? (car e))
+                                                   (let ([s (guard (c [#t #f]) (read-file-string (car e)))])
+                                                     (and (string? s) (string-contains s stem)))))
+                                  new)))])
       (and (pair? changed)
+           (for-all (lambda (e) (script? (car e))) changed)
+           (not (exists (lambda (e) (and (top? (car e)) (plain? (car e)) (imported? (car e)))) (filter (lambda (e) (string-prefix? dir (car e))) changed)))
            (for-all (lambda (e) (and (string-prefix? dir (car e)) (hashtable-contains? ho (car e)) (hashtable-contains? hn (car e))))
                     changed)
            (or (for-all (lambda (e) (top? (car e))) changed)
@@ -1164,7 +1177,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           [build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
           [project #f]   ; chezstro-px0
           [full-id 0]   ; chezstro-2tg.2: the last rebuild pages must reload for
-          [islands-id 0])   ; chezstro-ui2.4: the last one that remounts islands
+          [islands-id 0]   ; chezstro-ui2.4: the last one that remounts islands
+          [css-id 0])   ; and the last CSS-only one, so both can land between polls
       (define (rebuild!)
         ;; chezstro-2tg.2: only .css files changed, and the build was and is
         ;; fine; full-id moves first (an unlucky poll can still pair them
@@ -1172,7 +1186,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (let ([old signature] [ok-before (not last-error)])
           (set! signature (watch-signature root))
           (cond
-            [(and old ok-before (css-only-change? old signature (path-join root "src" "islands"))) (void)]
+            [(and old ok-before (css-only-change? old signature (path-join root "src" "islands"))) (set! css-id (+ build-id 1))]
             ;; chezstro-ui2.4
             [(and old ok-before (islands-only-change? old signature (path-join root "src" "islands")))
              (set! islands-id (+ build-id 1))]
@@ -1204,7 +1218,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (respond client 200 "text/plain"
                         ;; chezstro-2tg.2: a failed build reloads to show its error
                         ;; and a restarted server is always a full reload
-                        (format "~a-~a ~a-~a ~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce islands-id) #f)]   ; chezstro-ui2.4
+                        (format "~a-~a ~a-~a ~a ~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce islands-id css-id) #f)]   ; chezstro-ui2.4
               ;; chezstro-x8u
               [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)

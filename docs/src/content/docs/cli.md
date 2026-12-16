@@ -79,12 +79,16 @@ so scroll position, form input and island state stay.
 
 When a save changes only islands in `src/islands/`, the page stays too:
 every island on it is unmounted and mounted again from its new module, so
-the rest of the page keeps its state, and the islands start afresh. A
-helper in a subfolder (`src/islands/lib/format.ts`) counts when every
-island is TypeScript or JSX, which esbuild bundles with its helpers; with a
-plain `.js` island in the project, a helper's change reloads the page.
-A plain island can return a function from its default export, called to
-clean up before it's mounted again.
+the rest of the page keeps its state, and the islands start afresh. An
+island that hasn't hydrated yet (`visible`, `idle`, `media`) gets the new
+module when it does. A helper in a subfolder (`src/islands/lib/format.ts`)
+counts when no `.js` or `.mjs` file sits at the top of `src/islands/`
+(compiled islands are bundled with their helpers; plain ones import them
+as they are); otherwise a helper's change reloads the page, and so does a
+change to a top-level `.js` file another one imports. A plain island can
+return a function from its default export, called to clean up before it's
+mounted again; it should also remove any listener it added to its element,
+which stays.
 
 Any other change (a page, component, layout, config, script, a new or
 deleted island) reloads the page as before, and so does a build error.
