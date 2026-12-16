@@ -13,7 +13,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
-        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file))  ; chezstro-ui2.1
+        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1605,6 +1605,35 @@
               (let-values ([(d3 k3 a3) (add-integration root "tailwind")])
                 (list k1 a1 a2 first a3 (read-file-string (path-join root "src/styles/global.css")))))))
         '(file ("src/styles/global.css") () "@import \"tailwindcss\";\n" ("src/styles/global.css") "@import \"tailwindcss\";\nb{}\n"))
+  (test "src is normalized: ./g.css and g.css are one sheet"
+        (let* ([root (site "css-norm" '(("src/styles/g.css" . "a{}"))
+                           "`(html (head (Stylesheet (@ (src \"./g.css\"))) (Stylesheet (@ (src \"g.css\")))) (body))")]
+               [html (index root)]
+               [i (string-contains html "/_assets/css/g.")]
+               [url (substring html i (string-contains html "\"" i))])
+          (list (and (string-contains html url (+ i 1)) #t)
+                (equal? (cdr (assoc "g.css" (parameterize ([current-root root]) (call-with-input-file (stylesheet-manifest-file) read)))) url)))
+        '(#t #t))
+  (test-error "a partial isn't linked on its own"
+              (site "css-partial" '(("src/styles/_p.scss" . "")) "`(html (head (Stylesheet (@ (src \"_p.scss\")))) (body))")
+              "_p.scss is a partial or a hidden file")
+  (test "output names are safe in a URL"
+        (let ([html (index (site "css-hash" '(("src/styles/a#b c.css" . "a{}")) "`(html (head (Stylesheet (@ (src \"a#b c.css\")))) (body))"))])
+          (and (string-contains html "/_assets/css/a-b-c.") #t))
+        #t)
+  (test "Tailwind imports, however written"
+        (map tailwind-import? '("@import \"tailwindcss\";" "@import  'tailwindcss';" "@import\n\"tailwindcss\";" "@import\"tailwindcss\";"
+                                "@import url( \"tailwindcss\" );" "@import \"tailwindcss/utilities\";" "@tailwind base;"
+                                "@import \"tailwindcss-animate\";" "@import \"other.css\";" "a{}"))
+        '(#t #t #t #t #t #t #t #f #f #f))
+  (test "add tailwind keeps @charset first and knows a single-quoted import"
+        (let ([root (make-project "css-add2" '(("src/pages/index.ss" . "1") ("src/styles/global.css" . "@charset \"utf-8\";\nb{}\n")))])
+          (let-values ([(d1 k1 a1) (add-integration root "tailwind")])
+            (let ([text (read-file-string (path-join root "src/styles/global.css"))])
+              (write-file-string (path-join root "src/styles/global.css") "@import 'tailwindcss';\n")
+              (let-values ([(d2 k2 a2) (add-integration root "tailwind")])
+                (list k1 text a2)))))
+        '(file-edit "@charset \"utf-8\";\n@import \"tailwindcss\";\nb{}\n" ()))
   (test "a Sass change is a CSS-only change"
         (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
         #t)
