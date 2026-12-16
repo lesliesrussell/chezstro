@@ -285,7 +285,11 @@ const managed = new WeakSet([...document.head.children].filter((el) => !el.hasAt
 window.__chzRouterManages = (el) => managed.has(el);
 window.__chzRouterAdopt = (el) => managed.add(el);
 
-const eligible = (a) => {
+// chezstro-ui2.8: a CSP <meta> can only tighten, so another page's inline
+// scripts and styles couldn't run here: links load normally
+const underCsp = !!document.querySelector('meta[http-equiv=\"content-security-policy\" i]');
+const eligible = (a, prefetching) => {
+  if (underCsp && !prefetching) return null;   // fetching ahead is still fine
   if (!a || !a.href || a.hasAttribute('download') || a.hasAttribute('data-chz-reload')) return null;
   if (a.target && a.target !== '_self') return null;
   const url = new URL(a.href, location.href);
@@ -396,7 +400,7 @@ document.addEventListener('click', (e) => {
 
 const prefetch = (e) => {
   const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
-  const url = eligible(a);
+  const url = eligible(a, true);
   if (url && url.pathname + url.search !== current) load(url).catch(() => {});
 };
 document.addEventListener('pointerover', prefetch, { passive: true });

@@ -2,7 +2,7 @@
 title: Fonts
 description: Self-hosted fonts from Google Fonts or your own files, with preloading and a CSS variable.
 section: Guides
-order: 16
+order: 17
 ---
 
 Declare fonts once in the config and use them through a CSS variable.

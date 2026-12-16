@@ -119,7 +119,7 @@
   (test "blockquote" (md "> a\n> b") "<blockquote><p>a\nb</p></blockquote>")
   (test "hr" (md "a\n\n***\n\nb") "<p>a</p><hr><p>b</p>")
   (test "html block" (md "<div class=\"x\">\n*raw*\n</div>") "<div class=\"x\">\n*raw*\n</div>\n")
-  (test "table" (md "| a | b |\n|---|:-:|\n| 1 | 2 |") "<table><thead><tr><th>a</th><th style=\"text-align:center\">b</th></tr></thead><tbody><tr><td>1</td><td style=\"text-align:center\">2</td></tr></tbody></table>")
+  (test "table" (md "| a | b |\n|---|:-:|\n| 1 | 2 |") "<table><thead><tr><th>a</th><th align=\"center\">b</th></tr></thead><tbody><tr><td>1</td><td align=\"center\">2</td></tr></tbody></table>")
   (test "ids skip used suffixes" (md "# A\n# A\n# A-1") "<h1 id=\"a\">A</h1><h1 id=\"a-1\">A</h1><h1 id=\"a-1-1\">A-1</h1>")
   (test "inline tag starts paragraph" (md "<kbd>C</kbd> to *copy*") "<p><kbd>C</kbd> to <em>copy</em></p>")
   (test "comment block ends at -->" (md "<!-- c -->\n*para*") "<!-- c -->\n<p><em>para</em></p>")
@@ -1761,6 +1761,66 @@
   (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-ui2.6
+;; chezstro-ui2.8
+(group "csp"
+  (import (chezstro csp))
+  (define (csp name config page)
+    (let ([root (make-project name `(("chezstro.config.ss" . ,config) ("src/pages/index.ss" . ,page)))])
+      (build-site root)
+      (let* ([h (read-file-string (path-join root "dist/index.html"))]
+             [i (string-contains h "<meta http-equiv=\"content-security-policy\"")])
+        (and i (substring h (+ i 52) (string-contains h "\">" i))))))
+  (define page "`(html (head (title \"t\") (style \"a{color:red}\")) (body (script \"console.log(1)\") (script (@ (src \"/x.js\")) \"\")))")
+  (test "SHA-256 and base64"
+        (map (lambda (s) (base64-encode (sha256 (string->utf8 s)))) '("" "abc"))
+        '("47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="))
+  (test "(csp . #t): 'self' and the page's inline script and style, by hash; a script with src isn't hashed"
+        (csp "csp-on" "((csp . #t))" page)
+        (string-append "script-src 'self' " "'sha256-" (base64-encode (sha256 (string->utf8 "console.log(1)"))) "'"
+                       "; style-src 'self' 'sha256-" (base64-encode (sha256 (string->utf8 "a{color:red}"))) "'"))
+  (test "directives, resources, extra hashes and the import map's origin"
+        (csp "csp-opts" "((import-map . ((\"react\" . \"https://esm.sh/react@19\"))) (csp . ((directives . (\"img-src 'self' https://i.example\")) (script-resources . (\"'self'\" \"https://cdn.example\")) (style-hashes . (\"sha256-abc=\")))))"
+             "`(html (head (title \"t\")) (body))")
+        (string-append "img-src 'self' https://i.example; script-src 'self' https://cdn.example https://esm.sh 'sha256-"
+                       (base64-encode (sha256 (string->utf8 "{\"imports\":{\"react\":\"https://esm.sh/react@19\"}}")))
+                       "'; style-src 'self' 'sha256-abc='"))
+  (test "off by default"
+        (csp "csp-off" "()" page)
+        #f)
+  (test-error "script-src goes in script-resources" (csp "csp-bad" "((csp . ((directives . (\"script-src x\")))))" page)
+              "csp: script-src would override chezstro's hashes")
+  (test-error "an unknown key" (csp "csp-key" "((csp . ((script . (\"x\")))))" page) "csp: unknown key script")
+  (test-error "strict-dynamic isn't supported" (csp "csp-sd" "((csp . ((strict-dynamic . #t))))" page) "csp: strict-dynamic isn't supported")
+  (test-error "directive names in any case" (csp "csp-case" "((csp . ((directives . (\"Script-Src-Elem x\")))))" page) "csp: script-src-elem would override")
+  (test-error "hashes are checked" (csp "csp-hash" "((csp . ((script-hashes . (\"abc\")))))" page) "csp: \"abc\" in script-hashes isn't a hash")
+  (test "the scanner: İ before, CRLF, > in quotes, src after a newline, src in a value, comments"
+        (let ([h (lambda (s) (string-append "'sha256-" (base64-encode (sha256 (string->utf8 s))) "'"))]
+              [policy (lambda (html) (csp-meta '() html '()))])
+          (list (contains? (policy "<p>İstanbul</p><SCRIPT>a=1</SCRIPT>") (h "a=1"))
+                (contains? (policy "<script>\r\nb=1;\r\n</script>") (h "\nb=1;\n"))
+                (contains? (policy "<script data-x=\"a>b\">c=1</script>") (h "c=1"))
+                (contains? (policy "<script\nsrc=\"/x.js\">d=1</script>") (h "d=1"))
+                (contains? (policy "<script data-note=\"src\">e=1</script>") (h "e=1"))
+                (contains? (policy "<!-- <script>f=1</script> -->") (h "f=1"))))
+        '(#t #t #t #f #t #f))
+  (test "the policy goes after <meta charset>, in <HEAD> too; with no head, after the doctype"
+        (let ([at (lambda (name page)
+                    (let* ([root (make-project name `(("chezstro.config.ss" . "((csp . #t))") ("src/pages/index.html" . ,page)))]
+                           [_ (build-site root)]
+                           [h (read-file-string (path-join root "dist/index.html"))])
+                      (substring h 0 (string-contains h "<meta http-equiv"))))])
+          (list (at "csp-charset" "<!doctype html><html><head><meta charset=\"utf-8\"><title>t</title></head><body></body></html>")
+                (at "csp-upper" "<!doctype html><HTML><HEAD><title>t</title></HEAD><body></body></HTML>")
+                (at "csp-nohead" "<!doctype html><title>t</title><p>x")))
+        '("<!doctype html><html><head><meta charset=\"utf-8\">" "<!doctype html><HTML><HEAD>" "<!doctype html>"))
+  (test "with a policy, transition-name is a hoisted rule, not a style attribute"
+        (let* ([root (make-project "csp-vt" '(("chezstro.config.ss" . "((csp . #t))")
+                                              ("src/pages/index.ss" . "`(html (head (title \"t\")) (body (h1 (@ (transition-name \"hero\")) \"x\")))")))]
+               [_ (build-site root)]
+               [h (read-file-string (path-join root "dist/index.html"))])
+          (list (contains? h "data-chz-vt=\"hero\"") (contains? h "[data-chz-vt=\"hero\"]{view-transition-name:hero}") (contains? h "style=\"")))
+        '(#t #t #f)))
+
 (group "prefetch"
   (define (pf name config page)
     (let ([root (make-project name `(("chezstro.config.ss" . ,config) ("src/pages/index.ss" . ,page)))])
