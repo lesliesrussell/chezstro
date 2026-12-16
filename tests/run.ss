@@ -8,7 +8,8 @@
         (chezstro scaffold) (chezstro deploy)
         (chezstro actions)  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
         (chezstro gzip)  ; chezstro-pfu.7.3
-        (chezstro env))  ; chezstro-pfu.5
+        (chezstro env)  ; chezstro-pfu.5
+        (only (chezstro content) fetch-text))  ; chezstro-pfu.6
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1357,6 +1358,72 @@
         '(("POST /a HTTP/1.1" "hi") #f))
   (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
         '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
+
+;; chezstro-pfu.6
+(group "content loaders"
+  (define (loader-site name config files page)
+    (make-project name (append `(("chezstro.config.ss" . "()")
+                                 ("src/content/config.ss" . ,config)
+                                 ("src/pages/index.ss" . ,page))
+                               files)))
+  (define (built root) (build-site root) (read-file-string (path-join root "dist" "index.html")))
+  (test "glob: nested files, _ skipped, JSON entries"
+        (built (loader-site "ld-glob" "(define-collection notes (loader (glob \"data/notes/**/*.{md,json}\")) (title string))"
+                 '(("data/notes/a.md" . "---\ntitle: A\n---\nbody *a*")
+                   ("data/notes/deep/b.json" . "{\"title\": \"B\"}")
+                   ("data/notes/_draft.md" . "---\ntitle: X\n---\n")
+                   ("data/notes/c.txt" . "ignored: no match"))
+                 "(format \"~s\" (map (lambda (e) (list (entry-id e) (entry-ref e 'title))) (get-collection \"notes\")))"))
+        "((\"a\" \"A\") (\"deep/b\" \"B\"))")
+  (test "file: JSON array, JSON keyed object, Scheme datum"
+        (built (loader-site "ld-file"
+                 "(define-collection a (loader (file \"data/a.json\")) (name string))
+                  (define-collection b (loader (file \"data/b.json\")))
+                  (define-collection c (loader (file \"data/c.ss\")))"
+                 '(("data/a.json" . "[{\"id\": \"ada\", \"name\": \"Ada\"}, {\"id\": 2, \"name\": \"Two\"}]")
+                   ("data/b.json" . "{\"x\": {\"n\": 1}, \"y\": {\"n\": 2}}")
+                   ("data/c.ss" . "(((id . \"p\") (body . \"# Hi\")))"))
+                 "(format \"~s\" (list (map entry-id (get-collection \"a\")) (map (lambda (e) (entry-ref e 'n)) (get-collection \"b\")) (sxml-text (car (render-entry (get-entry \"c\" \"p\"))))))"))
+        "((\"ada\" \"2\") (1 2) \"Hi\")")
+  (test "procedure loaders, and their cache"
+        (let ([root (loader-site "ld-proc"
+                      "(define-collection rel (loader (lambda () (write-file-string (src-path \"calls\") \"x\") (list '((id . \"1.0\") (title . \"First\")))) (max-age . 3600)))"
+                      '() "(entry-ref (get-entry \"rel\" \"1.0\") 'title)")])
+          (build-site root)
+          (let ([first (file-exists? (path-join root "src" "calls"))])
+            (delete-file (path-join root "src" "calls"))
+            (build-site root)
+            (list first (file-exists? (path-join root "src" "calls")) (built root))))
+        '(#t #f "First"))
+  (test "references, one and many"
+        (built (loader-site "ld-ref"
+                 "(define-collection authors (loader (file \"data/authors.json\")) (name string) (posts (list (reference posts)) '()))
+                  (define-collection posts (loader (glob \"data/posts/*.md\")) (title string) (author (reference authors)) (related (list (reference posts)) '()))"
+                 '(("data/authors.json" . "[{\"id\": \"ada\", \"name\": \"Ada\", \"posts\": [\"one\"]}]")
+                   ("data/posts/one.md" . "---\ntitle: One\nauthor: ada\nrelated: [two]\n---\n")
+                   ("data/posts/two.md" . "---\ntitle: Two\nauthor: ada\n---\n"))
+                 "(let ([p (get-entry \"posts\" \"one\")]) (format \"~s\" (list (entry-ref (get-entry (entry-ref p 'author)) 'name) (map entry-id (get-entries (entry-ref p 'related))) (reference-collection (entry-ref p 'author)))))"))
+        "(\"Ada\" (\"two\") \"authors\")")
+  (test-error "a reference to a missing entry"
+        (build-site (loader-site "ld-ref-bad"
+                      "(define-collection authors (loader (file \"data/a.json\")))
+                       (define-collection posts (loader (glob \"data/p/*.md\")) (author (reference authors)))"
+                      '(("data/a.json" . "[{\"id\": \"ada\"}]") ("data/p/one.md" . "---\nauthor: bob\n---\n"))
+                      "(length (get-collection \"posts\"))"))
+        "field `author` refers to authors/bob, which doesn't exist")
+  (test-error "duplicate ids"
+        (build-site (loader-site "ld-dup" "(define-collection d (loader (glob \"data/*.{md,json}\")))"
+                      '(("data/x.md" . "hi") ("data/x.json" . "{}")) "(length (get-collection \"d\"))"))
+        "two entries with id \"x\"")
+  (test-error "files a glob can't load"
+        (build-site (loader-site "ld-ext" "(define-collection d (loader (glob \"data/*\")))"
+                      '(("data/x.txt" . "hi")) "(length (get-collection \"d\"))"))
+        "can't load data/x.txt")
+  (test-error "fetch-text wants http(s)" (fetch-text "file:///etc/passwd") "expected an http(s) URL")
+  (test "the default loader still works"
+        (built (loader-site "ld-default" "(define-collection blog (title string))"
+                 '(("src/content/blog/hi.md" . "---\ntitle: Hi\n---\n")) "(entry-ref (car (get-collection \"blog\")) 'title)"))
+        "Hi"))
 
 ;; chezstro-pfu.5
 (group "env"

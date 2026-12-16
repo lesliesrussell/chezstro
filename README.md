@@ -710,6 +710,19 @@ Markdown files with frontmatter, or `.ss` files holding a single alist, under
 fill defaults. Types: `string number integer boolean date symbol any list
 (list T)`. Builds fail with the file and field on bad content.
 
+A collection can also come from a loader, and fields can refer to other
+collections' entries:
+
+```scheme
+(define-collection posts (loader (glob "data/posts/**/*.md")) (author (reference authors)))
+(define-collection authors (loader (file "data/authors.json")))
+(define-collection releases
+  (loader (lambda () (fetch-json "https://example.com/releases.json")) (max-age . 3600)))
+```
+
+`(get-entry (entry-ref post 'author))` follows a reference; the build fails
+on one that points nowhere.
+
 ### Helpers available to pages
 
 `href` (applies `base`), `site-url`, `format-date` (`'long 'short 'iso

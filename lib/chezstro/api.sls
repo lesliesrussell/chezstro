@@ -10,6 +10,7 @@
     define-collection get-collection get-entry
     entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
     entry-ref render-entry entry-headings entry-draft?
+    glob file fetch-text fetch-json reference? reference-collection reference-id get-entries  ; chezstro-pfu.6
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url

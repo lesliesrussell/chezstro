@@ -39,7 +39,10 @@ bindings, plus all of `(chezscheme)`.
 
 | Name | |
 |---|---|
-| `define-collection`, `get-collection`, `get-entry` | see [Content collections](../content-collections/) |
+| `define-collection`, `get-collection`, `get-entry`, `get-entries` | see [Content collections](../content-collections/) |
+| `(glob pattern)`, `(file path)` | [loaders](../content-collections/#loaders) for `define-collection` |
+| `(fetch-text url)`, `(fetch-json url)` | a GET through `curl` |
+| `reference?`, `reference-collection`, `reference-id` | [references](../content-collections/#references) |
 | `(entry-ref e 'k [default])`, `entry-slug`, `entry-id`, `entry-data`, `entry-body`, `entry-file`, `entry-collection`, `entry?` | an entry's parts |
 | `render-entry`, `entry-headings`, `entry-draft?` | its body as SXML, its headings, its draft flag |
 | `(md "text")`, `(md-inline "text")` | Markdown to SXML; `md-inline` leaves out the `<p>` |

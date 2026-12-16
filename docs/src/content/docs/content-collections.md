@@ -39,6 +39,7 @@ Files whose names start with `_` are skipped.
 | `(get-collection "blog")` | every entry (drafts only in dev) |
 | `(get-collection "blog" pred)` | the entries `pred` accepts |
 | `(get-entry "blog" "hello-world")` | one entry, by id or slug |
+| `(get-entry ref)`, `(get-entries refs)` | the entries [references](#references) point at |
 | `(entry-ref e 'title)` | a frontmatter field |
 | `(entry-slug e)`, `(entry-id e)` | its URL slug and file id |
 | `(render-entry e)` | its body as SXML |
@@ -50,4 +51,56 @@ Files whose names start with `_` are skipped.
 `(ul ,@(map (lambda (p) `(li (a (@ (href ,(href (string-append "/blog/" (entry-slug p) "/"))))
                                ,(entry-ref p 'title))))
             posts))
+```
+
+## Loaders
+
+A collection doesn't have to live in `src/content/`. Give it a loader:
+
+```scheme title="src/content/config.ss"
+;; files matching a pattern, from the project root
+(define-collection posts
+  (loader (glob "data/posts/**/*.{md,mdx}"))
+  (title string)
+  (author (reference authors)))
+
+;; one file holding every entry: a JSON array of objects with an "id",
+;; a JSON object keyed by id, or the same as one Scheme datum (.ss)
+(define-collection authors
+  (loader (file "data/authors.json"))
+  (name string))
+
+;; any procedure returning a list of records with an id
+(define-collection releases
+  (loader (lambda () (fetch-json "https://example.com/releases.json"))
+          (max-age . 3600))
+  (title string))
+```
+
+- **`glob`** loads `.md`, `.mdx`, `.ss` and `.json` files. Patterns use `*`,
+  `**`, `?` and `{a,b}`. An entry's id is its path below the pattern's
+  fixed directories (`data/posts/`), without the extension.
+- **`file`** takes one `.json` or `.ss` file.
+- **A procedure** is called on every build. With `(max-age . seconds)`, its
+  result is kept in `.chezstro-cache/content/` and reused until it is that
+  old, so `dev` doesn't refetch on every save.
+- A record's `body` field, if it has one, is the entry's Markdown.
+
+Ids must be unique within a collection. `chezstro dev` also watches the
+directories and files that `glob` and `file` read.
+
+`(fetch-text url)` and `(fetch-json url)` fetch a URL with `curl`, failing on
+HTTP errors.
+
+## References
+
+A field of type `(reference authors)` holds the id or slug of an entry in
+`authors`; `(list (reference posts))` holds several. The build fails if a
+reference points at an entry that doesn't exist. Follow them with
+`get-entry` and `get-entries`:
+
+```scheme
+(define post (get-entry "posts" "hello"))
+(entry-ref (get-entry (entry-ref post 'author)) 'name)   ; "Ada"
+(map entry-id (get-entries (entry-ref post 'related)))
 ```

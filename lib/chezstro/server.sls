@@ -19,7 +19,8 @@
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
           (chezstro gzip)  ; chezstro-pfu.7.3
-          (chezstro env))  ; chezstro-pfu.5
+          (chezstro env)  ; chezstro-pfu.5
+          (only (chezstro content) loader-watch-paths))  ; chezstro-pfu.6
 
   ;; ------------------------------------------------------------ libc
 
@@ -573,6 +574,13 @@
           [dotenv (path-join root ".env")])   ; chezstro-pfu.5
       (map (lambda (f) (cons f (guard (c [#t 0]) (file-mtime f))))
            (append (apply append (map (lambda (d) (map (lambda (r) (path-join d r)) (directory-walk d))) dirs))
+                   ;; chezstro-pfu.6: what content loaders read
+                   (apply append (map (lambda (rel)
+                                        (let ([p (path-join root rel)])
+                                          (cond [(file-directory? p) (map (lambda (r) (path-join p r)) (directory-walk p))]
+                                                [(file-exists? p) (list p)]
+                                                [else '()])))
+                                      (loader-watch-paths)))
                    (filter file-exists? (list config dotenv))))))
 
   (define (error-page message)
