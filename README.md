@@ -792,9 +792,10 @@ Run it with `chez --libdirs <chezstro>/lib --script test.ss`.
   endpoint, routes tried in the server's order. A prerendered page renders
   as the build writes it (no request, through the middleware and
   `transform-html`), for the paths its `get-static-paths` gives; an
-  on-demand one renders for the request, middleware rewrites included. The
-  build's own URLs work too (`/404.html`), and in directory format a path
-  without its `/`. Paths don't include `base`. Redirects, actions'
+  on-demand one renders for the request, middleware rewrites included (to a
+  prerendered page, rendered afresh). As on the server, a prerendered page
+  wins over an on-demand route for the same path. The build's own URLs work
+  too (`/404.html`), and a path without its `/` or `.html`. Paths don't include `base`. Redirects, actions'
   `/_actions/` endpoint and `public/` files are the server's, not pages:
   they aren't here. A streamed response's body is a stream; `render-page-html`
   refuses it.

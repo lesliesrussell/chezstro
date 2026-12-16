@@ -28,9 +28,27 @@
       [(root) (open-container root #f)]
       [(root dev?)
        (unless (file-directory? root) (error 'open-container "no such folder" root))
-       (let ([p (open-project root dev?)])
-         (make-container (project-with-out-dir p (path-join (project-root p) ".chezstro-cache" "container"))
-                         (rewrite-matcher p (project-out-dir p) (let ([b (assq 'base (project-config p))]) (if (and b (string? (cdr b))) (cdr b) "/")))))]))
+       (let* ([p (open-project root dev?)]
+              [cp (project-with-out-dir p (path-join (project-root p) ".chezstro-cache" "container"))]
+              [base (let ([b (assq 'base (project-config p))]) (if (and b (string? (cdr b))) (cdr b) "/"))]
+              [server (rewrite-matcher p (project-out-dir p) base)])
+         ;; a rewrite to a prerendered page renders it afresh; the last build's
+         ;; files (and its 404) only when no page answers
+         (make-container cp
+           (lambda (target)
+             (let ([m (server target)])
+               (if (not (response? m))
+                   m
+                   (let ([path (let ([t (let ([q (string-index target #\?)]) (if q (substring target 0 q) target))])
+                                 (cond [(string=? base "/") t]
+                                       [(string-prefix? (trim-slash base) t)
+                                        (let ([r (substring t (string-length (trim-slash base)) (string-length t))])
+                                          (if (string=? r "") "/" r))]
+                                       [else #f]))])
+                     (or (and path
+                              (guard (e [#t #f])
+                                (render-path-in cp (container-request path) #f mime-type)))
+                         m)))))))]))
 
   ;; A GET request for a URL path, "/a/?x=1", with headers ((name . value) ...).
   (define container-request
@@ -45,6 +63,7 @@
                        (map (lambda (h) (cons (string-downcase (car h)) (cdr h))) headers)
                        (if (string? body) (string->utf8 body) body)))]))
 
+  (define (trim-slash s) (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))
   (define (as-request r) (if (string? r) (container-request r) r))
 
   ;; name: a component's symbol; props: an alist; children: SXML nodes;

@@ -1748,7 +1748,10 @@
         ("src/pages/index.ss" . "`(html (head (title \"home\")) (body (Card (@ (title \"Home\")) (p \"x\"))))")
         ("src/pages/about.md" . "---\ntitle: About\n---\n# About us\n")
         ("src/pages/p/[id].ss" . "(define (get-static-paths) (list (static-path '((id . \"a\")) '((n . 1))) (static-path '((id . \"b\")) '((n . 2)))))\n`(html (body (p ,(format \"~a=~a\" (param 'id) (prop 'n)))))")
-        ("src/pages/hi.ss" . "(define prerender #f)\n(set-header! \"X-Hi\" \"1\")\n`(html (body (Who)))"))))
+        ("src/pages/hi.ss" . "(define prerender #f)\n(set-header! \"X-Hi\" \"1\")\n`(html (body (Who)))")
+        ;; chezstro-ui2.12: a rewrite to a prerendered page, never built
+        ("src/pages/rw.ss" . "(define prerender #f)\n`(p \"rw\")")
+        ("src/middleware.ss" . "(define (on-request next) (if (and (on-demand?) (string=? (request-path) \"/rw/\")) (next \"/p/b/\") (next)))"))))
   (define c (open-container root))
   (test "a component with props and children; its styles come first"
         (let ([h (render-component c 'Card '((title . "T")) '((p "child")))])
@@ -1769,6 +1772,9 @@
         (let ([r (render-page c (container-request "/hi/?name=Bo" '(("Accept" . "text/html"))))])
           (list (response-status r) (assoc "X-Hi" (response-headers r)) (contains? (response-body r) "<p>Bo</p>")))
         '(200 ("X-Hi" . "1") #t))
+  (test "a rewrite to a prerendered page renders it"
+        (contains? (render-page-html c "/rw/") "b=2")
+        #t)
   (test-error "an unknown component" (render-component c 'Nope) "no component Nope")
   (test-error "an unknown page" (render-page c "/zzz/") "no page for /zzz/")
   (test-error "a path outside get-static-paths" (render-page c "/p/c/") "no page for /p/c/"))

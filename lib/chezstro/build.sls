@@ -258,10 +258,15 @@
                             (and (eq? fmt 'directory) (not (string-suffix? "/" path))
                                  (not (eq? (route-kind r) 'endpoint))
                                  (route-match r (string-append path "/") fmt))
+                            ;; file format answers without .html, as the server does
+                            (and (eq? fmt 'file) (not (string=? path "/")) (not (string-suffix? ".html" path))
+                                 (not (eq? (route-kind r) 'endpoint))
+                                 (route-match r (string-append (if (string-suffix? "/" path) (substring path 0 (- (string-length path) 1)) path) ".html") fmt))
                             (and (not (route-dynamic? r))
                                  (string=? path (route-url r '() fmt))
                                  '())))])
-          (let loop ([rs routes])
+          ;; the server's order: a built file first, then on-demand routes
+          (let loop ([rs (append (filter (lambda (r) (not (on-demand? r))) routes) (filter on-demand? routes))])
             (if (null? rs)
                 (fail "render-page: no page for ~a" path)
                 (let* ([r (car rs)] [ps (match r)])
@@ -283,11 +288,13 @@
                                   [out-rel (route-output-path r params fmt)]
                                   [content (with-file-context file
                                              (lambda ()
+                                               ;; no request, as in a build (a rewrite renders in one)
+                                               (parameterize ([current-request #f])
                                                (let-values ([(c islands)
                                                              (prerender-route p r file
                                                                               (and (memq (route-kind r) '(page endpoint)) (route-runner p r file))
                                                                               params props url)])
-                                                 c)))]
+                                                 c))))]
                                   ;; chezstro-x8u: as emit! does
                                   [content (if (and (string? content) (string-suffix? ".html" out-rel))
                                                (fold-left (lambda (html np)
@@ -407,8 +414,7 @@
                       (string-suffix? ".htm.ss" (route-file route)))])
       (with-file-context file
         (lambda ()
-          (parameterize ([current-page (make-page-info file url params '())]
-                        
+          (parameterize ([current-page (make-page-info file url params '())]                        
                          [page-islands islands] [page-styles styles]
                          [current-request req] [current-response-state state])
             (with-component-scope
