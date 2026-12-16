@@ -1566,6 +1566,14 @@
   (test "after a timeout the next render starts a fresh Node"
         (contains? (site "ssr-after-slow" "`(p (island (@ (component \"C\") (framework \"react\"))))") "<b>react:{}</b>")
         #t)
+  ;; chezstro-u4o
+  (test "an island on an MDX page loads the islands runtime"
+        (let ([root (make-project "ssr-mdx" '(("src/islands/C.js" . "export default () => null;")
+                                              ("src/pages/m.mdx" . "# Hi\n\n{(island (@ (component \"C\") (framework \"react\") (client \"load\")))}\n")))])
+          (build-site root)
+          (let ([h (read-file-string (path-join root "dist/m/index.html"))])
+            (list (contains? h "<chez-island") (contains? h "_chezstro/islands.js"))))
+        '(#t #t))
   (test "a hydrated island carries the server HTML and the ssr attribute"
         (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
           (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))

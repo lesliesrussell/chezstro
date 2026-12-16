@@ -1281,9 +1281,10 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                 ;; chezstro-pfu.1
                                 (let ([html (prerender-with-middleware project file url '() '()
                                               (lambda ()
-                                                (finish-html (parameterize ([page-islands islands] [page-styles styles])
-                                                               (render-markdown-page file url))
-                                                             (> (hashtable-size islands) 0) (collected-styles styles))))])
+                                                ;; chezstro-u4o: render first, then ask what it used
+                                                (let ([out (parameterize ([page-islands islands] [page-styles styles])
+                                                             (render-markdown-page file url))])
+                                                  (finish-html out (> (hashtable-size islands) 0) (collected-styles styles)))))])
                                   (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                   (emit! route url (route-output-path route '() fmt) html)))]
                              [else
