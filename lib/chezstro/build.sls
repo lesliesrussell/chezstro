@@ -10,6 +10,7 @@
 ;;   src/components/       components, loaded before pages
 ;;   src/content/          collections (+ config.ss for schemas)
 ;;   src/islands/          client-side JS modules for (island ...) elements
+;;   src/middleware.ss     (define (on-request next) ...) around every page
 ;;
 ;; A .ss page is a sequence of top-level forms evaluated in a fresh copy of the
 ;; project environment with `params`, `props` and `url` bound; the value of
@@ -71,7 +72,8 @@
   ;; chezstro-px0
   ;; An opened project: everything needed to render pages later, per request.
   (define-record-type project
-    (fields root config dev? out-dir integrations base-env evaluator md-transforms highlight? on-demand))
+    (fields root config dev? out-dir integrations base-env evaluator md-transforms highlight? on-demand
+            middleware))   ; chezstro-pfu.1: procedure or #f
 
   (define (with-project p thunk)
     (parameterize ([current-root (project-root p)] [current-config (project-config p)]
@@ -114,51 +116,119 @@
   ;; Render an on-demand route for a request. -> response record. The
   ;; Content-Type header is set for pages; for endpoints the server picks one
   ;; from the URL unless the page set it.
-  (define (render-on-demand p route params req)
-    (with-project p
-      (lambda ()
-        (let* ([file (path-join (src-path "pages") (route-file route))]
-               [url (request-path* req)]
-               [env (copy-environment (project-base-env p) #t)]
-               [islands (make-hashtable string-hash string=?)]
-               [styles (make-style-collector)]
-               [state (make-response-state)]
-               [html? (or (not (eq? (route-kind route) 'endpoint))
-                          (string-suffix? ".html.ss" (route-file route))
-                          (string-suffix? ".htm.ss" (route-file route)))])
-          (with-file-context file
-            (lambda ()
-              (parameterize ([current-page (make-page-info file url params '())]
-                             [page-islands islands] [page-styles styles]
-                             [current-request req] [current-response-state state])
-                (eval `(define params ',params) env)
-                (eval `(define props '()) env)
-                (eval `(define url ,url) env)
-                (with-component-scope
-                  (lambda ()
-                    (let ([value (eval-forms (read-forms file) env)])
-                      (if (response? value)
-                          ;; chezstro-hxn: keep cookies/headers set before returning
-                          (let ([own (response-headers value)])
-                            (response (response-body value) (response-status value)
-                                      (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie")
-                                                                      (not (exists (lambda (o) (string-ci=? (car o) (car h))) own))))
-                                                      (response-state-headers state))
-                                              own)))
-                          (let* ([out (render-page-value value route)]
-                                 [out (if (and html? (string? out))
-                                          (fold-left (lambda (html np)
-                                                       (let ([r (run-hook np html url)])
-                                                         (unless (string? r) (fail "integration ~a: transform-html must return a string" (car np)))
-                                                         r))
-                                                     (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
-                                                     (integration-procs (project-integrations p) 'transform-html))
-                                          out)]
-                                 [headers (response-state-headers state)]
-                                 [headers (if (and html? (not (exists (lambda (h) (string-ci=? (car h) "content-type")) headers)))
-                                              (cons (cons "Content-Type" "text/html; charset=utf-8") headers)
-                                              headers)])
-                            (response out (response-state-status state) headers)))))))))))))
+  ;; chezstro-pfu.1: the project's middleware runs around the page; rematch
+  ;; (path -> (route params path) or a response) makes (next "/path") work.
+  (define render-on-demand
+    (case-lambda
+      [(p route params req) (render-on-demand p route params req #f)]
+      [(p route params req rematch)
+       (with-project p
+         (lambda ()
+           (let ([state (make-response-state)])
+             (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
+                            [current-page (make-page-info (path-join (src-path "pages") (route-file route)) (request-path* req) params '())])
+               (let ([res (run-middleware (project-middleware p)
+                                          (lambda () (render-route p route params req state))
+                                          (and rematch
+                                               (lambda (target)
+                                                 (unless (string-prefix? "/" target)
+                                                   (error 'next "a rewrite target is a path starting with /" target))
+                                                 (let ([m (rematch target)])
+                                                   (if (response? m)
+                                                       m
+                                                       (let ([req2 (make-request (request-method* req) (caddr m) target
+                                                                                 (request-headers* req) (request-body-bytes req))])
+                                                         (parameterize ([current-request req2])
+                                                           (render-route p (car m) (cadr m) req2 state))))))))])
+                 ;; headers and cookies set with set-header!/set-cookie! are
+                 ;; kept unless the response carries its own of that name
+                 (let ([own (response-headers res)])
+                   (response (response-body res) (response-status res)
+                             (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie")
+                                                             (not (exists (lambda (o) (string-ci=? (car o) (car h))) own))))
+                                             (response-state-headers state))
+                                     own))))))))]))
+
+  ;; One route rendered for req: the page's own response, or its output
+  ;; with the status from set-status! (headers stay in state).
+  (define (render-route p route params req state)
+    (let* ([file (path-join (src-path "pages") (route-file route))]
+           [url (request-path* req)]
+           [env (copy-environment (project-base-env p) #t)]
+           [islands (make-hashtable string-hash string=?)]
+           [styles (make-style-collector)]
+           [html? (or (not (eq? (route-kind route) 'endpoint))
+                      (string-suffix? ".html.ss" (route-file route))
+                      (string-suffix? ".htm.ss" (route-file route)))])
+      (with-file-context file
+        (lambda ()
+          (parameterize ([current-page (make-page-info file url params '())]
+                         [page-islands islands] [page-styles styles]
+                         [current-request req])
+            (eval `(define params ',params) env)
+            (eval `(define props '()) env)
+            (eval `(define url ,url) env)
+            (with-component-scope
+              (lambda ()
+                (let ([value (eval-forms (read-forms file) env)])
+                  (if (response? value)
+                      value
+                      (let* ([out (render-page-value value route)]
+                             [out (if (and html? (string? out))
+                                      (fold-left (lambda (html np)
+                                                   (let ([r (run-hook np html url)])
+                                                     (unless (string? r) (fail "integration ~a: transform-html must return a string" (car np)))
+                                                     r))
+                                                 (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
+                                                 (integration-procs (project-integrations p) 'transform-html))
+                                      out)])
+                        (response out (response-state-status state)
+                                  (if (and html? (not (exists (lambda (h) (string-ci=? (car h) "content-type")) (response-state-headers state))))
+                                      '(("Content-Type" . "text/html; charset=utf-8"))
+                                      '()))))))))))))
+
+  ;; chezstro-pfu.1
+  ;; src/middleware.ss, evaluated once in its own copy of the project
+  ;; environment. -> its on-request procedure, or #f without the file.
+  (define (load-middleware base-env)
+    (let ([file (src-path "middleware.ss")])
+      (and (file-exists? file)
+           (with-file-context file
+             (lambda ()
+               (let ([env (copy-environment base-env #t)])
+                 (eval-forms (read-forms file) env)
+                 (let ([mw (guard (c [#t #f]) (eval 'on-request env))])
+                   (unless (procedure? mw)
+                     (fail "define on-request, e.g. (define (on-request next) (next))"))
+                   mw)))))))
+
+  ;; Calls middleware mw around page (a thunk returning a response).
+  ;; rewrite: path -> response, or #f where rewrites are impossible.
+  (define (run-middleware mw page rewrite)
+    (if (not mw)
+        (page)
+        (let ([res (mw (case-lambda
+                         [() (page)]
+                         [(target)
+                          (unless (string? target) (error 'next "a rewrite target is a path string" target))
+                          (if rewrite
+                              (rewrite target)
+                              (error 'next "rewrites only work for pages rendered on demand" target))]))])
+          (unless (response? res)
+            (fail "src/middleware.ss: on-request must return a response: the value of (next), or one from (response ...) or (redirect ...); got ~s" res))
+          res)))
+
+  ;; A prerendered page through the middleware. thunk -> the page's output.
+  (define (prerender-with-middleware p file url params props thunk)
+    (parameterize ([current-locals (make-locals)] [current-page (make-page-info file url params props)])
+      (let ([mw (project-middleware p)])
+        (if (not mw)
+            (thunk)
+            (let ([res (run-middleware mw (lambda () (response (thunk) 200 '())) #f)])
+              (unless (= (response-status res) 200)
+                (fail "middleware answered ~a with status ~a, but this page is prerendered: add (define prerender #f) to render it per request, or check (on-demand?) in the middleware"
+                      url (response-status res)))
+              (response-body res))))))
 
   (define (scan-on-demand-routes pages-dir env)
     (sort-routes-for-matching
@@ -561,7 +631,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                ;; chezstro-px0
                (set! project (make-project root (current-config) dev? out-dir integrations base-env
                                            (markdown-evaluator) (markdown-transforms) (highlighting?)
-                                           (scan-on-demand-routes pages-dir base-env)))
+                                           (scan-on-demand-routes pages-dir base-env)
+                                           (load-middleware base-env)))   ; chezstro-pfu.1
                (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)
@@ -606,17 +677,22 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              [(html)
                               (when (route-dynamic? route) (fail "dynamic routes are not supported for .html pages"))
                               (emit! route (route-url route '() fmt) (route-output-path route '() fmt)
-                                     (finish-html (read-file-string file) #f '()))]
+                                     ;; chezstro-pfu.1
+                                     (prerender-with-middleware project file (route-url route '() fmt) '() '()
+                                       (lambda () (finish-html (read-file-string file) #f '()))))]
                              [(markdown)
                               (when (route-dynamic? route) (fail "dynamic routes are not supported for .md pages"))
                               (let ([url (route-url route '() fmt)]
                                     [islands (make-hashtable string-hash string=?)]
                                     [styles (make-style-collector)])
-                                (let ([html (parameterize ([page-islands islands] [page-styles styles])
-                                              (render-markdown-page file url))])
+                                ;; chezstro-pfu.1
+                                (let ([html (prerender-with-middleware project file url '() '()
+                                              (lambda ()
+                                                (finish-html (parameterize ([page-islands islands] [page-styles styles])
+                                                               (render-markdown-page file url))
+                                                             (> (hashtable-size islands) 0) (collected-styles styles))))])
                                   (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
-                                  (emit! route url (route-output-path route '() fmt)
-                                         (finish-html html (> (hashtable-size islands) 0) (collected-styles styles)))))]
+                                  (emit! route url (route-output-path route '() fmt) html)))]
                              [else
                               (let ([forms (read-forms file)])
                                 (when (null? forms) (fail "page is empty"))
@@ -633,20 +709,23 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                       (eval `(define params ',params) env)
                                       (eval `(define props ',props) env)
                                       (eval `(define url ,url) env)
-                                      (let ([out (parameterize ([current-page (make-page-info file url params props)]
-                                                                [page-islands islands]
-                                                                [page-styles styles])
-                                                   ;; components a page defines stay local to it
-                                                   (with-component-scope
-                                                     (lambda () (render-page-value (eval-forms forms env) route))))])
+                                      ;; chezstro-pfu.1: through the middleware
+                                      (let ([out (prerender-with-middleware project file url params props
+                                                   (lambda ()
+                                                     (let ([out (parameterize ([current-page (make-page-info file url params props)]
+                                                                               [page-islands islands]
+                                                                               [page-styles styles])
+                                                                  ;; components a page defines stay local to it
+                                                                  (with-component-scope
+                                                                    (lambda () (render-page-value (eval-forms forms env) route))))])
+                                                       (if (and (string? out)
+                                                                (or (not (eq? (route-kind route) 'endpoint))
+                                                                    (string-suffix? ".html.ss" (route-file route))
+                                                                    (string-suffix? ".htm.ss" (route-file route))))
+                                                           (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
+                                                           out))))])
                                         (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
-                                        (emit! route url (route-output-path route params fmt)
-                                               (if (and (string? out)
-                                                        (or (not (eq? (route-kind route) 'endpoint))
-                                                            (string-suffix? ".html.ss" (route-file route))
-                                                            (string-suffix? ".htm.ss" (route-file route))))
-                                                   (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
-                                                   out)))))
+                                        (emit! route url (route-output-path route params fmt) out))))
                                   (route-static-paths route forms base-env))))])))))
                    (discover-routes pages-dir)))
                ;; chezstro-9ms: redirects -> meta-refresh pages

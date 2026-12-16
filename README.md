@@ -125,6 +125,7 @@ src/components/        components (loaded before pages)
 src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
+src/middleware.ss      (define (on-request next) ...): runs around every page
 ```
 
 ## Concepts, mapped from Astro
@@ -154,6 +155,7 @@ src/assets/            images processed by Image / Picture
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
+| Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (client-rendered) | `(island (@ (component "Chart") (framework "react") (client "visible")))` with `(import-map . (("react" . "https://esm.sh/react@19") ...))` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
@@ -311,6 +313,45 @@ files get `public, max-age=0, must-revalidate` with an `ETag` and
 `Last-Modified`, so a revalidation costs a `304`. On-demand responses are
 `no-store` unless the page calls `(set-header! "Cache-Control" ...)`. `dev`
 never caches.
+
+### Middleware
+
+`src/middleware.ss` defines `on-request`, a procedure of one argument,
+`next`. It runs around every page and endpoint: per request for pages
+rendered on demand, and once per page at build time for prerendered ones.
+`(next)` renders the page and returns its response; `on-request` returns
+that response, a changed copy, or its own `(response ...)` or
+`(redirect ...)`.
+
+```scheme
+;; src/middleware.ss
+(define (auth next)
+  (local-set! 'user (and (on-demand?) (request-cookie "user")))
+  (if (and (on-demand?) (string-prefix? "/admin" (request-path)) (not (local-ref 'user)))
+      (redirect "/login/")              ; short-circuit: the page never renders
+      (next)))
+
+(define (headers next)
+  (response-with-header (next) "X-Frame-Options" "DENY"))
+
+(define on-request (sequence headers auth))   ; outermost first
+```
+
+| In middleware | |
+|---|---|
+| `(next)` | render the page, returning its response |
+| `(next "/other/")` | render another route instead (a rewrite), keeping the URL; a built file or the 404 page if no route matches |
+| `(local-set! 'key v)` | pass a value to the page, its layout and components, which read it with `(local-ref 'key [default])`; `(locals)` lists them |
+| `(sequence mw ...)` | chain middleware; a rewrite in one still runs the rest |
+| `(response-status r)` `(response-body r)` `(response-headers r)` | read a response |
+| `(response-with-header r name value)` | a copy with a header set (`Set-Cookie` adds one) |
+
+Everything a page can use works in middleware too: `request-*`,
+`set-cookie!`, `set-header!`, `(current-url)`, `(on-demand?)`. At build time
+there is no request, so check `(on-demand?)` before reading one. A
+prerendered page must come out with status 200 and can't be rewritten;
+`(define prerender #f)` makes it answer per request. Static files served
+by `dev`, `preview` and `serve` don't pass through middleware.
 
 ### Integrations
 
@@ -547,7 +588,7 @@ and its intrinsic size.
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
-| `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment |
+| `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment; middleware |
 | `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
 | `lib/chezstro/main.ss` | CLI |
 

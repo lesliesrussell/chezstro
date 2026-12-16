@@ -13,6 +13,11 @@
 ;;   (set-cookie! "session" "abc" '((max-age . 3600) (http-only . #t)))
 ;;   (redirect "/login") / (redirect "/x" 301)   ; return it as the page value
 ;;   (response body [status] [headers])          ; full control, e.g. JSON APIs
+;;
+;; chezstro-pfu.1: middleware (src/middleware.ss) defines (on-request next):
+;;   (next) renders the page and returns its response; (next "/other")
+;;   renders another route instead (a rewrite). (sequence mw ...) chains
+;;   several. (response-with-header res name value) returns a copy.
 (library (chezstro request)
   (export make-request request? request-method* request-path* request-raw-path request-headers* request-body-bytes
           current-request current-response-state make-response-state
@@ -21,7 +26,8 @@
           redirect on-demand?
           request-method request-path request-url request-query request-header request-cookie
           request-form request-body set-status! set-header! set-cookie!
-          parse-query url-decode url-encode valid-header-value?)
+          parse-query url-decode url-encode valid-header-value?
+          sequence response-with-header)   ; chezstro-pfu.1
   (import (chezscheme) (chezstro util))
 
   ;; path: decoded, without base; raw-path: as received (with query)
@@ -206,4 +212,28 @@
        (unless (memv status '(301 302 303 307 308)) (error 'redirect "status must be 301, 302, 303, 307 or 308" status))
        (unless (valid-header-value? url) (error 'redirect "invalid location" url))
        (make-response status (list (cons "Location" url)) "")]))
+  
+  ;; chezstro-pfu.1
+  ;; Chain middleware: each runs inside the previous one's (next). A rewrite
+  ;; (next "/path") in one still runs the rest, then renders "/path".
+  (define (sequence . mws)
+    (for-each (lambda (m) (unless (procedure? m) (error 'sequence "middleware must be procedures of one argument (next)" m))) mws)
+    (lambda (next)
+      (let loop ([mws mws] [target #f])
+        (if (null? mws)
+            (if target (next target) (next))
+            ((car mws) (case-lambda
+                         [() (loop (cdr mws) target)]
+                         [(path) (loop (cdr mws) path)]))))))
+
+  ;; A copy of res with header name set to value (replacing it; Set-Cookie adds).
+  (define (response-with-header res name value)
+    (unless (response? res) (error 'response-with-header "not a response" res))
+    (check-header 'response-with-header name value)
+    (make-response (response-status res)
+                   (append (if (string-ci=? name "set-cookie")
+                               (response-headers res)
+                               (filter (lambda (h) (not (string-ci=? (car h) name))) (response-headers res)))
+                           (list (cons name value)))
+                   (response-body res)))
   )

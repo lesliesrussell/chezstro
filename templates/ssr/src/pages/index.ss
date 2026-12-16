@@ -15,7 +15,7 @@
         [else
          (set-cookie! "name" name '((max-age . 31536000) (path . "/") (http-only . #t) (same-site . "Lax")))
          (redirect (href "/") 303)]))
-    (let* ([name (request-cookie "name")]
+    (let* ([name (local-ref 'visitor)]   ; chezstro-pfu.1: set by src/middleware.ss
            [visits (+ 1 (or (string->number (or (request-cookie "visits") "0")) 0))])
       (set-cookie! "visits" (number->string visits) '((max-age . 31536000) (path . "/") (same-site . "Lax")))
       (set-header! "Cache-Control" "no-store")
@@ -39,7 +39,10 @@
            (ul
              (li (code "src/pages/index.ss") ": this page. It reads cookies and handles the form.")
              (li (code "src/pages/api/hello.json.ss") ": a JSON endpoint that reads the query string.")
-             (li (code "src/pages/about.ss") ": prerendered at build time with " (code "(define prerender #t)") ".")))
+             (li (code "src/pages/about.ss") ": prerendered at build time with " (code "(define prerender #t)") ".")
+             ;; chezstro-pfu.1
+             (li (code "src/middleware.ss") ": runs around every request. It adds headers and reads your name into "
+                 (code "locals") ".")))
          (style "
 h1 { font-size: 2.2rem; margin: 0 0 0.5rem; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.25rem; margin: 0; }

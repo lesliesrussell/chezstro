@@ -931,6 +931,86 @@
     "public/_assets/ is reserved")
   (test "ip literals" (map ip-literal? '("::" "fe80::1" "::ffff:1.2.3.4" "name:80" "a:b" "1.2.3" "256.0.0.1" "10.0.0.1")) '(#t #t #t #f #f #f #f #t)))
 
+;; chezstro-pfu.1
+(group "middleware"
+  (test "sequence order" (let* ([log '()]
+                                [mw (lambda (tag) (lambda (next) (set! log (cons tag log)) (let ([r (next)]) (set! log (cons (string-append "/" tag) log)) r)))]
+                                [r ((sequence (mw "a") (mw "b")) (lambda () (set! log (cons "page" log)) (response "x")))])
+                           (list (response-body r) (reverse log)))
+        '("x" ("a" "b" "page" "/b" "/a")))
+  (test "sequence carries a rewrite" ((sequence (lambda (next) (next "/r")) (lambda (next) (next))) (case-lambda [() "plain"] [(p) p])) "/r")
+  (test "response-with-header" (response-headers (response-with-header (response "x" 200 '(("X-A" . "1") ("Set-Cookie" . "a=1"))) "x-a" "2"))
+        '(("Set-Cookie" . "a=1") ("x-a" . "2")))
+  (test-error "response-with-header checks" (response-with-header (response "x") "X" "a\nb") "CR, LF")
+  (let* ([root (make-project "mw"
+                 '(("chezstro.config.ss" . "((output . server))")
+                   ("src/middleware.ss" . "
+(define (auth next)
+  (local-set! 'user (if (on-demand?) (request-cookie \"user\") \"build\"))
+  (cond
+    [(and (on-demand?) (string-prefix? \"/admin\" (request-path)) (not (local-ref 'user)))
+     (set-cookie! \"seen\" \"1\")
+     (redirect \"/login/\")]
+    [(and (on-demand?) (string=? (request-path) \"/old/\")) (next \"/hello/\")]
+    [(and (on-demand?) (string=? (request-path) \"/gone/\")) (next \"/nowhere/\")]
+    [(and (on-demand?) (string=? (request-path) \"/file/\")) (next \"/static/\")]
+    [else (next)]))
+(define (stamp next)
+  (let ([r (next)])
+    (response-with-header r \"X-Frame-Options\" \"DENY\")))
+(define on-request (sequence stamp auth))")
+                   ("src/pages/hello.ss" . "(set-header! \"X-Page\" \"1\") `(p \"hi \" ,(local-ref 'user \"anon\") \" \" ,(request-path))")
+                   ("src/pages/admin.ss" . "\"secret\"")
+                   ("src/pages/old.ss" . "\"old page\"")
+                   ("src/pages/gone.ss" . "\"x\"")
+                   ("src/pages/file.ss" . "\"x\"")
+                   ("src/pages/api.json.ss" . "(response \"{}\" 201 '((\"Content-Type\" . \"application/json\")))")
+                   ("src/pages/static.ss" . "(define prerender #t)\n`(p \"built by \" ,(local-ref 'user))")
+                   ("src/pages/doc.md" . "# Doc")))]
+         [r (build-site root)]
+         [p (build-result-project r)]
+         [out (build-result-out-dir r)])
+    (define (go raw file . headers)
+      (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))])
+        (render-on-demand p route '() (make-request "GET" (decode-url-path raw) raw (if (pair? headers) (car headers) '()) (make-bytevector 0))
+                          (rewrite-matcher p out "/"))))
+    (define (hdr res name) (let ([h (assoc name (response-headers res))]) (and h (cdr h))))
+    (test "prerendered page sees locals" (contains? (read-file-string (path-join out "static/index.html")) "built by build") #t)
+    (test "markdown runs middleware" (file-exists? (path-join out "doc/index.html")) #t)
+    (let ([res (go "/hello/" "hello.ss" '(("cookie" . "user=ada")))])
+      (test "locals reach the page" (contains? (response-body res) "hi ada /hello/") #t)
+      (test "after next: header added" (hdr res "X-Frame-Options") "DENY")
+      (test "page headers kept" (hdr res "X-Page") "1")
+      (test "content type kept" (hdr res "Content-Type") "text/html; charset=utf-8"))
+    (let ([res (go "/admin/" "admin.ss")])
+      (test "short-circuit redirect" (list (response-status res) (hdr res "Location") (hdr res "Set-Cookie") (hdr res "X-Frame-Options"))
+            '(302 "/login/" "seen=1; Path=/" "DENY")))
+    (test "authorized" (response-body (go "/admin/" "admin.ss" '(("cookie" . "user=x")))) "secret")
+    (let ([res (go "/old/" "old.ss")])
+      (test "rewrite renders the other route" (contains? (response-body res) "<p>hi  /hello/</p>") #t)
+      (test "rewrite keeps status" (response-status res) 200))
+    (test "rewrite to nothing is a 404" (response-status (go "/gone/" "gone.ss")) 404)
+    (test "rewrite to a built file" (contains? (utf8->string (response-body (go "/file/" "file.ss"))) "built by build") #t)
+    (let ([res (go "/api.json" "api.json.ss")])
+      (test "endpoint response through middleware" (list (response-status res) (hdr res "Content-Type") (hdr res "X-Frame-Options"))
+            '(201 "application/json" "DENY"))))
+  (test-error "on-request must be defined"
+    (build-site (make-project "mw-none" '(("src/middleware.ss" . "(define x 1)") ("src/pages/index.ss" . "\"x\""))))
+    "define on-request")
+  (test-error "on-request must return a response"
+    (build-site (make-project "mw-bad" '(("src/middleware.ss" . "(define (on-request next) \"nope\")") ("src/pages/index.ss" . "\"x\""))))
+    "must return a response")
+  (test-error "prerendered pages can't redirect"
+    (build-site (make-project "mw-redir" '(("src/middleware.ss" . "(define (on-request next) (redirect \"/x/\"))") ("src/pages/index.ss" . "\"x\""))))
+    "prerender #f")
+  (test-error "no rewrites at build time"
+    (build-site (make-project "mw-rw" '(("src/middleware.ss" . "(define (on-request next) (next \"/a/\"))") ("src/pages/index.ss" . "\"x\""))))
+    "rewrites only work")
+  (test "without middleware, locals default" (let ([root (make-project "mw-off" '(("src/pages/index.ss" . "(local-ref 'x \"d\")")))])
+                                               (build-site root)
+                                               (read-file-string (path-join root "dist/index.html")))
+        "d"))
+
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"
   (let* ([base (path-join tmp "links")]

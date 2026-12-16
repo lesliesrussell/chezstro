@@ -5,7 +5,8 @@
   (export current-root current-config current-dev? current-page current-out-dir current-route
           config-ref src-path page-islands note-island!
           page-styles make-style-collector note-style! collected-styles
-          make-page-info page-info? page-info-file page-info-url page-info-params page-info-props)
+          make-page-info page-info? page-info-file page-info-url page-info-params page-info-props
+          current-locals make-locals local-ref local-set! locals)   ; chezstro-pfu.1
   (import (chezscheme) (chezstro util))
 
   ;; Absolute (or cwd-relative) project directory being built.
@@ -54,4 +55,31 @@
       [(key default) (alist-ref (current-config) key default)]))
 
   (define (src-path . parts) (apply path-join (current-root) "src" parts))
+  ;; chezstro-pfu.1
+  ;; Per-request (per-page, in a build) values that middleware hands to
+  ;; pages, layouts and components, like Astro.locals.
+  (define current-locals (make-parameter #f))
+  (define (make-locals) (make-eq-hashtable))
+
+  (define local-ref
+    (case-lambda
+      [(key) (local-ref key #f)]
+      [(key default)
+       (let ([t (current-locals)]) (if t (hashtable-ref t key default) default))]))
+
+  (define (local-set! key value)
+    (let ([t (current-locals)])
+      (unless t (error 'local-set! "only available in middleware and while rendering a page"))
+      (hashtable-set! t key value)))
+
+  ;; -> alist of every local, sorted by key
+  (define (locals)
+    (let ([t (current-locals)])
+      (if t
+          (let-values ([(ks vs) (hashtable-entries t)])
+            (sort (lambda (a b) (string<? (symbol->string* (car a)) (symbol->string* (car b))))
+                  (map cons (vector->list ks) (vector->list vs))))
+          '())))
+
+  (define (symbol->string* x) (if (symbol? x) (symbol->string x) (format "~s" x)))
   )

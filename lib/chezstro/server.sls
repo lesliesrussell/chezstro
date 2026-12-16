@@ -11,7 +11,8 @@
           browse-url  ; chezstro-r4d.7
           foreground-terminal?  ; chezstro-r4d.8
           parse-ipv6 host-for-url  ; chezstro-c8s
-          dev-middleware)  ; chezstro-x8u
+          dev-middleware  ; chezstro-x8u
+          rewrite-matcher)  ; chezstro-pfu.1
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router))
@@ -588,7 +589,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                       (respond client 301 "text/plain" "" (string=? method "HEAD")
                                (string-append "Location: " (encode-path (string-append (if (string=? base "/") "" (string-trim-right* base)) (caddr m) "/")) q))
                       (log-request method raw-path 301 start))
-                    (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start))))]
+                    (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start
+                                     (rewrite-matcher project out-dir base)))))]   ; chezstro-pfu.1
         [get? (serve-static client method raw-path headers out-dir base start redirects)]
         [else (respond client 405 "text/plain" "method not allowed" #f)
               (log-request method raw-path 405 start)])))
@@ -612,13 +614,29 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                          (route-match (car routes) (string-append (string-trim-right* p) ".html") fmt)))])
                     (if params (list (car routes) params p) (loop (cdr routes)))))))))
 
-  (define (serve-on-demand client method raw-path headers body project route params path start)
+  ;; chezstro-pfu.1
+  ;; For middleware rewrites, (next "/path"): an on-demand route ->
+  ;; (route params path); else a built file, or the 404 page, as a response.
+  (define (rewrite-matcher project out-dir base)
+    (lambda (target)
+      (let* ([p (decode-url-path target)]
+             [full (if (string=? base "/") p (string-append (string-trim-right* base) p))])
+        (cond
+          [(on-demand-match project full base) => (lambda (m) m)]
+          [(let ([r (resolve-request-path out-dir full base)]) (and (eq? (car r) 'file) (cdr r)))
+           => (lambda (file) (response (read-file-bytes file) 200 (list (cons "Content-Type" (mime-type file)))))]
+          [else
+           (let ([nf (path-join out-dir "404.html")])
+             (response (if (file-exists? nf) (read-file-bytes nf) "<h1>404 Not Found</h1>") 404
+                       '(("Content-Type" . "text/html; charset=utf-8"))))]))))
+
+  (define (serve-on-demand client method raw-path headers body project route params path start rematch)
     (let* ([req (make-request method path raw-path headers body)]
            [res (guard (c [#t (let ([msg (condition->string c)])
                                 (printf "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))
                                 (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
                                           500 '(("Content-Type" . "text/html; charset=utf-8"))))])
-                  (with-mutex render-lock (render-on-demand project route params req)))]   ; chezstro-8y4
+                  (with-mutex render-lock (render-on-demand project route params req rematch)))]   ; chezstro-8y4
            [hs (response-headers res)]
            [type (let ([h (find (lambda (h) (string-ci=? (car h) "content-type")) hs)])
                    (cond [h (cdr h)]
