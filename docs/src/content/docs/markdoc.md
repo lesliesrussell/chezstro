@@ -52,15 +52,57 @@ lowercase tag is an error, so a typo there can't become a stray
 | `{% if $x %}` ... `{% else $y /%}` ... `{% else /%}` ... `{% /if %}` | a conditional, as a block or inline; only `false`, `null` and undefined variables are false |
 | `{% #id .class %}` at the end of a heading or paragraph | an annotation: sets its `id` and `class` |
 | `.class`, `#id` inside a tag | `class` and `id` attributes for the component |
+| `{% partial file="_header.mdoc" variables={title: "Hi"} /%}` | another file's Markdoc, on a line of its own; see [Partials](#partials) |
+| `{% table %}` ... `{% /table %}` | a table; see [Tables](#tables) |
 
 Attribute values are strings in double quotes, numbers, `true`, `false`,
-`null`, variables, arrays (`[1, 2]`) and the functions `equals(a, b)`,
+`null`, variables, arrays (`[1, 2]`), objects (`{name: "x", "other-key": 2}`) and the functions `equals(a, b)`,
 `not(x)`, `and(...)`, `or(...)` and `default(x, fallback)` (the fallback
 when `x` is undefined). Components get strings, with numbers and booleans
-as `"2"` or `"true"`; an array arrives as a list.
+as `"2"` or `"true"`; an array arrives as a list, and an object as an alist.
 
 Tags inside code (fenced or inline) stay text, as if every fence had
-Markdoc's `process=false`. Markdoc's partials, `table` tag, object values
-(`{a: 1}`), `debug()`, custom functions, a function as content, node
-overrides and validation schemas aren't supported. For Scheme expressions inside Markdown, use
-[MDX](../mdx/) instead.
+Markdoc's `process=false`. Markdoc's `debug()`, custom functions, a
+function as content, node overrides and validation schemas aren't
+supported. For Scheme expressions inside Markdown, use [MDX](../mdx/)
+instead.
+
+## Partials
+
+```markdoc title="src/content/docs/intro.mdoc"
+{% partial file="_shared/note.mdoc" variables={product: "chezstro"} /%}
+```
+
+```markdoc title="src/content/docs/_shared/note.mdoc"
+**{% $product %}** is in beta. You're reading {% $frontmatter.title %}.
+```
+
+- **Paths:** `file` is relative to the file that uses it, as in Astro.
+  Start partials' names (or a folder's) with `_` so they aren't pages or
+  entries.
+- **Variables:** a partial sees the page's variables, frontmatter included,
+  and its own `variables`, which win.
+- **Nesting:** partials can use partials, but a partial that includes
+  itself, directly or not, is an error.
+- **Mapping it away:** mapping `partial` in `(markdoc (tags ...))` makes it
+  your component instead.
+
+## Tables
+
+```markdoc
+{% table .compact %}
+* Tool
+* Language
+---
+* chezstro
+* Chez Scheme
+---
+* Astro
+* **TypeScript**
+{% /table %}
+```
+
+Each row is a list, and `---` lines separate the rows. The first row becomes
+the `<thead>`. A cell holds any Markdown: indent a cell's further lines under
+its `*`, as in a list. Annotations (`.compact`, `#id`) go on the `<table>`.
+Mapping `table` in `(markdoc (tags ...))` makes it your component instead.

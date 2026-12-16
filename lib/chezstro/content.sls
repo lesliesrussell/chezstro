@@ -148,6 +148,7 @@
           t))
       (parameterize ([mdx-enabled? (and (string? file) (string-suffix? ".mdx" file))]
                      [markdoc-enabled? (markdoc-file? file)]
+                     [markdoc-file (and (string? file) file)]   ; chezstro-ui2.13
                      [markdoc-tags (if (markdoc-file? file)
                                        (map (lambda (e) (if (symbol? (cdr e)) e
                                                             (error 'config (format "(markdoc (tags (~a . ~s))): a tag maps to a component name" (car e) (cdr e)))))
