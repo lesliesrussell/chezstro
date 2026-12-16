@@ -15,7 +15,7 @@ and asks for it in a terminal.
 | `chezstro dev [dir] [options]` | serve with rebuild-on-save and live reload ([CSS hot-swaps](#hot-css)) |
 | `chezstro preview [dir] [options]` | serve the built `dist/`, and on-demand pages |
 | `chezstro serve [dir] [options]` | the production server; the same as `preview` |
-| `chezstro add <name>... [dir]` | set up `sitemap`, `react`, `preact`, `vue`, `svelte`, `solid`, or a `src/integrations/*.ss` file |
+| `chezstro add <name>... [dir]` | set up `sitemap`, `tailwind`, `react`, `preact`, `vue`, `svelte`, `solid`, or a `src/integrations/*.ss` file |
 | `chezstro routes [dir]` | list the routes in `src/pages/` |
 | `chezstro check [dir]` | read the source for undefined names and unknown component props, then build into a scratch directory and report broken links, missing anchors and missing alt text ([more](#what-check-reads)) |
 | `chezstro info [dir]` | versions, the install location and the project's settings |

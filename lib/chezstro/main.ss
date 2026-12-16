@@ -303,10 +303,17 @@ Options for dev, preview and serve:
   (for-each
     (lambda (name)
       (let-values ([(what key added) (add-integration root name)])
-        (if (null? added)
-            (printf "  · ~a is already set up\n" name)
-            (printf "  ✓ ~a: added ~a to ~a\n" name
-                    (string-join (map (lambda (a) (format "~s" (if (pair? a) (car a) a))) added) ", ") key))
+        (cond
+          [(null? added) (printf "  · ~a is already set up\n" name)]
+          ;; chezstro-ui2.1
+          [(eq? key 'file) (printf "  ✓ ~a: wrote ~a\n" name (string-join added ", "))]
+          [else
+           (printf "  ✓ ~a: added ~a to ~a\n" name
+                   (string-join (map (lambda (a) (format "~s" (if (pair? a) (car a) a))) added) ", ") key)])
+        ;; chezstro-ui2.1
+        (when (string=? name "tailwind")
+          (printf "    link it in your layout's head: (Stylesheet (@ (src \"global.css\")))\n")
+          (printf "    it's processed with Node, as in Astro: npm install tailwindcss @tailwindcss/postcss\n"))
         (when (and (string=? name "sitemap")
                    (not (alist-ref (read-config-file root) 'site #f)))
           (printf "    note: set (site . \"https://your.domain\") in chezstro.config.ss, or no sitemap is written\n"))

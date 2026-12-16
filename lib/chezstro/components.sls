@@ -28,6 +28,7 @@
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
           (chezstro server-islands)   ; chezstro-pfu.4
           (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
+          (only (chezstro styles) expand-stylesheet)   ; chezstro-ui2.1
           (chezstro island-ssr))   ; chezstro-2tg.1
 
   ;; chezstro-pfu.7.1
@@ -306,6 +307,8 @@
               [proc (call-component (car node) proc node)]
               ;; chezstro-2tg.5: built in, unless the project defines its own
               [(eq? (car node) 'Font) (expand-font (attrs->props (sxml-attrs node)))]
+              ;; chezstro-ui2.1
+              [(eq? (car node) 'Stylesheet) (expand-stylesheet (attrs->props (sxml-attrs node)))]
               [else (expand-plain node)]))])]
       [(pair? node) (expand-children node)]
       [else node]))

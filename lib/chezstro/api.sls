@@ -32,6 +32,8 @@
     current-locale locale-url i18n-locales i18n-default-locale strip-locale
     ;; images (chezstro-7n4)
     image-url image-size
+    ;; processed stylesheets (chezstro-ui2.1)
+    stylesheet-url
     ;; syntax highlighting (chezstro-9yf)
     highlight-code code-block
     ;; rendering helpers
@@ -49,7 +51,8 @@
           (chezstro request)
           (chezstro session)  ; chezstro-pfu.3
           (chezstro actions)  ; chezstro-pfu.2
-          (chezstro env))  ; chezstro-pfu.5
+          (chezstro env)  ; chezstro-pfu.5
+          (only (chezstro styles) stylesheet-url))  ; chezstro-ui2.1
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

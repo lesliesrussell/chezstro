@@ -596,7 +596,8 @@
            [changed (append (filter (differs hn) old) (filter (differs ho) new))])
       ;; an island's stylesheet is added by its script, which a swap keeps
       (and (pair? changed)
-           (for-all (lambda (e) (and (string-suffix? ".css" (string-downcase (car e)))
+           (for-all (lambda (e) (and (let ([f (string-downcase (car e))])   ; chezstro-ui2.1: and Sass
+                                       (or (string-suffix? ".css" f) (string-suffix? ".scss" f) (string-suffix? ".sass" f)))
                                      (not (and islands-dir (string-prefix? islands-dir (car e))))))
                     changed))))
 

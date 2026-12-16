@@ -12,7 +12,8 @@
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
-        (only (chezstro fonts) parse-google-css))  ; chezstro-2tg.5
+        (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
+        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1519,6 +1520,94 @@
   (test "the adapters hydrate server HTML"
         (map (lambda (f) (contains? (cdr (assoc f framework-adapters)) "hasAttribute('ssr')")) '("react" "preact" "vue"))
         '(#t #t #t))
+  (putenv "CHEZSTRO_NODE" ""))
+
+;; chezstro-ui2.1
+(group "stylesheets"
+  ;; a fake node: answers /*node:<file name>*/, fails for bad.scss
+  (define css-node (path-join tmp "fake-css-node"))
+  (define css-node-ready
+    (begin
+      (write-file-string css-node
+        (string-append "#!/bin/sh\nwhile IFS= read -r line; do\n"
+                       "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
+                       "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"[^\"]*\\/\\([^\"/]*\\)\".*/\\1/')\n"
+                       "  case \"$f\" in bad.scss) printf '\\001chz {\"id\":%s,\"error\":\"Error: Undefined variable.\"}\\n' \"$id\";;\n"
+                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
+      (chmod css-node #o755)
+      (putenv "CHEZSTRO_NODE" css-node)
+      #t))
+  (define (site name files page)
+    (let ([root (make-project name (cons (cons "src/pages/index.ss" page) files))])
+      (build-site root)
+      root))
+  (define (index root) (read-file-string (path-join root "dist/index.html")))
+  (define (linked root name)
+    (let* ([html (index root)]
+           [i (string-contains html (string-append "/_assets/css/" name "."))]
+           [j (and i (string-contains html "\"" i))])
+      (and j (read-file-string (path-join root "dist" (substring html (+ i 1) j))))))
+  (test "plain CSS is linked under a hashed name, as written, with other attributes"
+        (let ([root (site "css-plain" '(("src/styles/g.css" . "a{color:red}"))
+                          "`(html (head (Stylesheet (@ (src \"g.css\") (media \"print\")))) (body))")])
+          (list (and (string-contains (index root) "<link rel=\"stylesheet\" href=\"/_assets/css/g.") (string-contains (index root) ".css\" media=\"print\">") #t)
+                (linked root "g")))
+        '(#t "a{color:red}"))
+  (test "Sass goes through Node"
+        (linked (site "css-sass" '(("src/styles/s.scss" . "$a: 1px; p{margin:$a}"))
+                      "`(html (head (Stylesheet (@ (src \"s.scss\")))) (body))")
+                "s")
+        "/*node:s.scss*/")
+  (test "which sheets need Node"
+        (let ([root (make-project "css-needs" '(("src/styles/a.css" . "")))])
+          (list (needs-node? root "a.css" "a{}")
+                (needs-node? root "a.css" "@import \"tailwindcss\";")
+                (needs-node? root "a.css" "@import 'tailwindcss' source(none);")
+                (needs-node? root "b.SCSS" "")
+                (begin (write-file-string (path-join root "postcss.config.mjs") "export default {}")
+                       (needs-node? root "a.css" "a{}"))))
+        '(#f #t #t #t #t))
+  (test "every sheet but partials is processed and listed for the server"
+        (let ([root (site "css-all" '(("src/styles/used.css" . "u{}") ("src/styles/sub/unused.css" . "x{}")
+                                      ("src/styles/_part.scss" . "p{}") ("src/styles/.hidden.css" . "h{}"))
+                          "`(html (head (Stylesheet (@ (src \"used.css\")))) (body))")])
+          (parameterize ([current-root root])
+            (list (stylesheet-sources)
+                  (map car (call-with-input-file (stylesheet-manifest-file) read))
+                  (length (directory-list (path-join root "dist/_assets/css"))))))
+        '(("sub/unused.css" "used.css") ("sub/unused.css" "used.css") 2))
+  (test "stylesheet-url gives the same URL"
+        (let ([root (site "css-url" '(("src/styles/g.css" . "a{}"))
+                          "`(html (head (link (@ (rel \"stylesheet\") (href ,(stylesheet-url \"g.css\"))))) (body (Stylesheet (@ (src \"/g.css\")))))")])
+          (let* ([html (index root)] [i (string-contains html "/_assets")])
+            (and i (string-contains html (substring html i (+ i 28)) (+ i 28)) #t)))
+        #t)
+  (test-error "a processing error names the sheet"
+              (site "css-bad" '(("src/styles/bad.scss" . "x")) "`(html (head (Stylesheet (@ (src \"bad.scss\")))) (body))")
+              "bad.scss failed to process")
+  (test-error "a missing sheet points at public/"
+              (site "css-public" '(("public/old.css" . "x{}")) "`(html (head (Stylesheet (@ (src \"old.css\")))) (body))")
+              "no src/styles/old.css (public/old.css is served as written")
+  (test-error "src stays inside src/styles"
+              (site "css-dots" '() "`(html (head (Stylesheet (@ (src \"../x.css\")))) (body))")
+              "must name a file in src/styles/")
+  (test-error "no node names the sheet"
+              (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" "/nonexistent/node"))
+                            (lambda () (site "css-nonode" '(("src/styles/s.scss" . "")) "`(html (head (Stylesheet (@ (src \"s.scss\")))) (body))"))
+                            (lambda () (putenv "CHEZSTRO_NODE" css-node)))
+              "src/styles/s.scss is processed (Sass, PostCSS or Tailwind) with Node.js")
+  (test "chezstro add tailwind writes the sheet once, or puts the import first"
+        (let ([root (make-project "css-add" '(("src/pages/index.ss" . "1")))])
+          (let*-values ([(d1 k1 a1) (add-integration root "tailwind")]
+                        [(d2 k2 a2) (add-integration root "tailwind")])
+            (let ([first (read-file-string (path-join root "src/styles/global.css"))])
+              (write-file-string (path-join root "src/styles/global.css") "b{}\n")
+              (let-values ([(d3 k3 a3) (add-integration root "tailwind")])
+                (list k1 a1 a2 first a3 (read-file-string (path-join root "src/styles/global.css")))))))
+        '(file ("src/styles/global.css") () "@import \"tailwindcss\";\n" ("src/styles/global.css") "@import \"tailwindcss\";\nb{}\n"))
+  (test "a Sass change is a CSS-only change"
+        (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
+        #t)
   (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-2tg.5

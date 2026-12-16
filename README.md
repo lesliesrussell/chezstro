@@ -114,6 +114,7 @@ understood, and it checks that the change took before writing.
 |---|---|
 | `sitemap` | `"sitemap"` to `integrations` (it needs `site` to be set) |
 | `react`, `preact`, `vue`, `svelte`, `solid` | the framework's packages to `import-map`, served from esm.sh, for [framework islands](#framework-islands) |
+| `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
 | `src/integrations/x.ss` | a local integration file to `integrations` |
 
 Import-map entries you have already pointed somewhere else are left alone.
@@ -129,6 +130,7 @@ src/components/        components (loaded before pages)
 src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
+src/styles/            stylesheets linked with Stylesheet (Sass, PostCSS, Tailwind)
 src/middleware.ss      (define (on-request next) ...): runs around every page
 src/actions.ss         (define-action 'name schema handler): server functions
 ```
@@ -149,6 +151,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `.astro` components | `(define-component (Card title [href "#"]) ...)` used as `(Card (@ (title "x")) children...)` |
 | `<slot />`, `<slot name="x" />` | `(slot)`, `(slot (@ (name "x")) fallback...)`; fill with `(@ (slot "x"))` on a child |
 | `<style>` in a component (scoped) | `(style "...")` in a component's template: scoped and moved into `<head>` |
+| `import '../styles/global.css'`, Tailwind (`astro add tailwind`), Sass, PostCSS | `(Stylesheet (@ (src "global.css")))` for `src/styles/global.css`, under a hashed name; `chezstro add tailwind`; `.scss`, `postcss.config.mjs` and Tailwind run through Node with the project's packages; see [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
 | `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
@@ -667,6 +670,22 @@ content written there, gets a `data-cs-<id>` attribute. Each selector gets
 `@container` and `@layer` blocks are scoped; `@keyframes` and `@font-face` are
 not. Pages only carry CSS for the components they render. Styles written
 directly in a page aren't touched.
+
+### Stylesheets and Tailwind
+
+```scheme
+(head (Stylesheet (@ (src "global.css"))))   ; src/styles/global.css
+```
+
+`Stylesheet` links a sheet from `src/styles/` under a content-hashed name in
+`_assets/css/`. Plain CSS is copied as written. A `.scss` or `.sass` file, a
+`postcss.config.mjs` in the project, or `@import "tailwindcss"` run the sheet
+through Node with the project's own packages (`sass`, `postcss`,
+`tailwindcss @tailwindcss/postcss`), as Astro does through Vite.
+`chezstro add tailwind` writes `src/styles/global.css` for Tailwind 4, which
+finds the classes in `.ss` files itself. Every sheet but `_partials` is
+processed in each build, so pages rendered per request link the same files
+without Node. In `dev`, a stylesheet edit updates styles without a reload.
 
 ### Images
 

@@ -195,7 +195,10 @@
                    ("svelte/internal/disclose-version" . "https://esm.sh/svelte@5/internal/disclose-version")))
       ("solid" "Solid islands"
        (import-map ("solid-js" . "https://esm.sh/solid-js@1")
-                   ("solid-js/web" . "https://esm.sh/solid-js@1/web")))))
+                   ("solid-js/web" . "https://esm.sh/solid-js@1/web")))
+      ;; chezstro-ui2.1: a stylesheet, not a config change
+      ("tailwind" "Tailwind CSS in src/styles/global.css (processed with Node)"
+       (file "src/styles/global.css" "@import \"tailwindcss\";\n"))))
 
   ;; chezstro-r4d.8: positions come from Chez's own reader (annotations), so
   ;; every lexical form (brackets, #; and nested #| |# comments, |sym|,
@@ -282,6 +285,14 @@
                      [else (error 'chezstro
                                   (format "don't know how to add ~s; try ~a, or a path like src/integrations/x.ss"
                                           name (string-join (map car known-additions) ", ")))])])
+      (if (eq? (car change) 'file)
+          ;; chezstro-ui2.1: write the file, or put the line first in one that lacks it
+          (let* ([f (path-join root (cadr change))] [line (caddr change)]
+                 [old (let ([t (and (file-exists? f) (read-file-string f))]) (and (string? t) t))])
+            (if (and old (string-contains old (string-trim line)))
+                (values (cadr known) 'file '())
+                (begin (write-file-string f (if old (string-append line old) line))
+                       (values (cadr known) 'file (list (cadr change))))))
       (let-values ([(new-text added) (config-add-items text (car change) (cdr change))])
         (unless (null? added)
           ;; make sure the edit still reads as one alist before writing
@@ -289,4 +300,4 @@
             (unless (and (list? (read p)) (eof-object? (read p)))
               (error 'chezstro "could not edit chezstro.config.ss safely; add it by hand")))
           (write-file-string config-file new-text))
-        (values (if known (cadr known) "integration file") (car change) added)))))
+        (values (if known (cadr known) "integration file") (car change) added))))))

@@ -5,7 +5,8 @@
 ;; renders it with the framework's own server renderer. The answer goes
 ;; into the page, and the browser hydrates it.
 (library (chezstro island-ssr)
-  (export render-framework-island reset-island-ssr! ssr-frameworks island-ssr-script)
+  (export render-framework-island reset-island-ssr! ssr-frameworks island-ssr-script
+          node-call)   ; chezstro-ui2.1
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro request) current-request))
 
@@ -16,7 +17,8 @@
 // one JSON answer per line on stdout. Started by chezstro; exits on EOF.
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
-import { statSync } from 'node:fs';
+import { statSync, readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 // stdout is the protocol: anything else written there (console.log, dir,
 // table, process.stdout.write from a component or a library) goes to stderr
@@ -27,7 +29,9 @@ const load = async (name) => {
   try { return await import(name); }
   catch (e) {
     if (e && e.code === 'ERR_MODULE_NOT_FOUND') {
-      const err = new Error(`can't find the package ${name}: install it in the project (npm install ${name.split('/')[0]})`);
+      // chezstro-ui2.1: a scoped package is two segments
+      const pkg = name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/');
+      const err = new Error(`can't find the package ${pkg}: install it in the project (npm install ${pkg})`);
       err.missing = true;
       throw err;
     }
@@ -53,6 +57,58 @@ const servers = {
   },
 };
 
+// chezstro-ui2.1
+// Stylesheets: Sass for .scss/.sass, then PostCSS with the project's
+// postcss.config, or with Tailwind's plugin when the sheet imports
+// tailwindcss and there's no config (as Astro sets it up).
+const configNames = ['postcss.config.mjs', 'postcss.config.js', 'postcss.config.cjs'];
+async function postcssPlugins(root, code) {
+  const name = configNames.find((n) => existsSync(join(root, n)));
+  if (name) {
+    const f = join(root, name);
+    let cfg = await import(pathToFileURL(f).href + '?v=' + statSync(f).mtimeMs);
+    cfg = cfg.default ?? cfg;
+    if (typeof cfg === 'function') cfg = await cfg({ env: process.env.NODE_ENV });
+    const ps = cfg.plugins || [];
+    if (Array.isArray(ps)) return ps.filter(Boolean);
+    const out = [];
+    for (const [pkg, opts] of Object.entries(ps)) {
+      if (opts === false) continue;
+      const m = await load(pkg);
+      const plugin = m.default ?? m;
+      out.push(opts === true || opts == null ? plugin() : plugin(opts));
+    }
+    return out;
+  }
+  if (/@import\\s+(url\\()?[\"']tailwindcss[\"'/]|@tailwind\\s/.test(code)) {
+    const m = await load('@tailwindcss/postcss');
+    return [(m.default ?? m)({ base: root })];
+  }
+  return null;
+}
+async function css({ file, root }) {
+  let code;
+  if (/\\.s[ac]ss$/i.test(file)) {
+    const sass = await load('sass');
+    code = sass.compile(file, { loadPaths: [join(root, 'node_modules')] }).css;
+  } else code = readFileSync(file, 'utf8');
+  const plugins = await postcssPlugins(root, code);
+  if (plugins) {
+    const m = await load('postcss');
+    const postcss = m.default ?? m;
+    code = (await postcss(plugins).process(code, { from: file, map: false })).css;
+  }
+  return { css: code };
+}
+async function island(req) {
+  const { file, framework, props } = req;
+  const render = servers[framework];
+  if (!render) throw new Error(`no server renderer for ${framework}`);
+  // a changed file is imported afresh
+  const mod = await import(pathToFileURL(file).href + '?v=' + statSync(file).mtimeMs);
+  if (typeof mod.default === 'undefined') throw new Error('the module has no default export');
+  return { html: await render(mod.default, props || {}) };
+}
 // a missing package by name; otherwise the message and the top of the stack
 function explain(e) {
   if (e && e.missing) return e.message;
@@ -73,13 +129,9 @@ for await (const line of rl) {
   try {
     const req = JSON.parse(line);
     id = req.id;
-    const { file, framework, props } = req;
-    const render = servers[framework];
-    if (!render) throw new Error(`no server renderer for ${framework}`);
-    // a changed file is imported afresh
-    const mod = await import(pathToFileURL(file).href + '?v=' + statSync(file).mtimeMs);
-    if (typeof mod.default === 'undefined') throw new Error('the module has no default export');
-    out = { html: await render(mod.default, props || {}) };
+    // chezstro-ui2.1
+    if (req.op === 'css') out = await css(req);
+    else out = await island(req);
   } catch (e) {
     out = { error: explain(e) };
   }
@@ -121,8 +173,10 @@ process.exit(0);
   (define (shell-quote s) (string-append "'" (string-replace-all s "'" "'\\''") "'"))
   (define (node-command) (let ([n (getenv "CHEZSTRO_NODE")]) (if (and n (not (string=? n ""))) n "node")))
 
-  (define (fail fmt . args)
-    (raise (condition (make-error) (make-who-condition 'island) (make-message-condition (apply format fmt args)))))
+  (define (fail fmt . args) (apply fail-as 'island fmt args))
+  ;; chezstro-ui2.1: errors name what asked for Node
+  (define (fail-as who fmt . args)
+    (raise (condition (make-error) (make-who-condition who) (make-message-condition (apply format fmt args)))))
 
   (define (stop!)
     (when state
@@ -162,11 +216,38 @@ process.exit(0);
     (let ([s (let ([s (guard (c [#t ""]) (read-file-string log))]) (if (string? s) s ""))])
       (string-trim (if (> (string-length s) 2000) (substring s (- (string-length s) 2000) (string-length s)) s))))
 
-  (define (node-died log)
+  (define (node-died log why)
     (let ([tail (log-tail log)])
       (stop!)
-      (fail "framework islands render on the server with Node.js, as in Astro, and it didn't answer~a\n  Install Node (or set CHEZSTRO_NODE to it), or give the island (client \"only\") to render it in the browser only."
-            (if (string=? tail "") "." (string-append ":\n  " (string-replace-all tail "\n" "\n  "))))))
+      (fail-as (car why) "~a, and it didn't answer~a\n  Install Node (or set CHEZSTRO_NODE to it)~a"
+            (cadr why)
+            (if (string=? tail "") "." (string-append ":\n  " (string-replace-all tail "\n" "\n  ")))
+            (cddr why))))
+
+  ;; chezstro-ui2.1
+  ;; One request to the Node process, which is started on first use. fields
+  ;; is the request's JSON members ("\"op\":\"css\",..."); who names the
+  ;; thing asked for in errors, and why is (who what-needs-node . remedy).
+  ;; -> the answer's alist, without a garbled or missing one
+  (define (node-call who why fields)
+    (with-mutex lock
+      (let ([root (current-root)])
+        (unless (and state (equal? (vector-ref state 0) (absolute root))) (stop!) (start! root))
+        (set! next-id (+ next-id 1))
+        (let* ([id next-id]
+               [to (vector-ref state 1)] [from (vector-ref state 2)] [log (vector-ref state 3)]
+               [r (guard (c [(i/o-error? c) (eof-object)])
+                    (put-string to (string-append "{\"id\":" (number->string id) "," fields "}\n"))
+                    (flush-output-port to)
+                    (read-answer from id))])
+          (when (eof-object? r) (node-died log why))
+          ;; an answer that makes no sense: this process can't be trusted
+          (unless r (stop!) (fail-as (car why) "~a: Node's answer was garbled; it's restarted for the next request" who))
+          r))))
+
+  (define island-why
+    '(island "framework islands render on the server with Node.js, as in Astro" .
+      ", or give the island (client \"only\") to render it in the browser only."))
 
   ;; -> HTML string
   (define (render-framework-island name framework file props-json)
@@ -178,19 +259,9 @@ process.exit(0);
     (let ([key (string-append framework "\x0;" file "\x0;" (format "~a" (file-mtime file)) "\x0;" props-json)])
       (with-mutex lock
         (or (hashtable-ref cache key #f)
-            (let ([root (current-root)])
-              (unless (and state (equal? (vector-ref state 0) (absolute root))) (stop!) (start! root))
-              (set! next-id (+ next-id 1))
-              (let* ([id next-id]
-                     [to (vector-ref state 1)] [from (vector-ref state 2)] [log (vector-ref state 3)]
-                     [r (guard (c [(i/o-error? c) (eof-object)])
-                          (put-string to (string-append "{\"id\":" (number->string id) ",\"file\":" (json->string file)
-                                                        ",\"framework\":" (json->string framework) ",\"props\":" props-json "}\n"))
-                          (flush-output-port to)
-                          (read-answer from id))])
-                (when (eof-object? r) (node-died log))
-                ;; an answer that makes no sense: this renderer can't be trusted
-                (unless r (stop!) (fail "island ~a: the renderer's answer was garbled; it's restarted for the next render" name))
+            (let ([r (node-call (string-append "island " name) island-why
+                                (string-append "\"file\":" (json->string file) ",\"framework\":" (json->string framework)
+                                               ",\"props\":" props-json))])
                 (let* ([html (assq 'html r)]
                        [err (assq 'error r)])
                   (cond
@@ -199,4 +270,4 @@ process.exit(0);
                      (cdr html)]
                     [err (fail "island ~a (~a) failed to render on the server:\n  ~a" name framework
                                (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
-                    [else (stop!) (fail "island ~a: the renderer's answer had no HTML; it's restarted for the next render" name)])))))))))
+                    [else (stop!) (fail "island ~a: the renderer's answer had no HTML; it's restarted for the next render" name)]))))))))
