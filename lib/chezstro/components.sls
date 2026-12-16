@@ -25,7 +25,8 @@
           component-names expand-sxml prop-ref with-component-scope
           component-registry)   ; chezstro-pfu.7.1
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
-          (chezstro server-islands))   ; chezstro-pfu.4
+          (chezstro server-islands)   ; chezstro-pfu.4
+          (only (chezstro fonts) expand-font))   ; chezstro-2tg.5
 
   ;; chezstro-pfu.7.1
   ;; The registry is per thread: a build fills one, its project keeps it,
@@ -272,9 +273,11 @@
          [(server-island) (expand-server-island node)]   ; chezstro-pfu.4
          [else
           (let ([proc (lookup-component (car node))])
-            (if proc
-                (call-component (car node) proc node)
-                (expand-plain node)))])]
+            (cond
+              [proc (call-component (car node) proc node)]
+              ;; chezstro-2tg.5: built in, unless the project defines its own
+              [(eq? (car node) 'Font) (expand-font (attrs->props (sxml-attrs node)))]
+              [else (expand-plain node)]))])]
       [(pair? node) (expand-children node)]
       [else node]))
 

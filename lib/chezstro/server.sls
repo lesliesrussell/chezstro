@@ -252,7 +252,7 @@
   (define cache-static? #f)
 
   (define (static-cache-control base path)
-    ;; chezstro-r4d.9: _assets/ holds only chezstro's hashed images (the build
+    ;; chezstro-r4d.9: _assets/ holds only chezstro's hashed images and fonts (the build
     ;; refuses a public/_assets/), so the whole directory is immutable
     (if (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
         "public, max-age=31536000, immutable"
