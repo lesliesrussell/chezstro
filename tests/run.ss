@@ -1494,6 +1494,21 @@
                                      ("src/pages/index.ss" . ,page)))])
       (build-site root)
       (read-file-string (path-join root "dist/index.html"))))
+  ;; chezstro-ui2.7
+  (test-error "a render past (node-timeout . n) is stopped"
+              (let ([root (make-project "ssr-slow" `(("src/islands/Slow.js" . "export default () => null;")
+                                                     ("chezstro.config.ss" . "((node-timeout . 0.5))")
+                                                     ("src/pages/index.ss" . "`(p (island (@ (component \"Slow\") (framework \"react\"))))")))]
+                    [slow (path-join tmp "slow-node")])
+                (write-file-string slow "#!/bin/sh\nwhile IFS= read -r line; do sleep 30; done\n")
+                (chmod slow #o755)
+                (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" slow))
+                              (lambda () (build-site root))
+                              (lambda () (putenv "CHEZSTRO_NODE" fake-node))))
+              "took longer than 0.5 seconds in Node, so it was stopped. If it needs longer, raise (node-timeout . 1.0)")
+  (test "after a timeout the next render starts a fresh Node"
+        (contains? (site "ssr-after-slow" "`(p (island (@ (component \"C\") (framework \"react\"))))") "<b>react:{}</b>")
+        #t)
   (test "a hydrated island carries the server HTML and the ssr attribute"
         (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
           (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))

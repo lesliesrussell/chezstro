@@ -38,6 +38,7 @@ order: 1
 | `highlight` | `#t` | `#f` turns [syntax highlighting](../syntax-highlighting/) off |
 | `code-theme` | `"ember"` | the highlighting theme: `ember`, `paper`, `auto` (follows the reader's light or dark setting) or `none` |
 | `import-map` | none | module URLs for [framework islands](../framework-islands/) |
+| `node-timeout` | `60` | seconds one Node render or asset build may take before it's stopped; `#f` for no limit |
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
 

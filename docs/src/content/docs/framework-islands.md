@@ -89,6 +89,10 @@ export default function Chart({ points }: { points: number[] }) {
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,
   `chezstro dev` uses `development`. What components log goes to
   `.chezstro-cache/ssr/node.log`.
+- **Time limit:** a render, or a stylesheet or script build, that takes longer
+  than `(node-timeout . 60)` seconds is stopped. The build fails (or the
+  request shows the error page) with a message naming it, and the next
+  request starts a fresh `node`. Set `(node-timeout . #f)` for no limit.
 - A component that throws fails the build (or shows the dev error page),
   naming the island.
 - Svelte and Solid compile components differently for the server, so for
