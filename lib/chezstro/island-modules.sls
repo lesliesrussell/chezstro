@@ -23,16 +23,15 @@
   (define lock (make-mutex))
   ;; island name -> compiled file, for this build
   (define done (make-hashtable string-hash string=?))
-  ;; a new build compiles afresh, so a deleted island's file goes too
+  ;; a new build compiles afresh; chezstro-ui2.5: the files stay (a standalone
+  ;; server opening its project uses them), and the end of a build removes
+  ;; those of deleted islands
   (define (reset-island-modules!)
     (with-mutex lock
       (hashtable-clear! done)
-      (hashtable-clear! ssr-done)   ; chezstro-ui2.5
-      (for-each
-        (lambda (c)
-          (when (file-directory? c)
-            (for-each (lambda (f) (guard (e [#t (void)]) (delete-file (path-join c f)))) (directory-list c))))
-        (list (cache-dir) (ssr-cache-dir)))))
+      (hashtable-clear! ssr-done)
+      (hashtable-clear! island-imports)))
+  (define island-imports (make-hashtable string-hash string=?))   ; chezstro-ui2.5: name -> packages
 
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'island) (make-message-condition (apply format fmt args)))))
@@ -84,6 +83,10 @@
            [out (assq 'js r)] [err (assq 'error r)])
       (cond
         [(and out (string? (cdr out)))
+         (let ([i (assq 'imports r)])   ; chezstro-ui2.5: the packages esbuild left out
+           (unless ssr?
+             (hashtable-set! island-imports name
+                             (filter string? (if (and i (vector? (cdr i))) (vector->list (cdr i)) (if (and i (list? (cdr i))) (cdr i) '()))))))
          (if ssr? (cons (cdr out) (let ([c (assq 'css r)]) (if (and c (string? (cdr c))) (cdr c) ""))) (cdr out))]
         [err (fail "island ~a failed to compile:\n  ~a" name (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
         [else (fail "island ~a: Node's answer had no JavaScript" name)])))
@@ -117,8 +120,8 @@
              (or (string-suffix? ".svelte" s)
                  (and (or (string-suffix? ".jsx" s) (string-suffix? ".tsx" s))
                       (let ([text (read-file-string src)])
-                        (and (string? text)
-                             (or (string-contains text "from 'solid-js") (string-contains text "from \"solid-js")))))))
+                        (and (string? text)   ; as Node asks: a quoted solid-js
+                             (or (string-contains text "'solid-js") (string-contains text "\"solid-js")))))))
            (let ([out (path-join (ssr-cache-dir) (string-append name ".js"))]
                  [css (path-join (ssr-cache-dir) (string-append name ".css"))])
              (with-mutex lock
@@ -171,40 +174,19 @@
 ;; chezstro-ui2.5
   ;; Every package a compiled island imports needs the import map: its name,
   ;; or a "pkg/" prefix entry for subpaths (svelte/internal/client).
-  (define (check-imports name js)
-    (when (string? js)
+  (define (check-imports name imports)
+    (when (pair? imports)
       (let* ([m (let ([m (config-ref 'import-map '())]) (if (list? m) m '()))]
              [keys (map (lambda (p) (let ([k (car p)]) (if (symbol? k) (symbol->string k) k))) (filter pair? m))]
              [mapped? (lambda (s) (exists (lambda (k) (or (string=? k s) (and (string-suffix? "/" k) (string-prefix? k s)))) keys))]
-             [missing (filter (lambda (s) (not (mapped? s))) (bare-imports js))])
+             [missing (filter (lambda (s) (not (or (mapped? s) (string-contains s ":")))) imports)])
         (when (pair? missing)
           (let* ([pkg (lambda (s) (let ([parts (string-split s #\/)])
                                     (if (and (string-prefix? "@" s) (pair? (cdr parts))) (string-append (car parts) "/" (cadr parts)) (car parts))))]
                  [s (car missing)])
-            (fail "island ~a imports ~a, which the import map doesn't have: add (~s . \"https://esm.sh/~a\")~a to import-map"
-                  name (string-join missing ", ") s s
-                  (if (string=? s (pkg s)) "" (format ", or (~s . \"https://esm.sh/~a/\") for every ~a/ import" (string-append (pkg s) "/") (pkg s) (pkg s)))))))))
-  ;; import "x" / from "x" / import("x") with a bare x, in esbuild's output
-  (define (bare-imports js)
-    (let ([n (string-length js)])
-      (let loop ([i 0] [acc '()])
-        (let ([q (let find ([k i]) (cond [(>= k n) #f] [(memv (string-ref js k) '(#\" #\')) k] [else (find (+ k 1))]))])
-          (if (not q)
-              (reverse acc)
-              (let* ([e (string-index-from js (string-ref js q) (+ q 1))]
-                     [s (and e (substring js (+ q 1) e))]
-                     [before (let back ([k (- q 1)]) (if (and (>= k 0) (memv (string-ref js k) '(#\space #\( #\newline))) (back (- k 1)) k))]
-                     [word (lambda (w) (and (>= (- before (string-length w)) -1)
-                                            (string=? (substring js (max 0 (+ (- before (string-length w)) 1)) (+ before 1)) w)))])
-                (loop (if e (+ e 1) n)
-                      (if (and s (> (string-length s) 0)
-                               (not (memv (string-ref s 0) '(#\. #\/)))
-                               (not (string-contains s ":"))
-                               (not (string-contains s " "))
-                               (or (word "from") (word "import"))
-                               (not (member s acc)))
-                          (cons s acc)
-                          acc))))))))
+            (fail "island ~a imports ~a, which the import map doesn't have: add (~s . \"https://esm.sh/~a@<version>~a\")~a to import-map, with the version in node_modules"
+                  name (string-join missing ", ") (pkg s) (pkg s) ""
+                  (if (string=? s (pkg s)) "" (format " and (~s . \"https://esm.sh/~a@<version>/\") for every ~a/ import" (string-append (pkg s) "/") (pkg s) (pkg s)))))))))
 
   ;; End of a build: every compiled island into out-dir/_islands/.
   (define (emit-island-modules! out-dir)
@@ -212,10 +194,22 @@
       (lambda (rel)
         ;; a declaration file (types.d.ts) is types only
         (when (and (compiled-island-ext? rel) (not (string-contains rel "/"))
-                   (not (string-suffix? ".d.ts" (string-downcase rel))))
+                   (not (string-suffix? ".d.ts" (string-downcase rel)))
+                   ;; chezstro-ui2.5: Svelte rune modules are helpers
+                   (not (exists (lambda (x) (string-suffix? x (string-downcase rel))) '(".svelte.ts" ".svelte.js"))))
           (let* ([name (path-root rel)] [f (island-module name)])
             (check-jsx-runtime name (read-file-string f))
-            (check-imports name (read-file-string f))   ; chezstro-ui2.5
+            (check-imports name (hashtable-ref island-imports name '()))   ; chezstro-ui2.5
+            (island-ssr-module name)   ; chezstro-ui2.5: for on-demand pages and a standalone server
             (copy-file f (path-join out-dir "_islands" (string-append name ".js"))))))
-      (directory-walk (islands-dir))))
+      (directory-walk (islands-dir)))
+    ;; chezstro-ui2.5: what deleted islands left
+    (with-mutex lock
+      (for-each
+        (lambda (c table)
+          (when (file-directory? c)
+            (for-each (lambda (f) (unless (hashtable-contains? table (path-root f))
+                                    (guard (e [#t (void)]) (delete-file (path-join c f)))))
+                      (directory-list c))))
+        (list (cache-dir) (ssr-cache-dir)) (list done ssr-done))))
   )

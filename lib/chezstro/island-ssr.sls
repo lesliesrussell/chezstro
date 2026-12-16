@@ -49,11 +49,15 @@ const servers = {
   // chezstro-ui2.5: from the server builds of .svelte and Solid islands
   async svelte(C, props, prefix) {
     const { render } = await load('svelte/server');
-    return render(C, { props, ...(prefix ? { idPrefix: prefix } : {}) }).body;
+    // its ids add their own -
+    return render(C, { props, ...(prefix ? { idPrefix: prefix.replace(/-$/, '') } : {}) }).body;
   },
   async solid(C, props, prefix) {
-    const { renderToString, createComponent } = await load('solid-js/web');
-    return renderToString(() => createComponent(C, props), prefix ? { renderId: prefix } : undefined);
+    const { renderToStringAsync, generateHydrationScript, createComponent } = await load('solid-js/web');
+    // resources resolve before it's sent; Solid's hydration script first,
+    // which the data its resources serialize needs (it does nothing twice)
+    const html = await renderToStringAsync(() => createComponent(C, props), prefix ? { renderId: prefix } : undefined);
+    return generateHydrationScript() + html;
   },
   async preact(C, props) {
     const { h } = await load('preact');
@@ -141,22 +145,42 @@ function ownJsx(root) {
 }
 // chezstro-ui2.5: .svelte files and Solid JSX need their own compilers,
 // once for the browser (hydratable) and once for the server
-const solidSource = (src) => /from\\s*['\"]solid-js(\\/[^'\"]*)?['\"]/.test(src);
-function frameworkPlugin(esbuild, ssr, css) {
+// (the Scheme side asks the same: a quoted 'solid-js or \"solid-js)
+const solidSource = (src) => /['\"]solid-js(\\/[^'\"]*)?['\"]/.test(src);
+// a Svelte error with its place
+const svelteError = (e, path, src) => ({ errors: [{ text: e.message.split('\\n')[0],
+  location: e.start ? { file: path, line: e.start.line, column: e.start.column, lineText: src.split('\\n')[e.start.line - 1] || '' } : { file: path } }] });
+function frameworkPlugin(esbuild, ssr, css, solidAll) {
   return { name: 'chezstro-frameworks', setup(b) {
     b.onLoad({ filter: /\\.svelte$/ }, async (a) => {
       const { compile } = await load('svelte/compiler');
-      const out = compile(readFileSync(a.path, 'utf8'), {
-        generate: ssr ? 'server' : 'client', filename: a.path,
-        // the server's CSS goes in the page's <head>; a browser-only island injects its own
-        css: ssr ? 'external' : 'injected',
-      });
+      const src = readFileSync(a.path, 'utf8');
+      let out;
+      try {
+        out = compile(src, {
+          generate: ssr ? 'server' : 'client', filename: a.path,
+          // the server's CSS goes in the page's <head>; a browser-only island injects its own
+          css: ssr ? 'external' : 'injected',
+          // classes from the CSS itself, so an edited style is new to the page
+          cssHash: ({ hash, css: text }) => 'svelte-' + hash(text),
+        });
+      } catch (e) { return svelteError(e, a.path, src); }
       if (ssr && out.css && out.css.code) css.push(out.css.code);
       return { contents: out.js.code, loader: 'js' };
     });
+    // runes in .svelte.js / .svelte.ts modules
+    b.onLoad({ filter: /\\.svelte\\.[jt]s$/ }, async (a) => {
+      const { compileModule } = await load('svelte/compiler');
+      let src = readFileSync(a.path, 'utf8');
+      if (a.path.endsWith('.ts')) src = (await esbuild.transform(src, { loader: 'ts', sourcefile: a.path })).code;
+      try {
+        return { contents: compileModule(src, { generate: ssr ? 'server' : 'client', filename: a.path }).js.code, loader: 'js' };
+      } catch (e) { return svelteError(e, a.path, src); }
+    });
     b.onLoad({ filter: /\\.[jt]sx$/ }, async (a) => {
       const src = readFileSync(a.path, 'utf8');
-      if (!solidSource(src)) return undefined;
+      // a Solid island's JSX is all Solid's, its children's without imports too
+      if (!solidAll && !solidSource(src)) return undefined;
       const babel = await load('@babel/core');
       const preset = await load('babel-preset-solid');
       // types out first, JSX kept for Solid's compiler
@@ -175,17 +199,21 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
   const css = [];
   const opts = {
     entryPoints: [file], bundle: true, write: false, format: 'esm', platform: ssr ? 'node' : 'browser',
-    absWorkingDir: root, logLevel: 'silent', minify: !!minify, charset: 'utf8',
+    // server builds unminified, so their errors point somewhere; the metafile
+    // lists the packages it imports
+    absWorkingDir: root, logLevel: 'silent', minify: !!minify && !ssr, charset: 'utf8', metafile: true,
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production') },
   };
   if (!bundlePackages) opts.packages = 'external';
-  if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css)];   // chezstro-ui2.5
+  if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css,
+    /\\.[jt]sx$/.test(file) && solidSource(readFileSync(file, 'utf8')))];   // chezstro-ui2.5
   const own = ownJsx(root);
   if (!own.jsx) opts.jsx = 'automatic';
   if (!own.jsxImportSource) opts.jsxImportSource = jsxImportSource || 'react';
   try {
     const r = await esbuild.build(opts);
-    return { js: r.outputFiles[0].text, css: css.join('\\n') };
+    const imports = [...new Set(Object.values(r.metafile.outputs).flatMap((o) => o.imports.filter((i) => i.external).map((i) => i.path)))];
+    return { js: r.outputFiles[0].text, css: css.join('\\n'), imports };
   } catch (e) {
     if (e && Array.isArray(e.errors) && e.errors.length) {
       throw { message: e.errors.slice(0, 5).map((x) => (x.location

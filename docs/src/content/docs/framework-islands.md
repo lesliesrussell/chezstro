@@ -92,6 +92,13 @@ export default function Chart({ points }: { points: number[] }) {
   versions should match `node_modules`: `chezstro add svelte` adds both
   entries, and a build names any import the map lacks. Prefixes reach
   Svelte's `$props.id()` and Solid's hydration keys as React's `useId`.
+  Solid renders with `renderToStringAsync`, so resources in `<Suspense>`
+  arrive in the HTML and hydrate without fetching again. A Solid island's
+  JSX children are Solid's even when they import nothing; `.svelte.js` and
+  `.svelte.ts` modules (runes) compile with Svelte too. Under a
+  [Content Security Policy](../content-security-policy/), a `(client
+  "only")` Svelte island loses its styles, which Svelte adds at run time:
+  render it on the server instead, whose styles are in the page.
 - **`.vue` files:** they need Vue's compiler. Build them into an ES module
   in `src/islands/` with Vue's tooling.
 
@@ -115,7 +122,8 @@ export default function Chart({ points }: { points: number[] }) {
   naming the island.
 - A precompiled `.js` Svelte or Solid island can't render on the server:
   give it `(client "only")`.
-- `(client "only")` islands don't need Node at all; their children show
+- `(client "only")` islands don't need Node to render (a `.svelte`, `.ts`
+  or `.tsx` one is still compiled in Node); their children show
   until the component mounts. A server-rendered island doesn't use its
   children: its HTML is the component's.
 - Renders run one at a time, so a component that waits on something slow
@@ -130,5 +138,5 @@ export default function Chart({ points }: { points: number[] }) {
 Pages with islands get the import map as the first element of `<head>`. The
 adapters are `/_chezstro/frameworks/{react,preact,vue,svelte,solid}.js`; for
 server-rendered islands they hydrate (`hydrateRoot`, Preact's `hydrate`,
-`createSSRApp`) instead of mounting. `props` arrive as the component's
+`createSSRApp`, Svelte's and Solid's `hydrate`) instead of mounting. `props` arrive as the component's
 props.

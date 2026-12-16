@@ -262,7 +262,8 @@ React's. `.vue` files need Vue's tooling: build them into an ES module in
   naming the island.
 - A precompiled `.js` Svelte or Solid island can't render on the server:
   give it `(client "only")`.
-- `(client "only")` islands don't need Node at all; their children show
+- `(client "only")` islands don't need Node to render (a `.svelte`, `.ts`
+  or `.tsx` one is still compiled in Node); their children show
   until the component mounts. A server-rendered island doesn't use its
   children: its HTML is the component's.
 - Renders run one at a time, so a component that waits on something slow
@@ -277,7 +278,7 @@ React's. `.vue` files need Vue's tooling: build them into an ES module in
 Pages with islands get the import map as the first element of `<head>`. The
 adapters are `/_chezstro/frameworks/{react,preact,vue,svelte,solid}.js`; for
 server-rendered islands they hydrate (`hydrateRoot`, Preact's `hydrate`,
-`createSSRApp`) instead of mounting. `props` arrive as the component's
+`createSSRApp`, Svelte's and Solid's `hydrate`) instead of mounting. `props` arrive as the component's
 props.
 
 ### Deploying

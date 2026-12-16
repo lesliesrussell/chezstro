@@ -449,7 +449,7 @@ export default (el, Component, props) => {
       ;; chezstro-ui2.5: Svelte and Solid hydrate what the server rendered
       ("svelte" . "import { mount, hydrate, unmount } from 'svelte';
 export default (el, Component, props) => {
-  const idPrefix = el.getAttribute('prefix') || undefined;
+  const idPrefix = (el.getAttribute('prefix') || '').replace(/-$/, '') || undefined;   // as on the server
   let c;
   if (el.hasAttribute('ssr')) c = hydrate(Component, { target: el, props, idPrefix });
   else { el.textContent = ''; c = mount(Component, { target: el, props, idPrefix }); }
@@ -461,10 +461,14 @@ import { render, hydrate } from 'solid-js/web';
 export default (el, Component, props) => {
   const renderId = el.getAttribute('prefix') || undefined;
   if (el.hasAttribute('ssr')) {
-    // what Solid's hydration script sets up, afresh for each island: one
-    // hydration marks it done, and the next would render instead
+    // Solid's hydration state (the server's script made it): a click marks
+    // it done, and the next island would render instead, so it's reopened;
+    // what's hydrated stays in completed, so its clicks aren't queued again
     const hy = (window._$HY ||= { r: {}, fe() {} });
-    Object.assign(hy, { events: [], completed: new WeakSet(), done: false });
+    hy.done = false;
+    hy.events ||= [];
+    hy.completed ||= new WeakSet();
+    hy.r ||= {};
     return hydrate(() => createComponent(Component, props), el, { renderId });
   }
   el.textContent = ''; return render(() => createComponent(Component, props), el, { renderId });

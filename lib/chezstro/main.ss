@@ -320,12 +320,16 @@ Options for dev, preview and serve:
           (printf "    note: set (site . \"https://your.domain\") in chezstro.config.ss, or no sitemap is written\n"))
         (when (and (pair? added) (assoc name '(("react") ("preact") ("vue") ("svelte") ("solid"))))
           (printf "    use it: (island (@ (component \"Name\") (framework ~s) (client \"visible\")))\n" name)
-          (printf "    with src/islands/Name.js default-exporting the component\n")
+          ;; chezstro-ui2.5: Svelte and Solid compile in Node too
+          (printf "    with src/islands/~a default-exporting the component\n"
+                  (cdr (assoc name '(("react" . "Name.jsx (or .js)") ("preact" . "Name.jsx (or .js)") ("vue" . "Name.js")
+                                     ("svelte" . "Name.svelte") ("solid" . "Name.jsx or .tsx, importing solid-js")))))
           ;; chezstro-2tg.1: the server render runs in Node with the project's packages
-          (let ([pkgs (assoc name '(("react" . "react react-dom") ("preact" . "preact preact-render-to-string") ("vue" . "vue")))])
-            (if pkgs
-                (printf "    it renders on the server, as in Astro: npm install ~a (Node.js needed)\n" (cdr pkgs))
-                (printf "    ~a renders in the browser only: give islands (client \"only\")\n" name))))))
+          (let ([pkgs (assoc name '(("react" . "react react-dom") ("preact" . "preact preact-render-to-string") ("vue" . "vue")
+                                    ("svelte" . "svelte esbuild") ("solid" . "solid-js babel-preset-solid @babel/core@7 esbuild")))])
+            (printf "    it renders on the server, as in Astro: npm install ~a (Node.js needed)\n" (cdr pkgs))
+            (when (member name '("svelte" "solid"))
+              (printf "    keep the import map's version (esm.sh/~a@N) the one in node_modules\n" (if (string=? name "solid") "solid-js" name)))))))
     names))
 
 (define (read-config-file root)

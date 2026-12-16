@@ -1869,7 +1869,7 @@
                        "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
                        ;; chezstro-ui2.5
-                       "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\"}\\n' \"$id\";;\n"
+                       "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\",\"imports\":[\"svelte/internal/client\"]}\\n' \"$id\";;\n"
                        "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
