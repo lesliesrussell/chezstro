@@ -26,13 +26,17 @@
   ;; and /*! notices */ are kept as written; a run of whitespace becomes
   ;; one space, or none beside { } ; , ! and after a colon; a ; before }
   ;; goes. A space before a colon stays (`a :hover` isn't `a:hover`), and
-  ;; so do spaces around + - * / > ~ (calc() needs them).
+  ;; so do spaces around + - * / > ~ (calc() needs them). An escape (\: or
+  ;; \31 and its space) is text, never structure. A comment isn't a space:
+  ;; it goes, unless the words beside it would run together.
   (define (minify-css css)
     (let ([n (string-length css)])
       (let-values ([(out get) (open-string-output-port)])
         (define last #f)      ; the last character written
         (define pending #f)   ; whitespace (or a comment) since then
         (define held-semi #f) ; a ; not yet written: dropped before }
+        (define gap #f)       ; a comment, with no whitespace, since last
+        (define (word-char? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\\)) (char>? c #\x7f)))
         (define (put c) (put-char out c) (set! last c))
         (define (emit c)
           (when held-semi
@@ -42,7 +46,10 @@
                      (not (memv last '(#\{ #\} #\; #\, #\: #\!)))
                      (not (memv c '(#\{ #\} #\; #\, #\!))))
             (put #\space))
+          (when (and gap (not pending) last (word-char? last) (word-char? c))
+            (put-string out "/**/"))
           (set! pending #f)
+          (set! gap #f)
           (if (char=? c #\;)
               (begin (set! held-semi #t) (set! last #\;))
               (put c)))
@@ -67,8 +74,20 @@
                    (let* ([e (string-contains css "*/" (+ i 2))] [end (if e (+ e 2) n)])
                      (if (and (< (+ i 2) n) (char=? (string-ref css (+ i 2)) #\!))
                          (copy i end)
-                         (set! pending #t))   ; a comment separates like a space
+                         (set! gap #t))
                      (loop end))]
+                  ;; an escape: \ and the next character, or up to 6 hex
+                  ;; digits and the one whitespace that ends them
+                  [(char=? c #\\)
+                   (let* ([hex? (lambda (k) (and (< k n) (memv (char-downcase (string-ref css k)) (string->list "0123456789abcdef"))))]
+                          [e (if (hex? (+ i 1))
+                                 (let h ([k (+ i 1)] [d 0])
+                                   (if (and (< d 6) (hex? k)) (h (+ k 1) (+ d 1))
+                                       (if (and (< k n) (char-whitespace? (string-ref css k))) (+ k 1) k)))
+                                 (min n (+ i 2)))])
+                     (copy i e)
+                     (set! last #\a)
+                     (loop e))]
                   [(memv c '(#\" #\'))
                    (let str ([k (+ i 1)])
                      (cond [(>= k n) (copy i n) (loop n)]

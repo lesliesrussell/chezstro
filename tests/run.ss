@@ -1762,8 +1762,21 @@
           "a{b:c}/*! keep */ @media (min-width:600px){a{x:\"  s ; } \"}}"
           "a{background:url( a.png ) no-repeat;content:'it\\'s'}"
           "a{x:y}b{}c{--v:1 2}"
-          "div p{}"
+          "div/**/p{}"
           "a{x:1;}"))
+  ;; chezstro-ui2.3
+  (test "escapes are text: quotes, ; } : , and hex escapes with their space"
+        (map minify-css
+             '(".b\\:c-\\[\\'\\'\\]::before { x: ''; } .t::after { content: 'a  b'; }"
+               ".a{font-family:x\\;}.b{color:red}"
+               ".x\\} .y, .w\\: .z, .e\\, .f {}"
+               ".u\\31  .v {}"
+               ".p/**/:hover, .q/* c */.r, a /* c */ b {}"))
+        '(".b\\:c-\\[\\'\\'\\]::before{x:''}.t::after{content:'a  b'}"
+          ".a{font-family:x\\;}.b{color:red}"
+          ".x\\} .y,.w\\: .z,.e\\, .f{}"
+          ".u\\31  .v{}"
+          ".p:hover,.q.r,a b{}"))
   (test "a build minifies scoped styles and stylesheets"
         (styled "min-on" #f)
         '(#t "a{color :blue}"))
