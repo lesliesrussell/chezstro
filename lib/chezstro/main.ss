@@ -312,7 +312,12 @@ Options for dev, preview and serve:
           (printf "    note: set (site . \"https://your.domain\") in chezstro.config.ss, or no sitemap is written\n"))
         (when (and (pair? added) (assoc name '(("react") ("preact") ("vue") ("svelte") ("solid"))))
           (printf "    use it: (island (@ (component \"Name\") (framework ~s) (client \"visible\")))\n" name)
-          (printf "    with src/islands/Name.js default-exporting the component\n"))))
+          (printf "    with src/islands/Name.js default-exporting the component\n")
+          ;; chezstro-2tg.1: the server render runs in Node with the project's packages
+          (let ([pkgs (assoc name '(("react" . "react react-dom") ("preact" . "preact preact-render-to-string") ("vue" . "vue")))])
+            (if pkgs
+                (printf "    it renders on the server, as in Astro: npm install ~a (Node.js needed)\n" (cdr pkgs))
+                (printf "    ~a renders in the browser only: give islands (client \"only\")\n" name))))))
     names))
 
 (define (read-config-file root)

@@ -11,7 +11,7 @@
         (chezstro env)  ; chezstro-pfu.5
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
-        (only (chezstro runtime) livereload-js)  ; chezstro-2tg.2
+        (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css))  ; chezstro-2tg.5
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -651,7 +651,7 @@
   (let ([root (make-project "fw"
                 '(("chezstro.config.ss" . "((import-map . ((\"react\" . \"https://esm.sh/react@19?x=</script>\") (vue . \"/v.js\"))))")
                   ("src/islands/C.js" . "export default () => null;")
-                  ("src/pages/index.ss" . "'(html (head (title \"t\")) (body (island (@ (component \"C\") (framework \"react\")))))")))])
+                  ("src/pages/index.ss" . "'(html (head (title \"t\")) (body (island (@ (component \"C\") (framework \"react\") (client \"only\")))))")))])
     (build-site root)
     (let ([html (read-file-string (path-join root "dist/index.html"))])
       (test "import map first in head, escaped"
@@ -1469,6 +1469,52 @@
   (test "the dev script swaps stylesheets on a CSS-only build"
         (list (contains? livereload-js "hotCss") (contains? livereload-js "location.reload()"))
         '(#t #t)))
+
+;; chezstro-2tg.1
+(group "framework ssr"
+  ;; a fake node: renders <b>framework:props</b>, fails for Boom, logs to stderr
+  (define fake-node (path-join tmp "fake-node"))
+  (define fake-ready
+    (begin
+      (write-file-string fake-node
+        (string-append "#!/bin/sh\necho started >&2\nwhile IFS= read -r line; do\n"
+                       "  case \"$line\" in *Boom*) printf '{\"error\":\"Error: kaboom\"}\\n';; *)\n"
+                       "  fw=$(printf '%s' \"$line\" | sed 's/.*\"framework\":\"\\([a-z]*\\)\".*/\\1/')\n"
+                       "  props=$(printf '%s' \"$line\" | sed 's/.*\"props\":\\(.*\\)}$/\\1/' | sed 's/\"/\\\\\"/g')\n"
+                       "  printf '{\"html\":\"<b>%s:%s</b>\"}\\n' \"$fw\" \"$props\";; esac\ndone\n"))
+      (chmod fake-node #o755)
+      (putenv "CHEZSTRO_NODE" fake-node)
+      #t))
+  (define (site name page)
+    (let ([root (make-project name `(("src/islands/C.js" . "export default () => null;")
+                                     ("src/islands/Boom.js" . "export default () => null;")
+                                     ("src/pages/index.ss" . ,page)))])
+      (build-site root)
+      (read-file-string (path-join root "dist/index.html"))))
+  (test "a hydrated island carries the server HTML and the ssr attribute"
+        (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
+          (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))
+        '(#t #t))
+  (test "no client: static HTML, no island, no runtime"
+        (let ([html (site "ssr-static" "`(html (head (title \"t\")) (body (island (@ (component \"C\") (framework \"react\")))))")])
+          (list (contains? html "<b>react:{}</b>") (contains? html "chez-island") (contains? html "islands.js")))
+        '(#t #f #f))
+  (test "client only: no server render"
+        (let ([html (site "ssr-only" "`(p (island (@ (component \"C\") (framework \"react\") (client \"only\"))))")])
+          (list (contains? html "<b>") (contains? html "ssr=")))
+        '(#f #f))
+  (test-error "a render error names the island" (site "ssr-boom" "`(p (island (@ (component \"Boom\") (framework \"preact\") (client \"load\"))))") "island Boom (preact) failed to render on the server")
+  (test-error "svelte and solid need client only" (site "ssr-svelte" "`(p (island (@ (component \"C\") (framework \"svelte\") (client \"load\"))))") "can't render on the server yet")
+  (test-error "a missing island file" (site "ssr-missing" "`(p (island (@ (component \"Nope\") (framework \"react\") (client \"load\"))))") "island Nope: no")
+  (test-error "no node"
+              (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" "/nonexistent/node"))
+                            (lambda () (site "ssr-nonode" "`(p (island (@ (component \"C\") (framework \"react\") (client \"load\"))))"))
+                            (lambda () (putenv "CHEZSTRO_NODE" fake-node)))
+              "render on the server with Node.js")
+  (test "the adapters hydrate server HTML"
+        (map (lambda (f) (contains? (cdr (assoc f framework-adapters)) "hasAttribute('ssr')")) '("react" "preact" "vue"))
+        '(#t #t #t))
+  (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-2tg.5
 (group "fonts"

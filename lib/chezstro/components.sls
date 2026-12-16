@@ -27,7 +27,8 @@
           component-fields note-component-fields!)   ; chezstro-2tg.7
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css)
           (chezstro server-islands)   ; chezstro-pfu.4
-          (only (chezstro fonts) expand-font))   ; chezstro-2tg.5
+          (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
+          (chezstro island-ssr))   ; chezstro-2tg.1
 
   ;; chezstro-pfu.7.1
   ;; The registry is per thread: a build fills one, its project keeps it,
@@ -236,6 +237,8 @@
            [name (let ([c (prop-ref props 'component)]) (if (symbol? c) (symbol->string c) c))]
            [_ (unless (string? name) (error 'island "island needs (component \"Name\")" node))]
            [client (let ([c (prop-ref props 'client "load")]) (if (symbol? c) (symbol->string c) c))]
+           ;; chezstro-2tg.1: a framework component with no client is static, as in Astro
+           [static? (and (prop-ref props 'framework) (not (assq 'client (sxml-attrs node))))]
            [island-props (prop-ref props 'props '())]
            [media (prop-ref props 'media)]
            [framework (let ([f (prop-ref props 'framework)]) (if (symbol? f) (symbol->string f) f))]   ; chezstro-apz
@@ -246,20 +249,30 @@
       ;; chezstro-apz
       (when (and framework (not (member framework '("react" "preact" "vue" "svelte" "solid"))))
         (error 'island "framework must be react, preact, vue, svelte or solid" framework))
+      ;; chezstro-2tg.1: framework components render on the server (Node);
+      ;; with no client they stay HTML, with client "only" browser-only
+      (let ([server-html (and framework (not (string=? client "only"))
+                              (render-framework-island name framework (src-path "islands" (string-append name ".js"))
+                                                       (if (null? island-props) "{}" (json->string island-props))))])
+      (if static?
+          `(*raw* ,server-html)
+      (begin
       (note-island! name)
       `(chez-island (@ (component ,name)
                        (client ,client)
                        ,@(if media `((media ,media)) '())
                        ,@(if framework `((framework ,framework)) '())
+                       ,@(if server-html '((ssr "")) '())   ; chezstro-2tg.1: hydrate, don't mount
                        (props ,(if (null? island-props) "{}" (json->string island-props)))
                        ;; chezstro-xm6: transition-name / transition-persist on islands
                        ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))
                                                    (sxml-attrs node))))
          ,@(cond
+             [server-html `((*raw* ,server-html))]   ; chezstro-2tg.1
              [(string=? client "only") '()]
              [(pair? (sxml-children node)) (expand-children (sxml-children node))]
              [ssr (list (call-component name ssr `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) island-props)))))]
-             [else '()]))))
+             [else '()])))))))
 
 ;; chezstro-pfu.4
   ;; (server-island (@ (component "Name") (props alist)) fallback ...)

@@ -271,15 +271,25 @@ history.replaceState({ ...(history.state || {}), chz: true, scroll: scrollY }, '
   ;; Client-side mounting for framework islands. Package names resolve via
   ;; the page's import map ((import-map . (("react" . "https://...")))).
   (define framework-adapters
+    ;; chezstro-2tg.1: an island rendered on the server (ssr attribute) hydrates
     '(("react" . "import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-export default (el, Component, props) => { el.textContent = ''; createRoot(el).render(createElement(Component, props)); };
+import { createRoot, hydrateRoot } from 'react-dom/client';
+export default (el, Component, props) => {
+  if (el.hasAttribute('ssr')) return void hydrateRoot(el, createElement(Component, props));
+  el.textContent = ''; createRoot(el).render(createElement(Component, props));
+};
 ")
-      ("preact" . "import { h, render } from 'preact';
-export default (el, Component, props) => { el.textContent = ''; render(h(Component, props), el); };
+      ("preact" . "import { h, render, hydrate } from 'preact';
+export default (el, Component, props) => {
+  if (el.hasAttribute('ssr')) return void hydrate(h(Component, props), el);
+  el.textContent = ''; render(h(Component, props), el);
+};
 ")
-      ("vue" . "import { createApp } from 'vue';
-export default (el, Component, props) => { el.textContent = ''; createApp(Component, props).mount(el); };
+      ("vue" . "import { createApp, createSSRApp } from 'vue';
+export default (el, Component, props) => {
+  if (el.hasAttribute('ssr')) return void createSSRApp(Component, props).mount(el);
+  el.textContent = ''; createApp(Component, props).mount(el);
+};
 ")
       ("svelte" . "import { mount } from 'svelte';
 export default (el, Component, props) => { el.textContent = ''; mount(Component, { target: el, props }); };

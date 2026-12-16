@@ -33,6 +33,7 @@
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
           (chezstro context) (chezstro components) (chezstro content)
+          (only (chezstro island-ssr) reset-island-ssr!)   ; chezstro-2tg.1
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro deploy)  ; chezstro-r4d.5
           (chezstro i18n) (chezstro integrations)
@@ -1146,6 +1147,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (validate-i18n!)  ; chezstro-dx4
              (reset-components!)
              (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
+             (reset-island-ssr!)   ; chezstro-2tg.1
              (reset-fonts!)   ; chezstro-2tg.5
              ;; chezstro-7n4
              (reset-images!)
