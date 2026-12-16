@@ -20,10 +20,18 @@
     (with-mutex load-lock
       (unless loaded
         (set! loaded
-          (if (and (exists (lambda (name) (guard (c [#t #f]) (load-shared-object name) #t))
-                           (append (let ([e (getenv "CHEZSTRO_LIBSODIUM")]) (if (and e (> (string-length e) 0)) (list e) '()))
-                                   '("libsodium.dylib" "/opt/homebrew/lib/libsodium.dylib" "/usr/local/lib/libsodium.dylib"
-                                     "libsodium.so.26" "libsodium.so.23" "libsodium.so" "libsodium.dll")))
+          (if (and (let ([e (getenv "CHEZSTRO_LIBSODIUM")])
+                     (if (and e (> (string-length e) 0))
+                         ;; named: that file or nothing
+                         (or (guard (c [#t #f]) (load-shared-object e) #t)
+                             (error 'sodium (format "CHEZSTRO_LIBSODIUM names ~a, which can't be loaded" e)))
+                         ;; full paths before bare names, which macOS also
+                         ;; looks for in the current directory
+                         (exists (lambda (name) (guard (c [#t #f]) (load-shared-object name) #t))
+                                 '("/opt/homebrew/lib/libsodium.dylib" "/usr/local/lib/libsodium.dylib"
+                                   "/usr/lib/x86_64-linux-gnu/libsodium.so.23" "/usr/lib/aarch64-linux-gnu/libsodium.so.23"
+                                   "/usr/lib/libsodium.so.23" "/usr/lib/libsodium.so.26" "/usr/lib64/libsodium.so.23"
+                                   "libsodium.so.26" "libsodium.so.23" "libsodium.so" "libsodium.dylib" "libsodium.dll"))))
                    ;; 0: initialised now, 1: already; -1: failed
                    (>= ((foreign-procedure "sodium_init" () int)) 0))
               'yes
@@ -47,12 +55,29 @@
     (unless (and (bytevector? key) (= (bytevector-length key) aead-key-bytes))
       (error 'sodium "the key must be 32 bytes")))
 
+  ;; The nonce is a keyed BLAKE2b hash of ad and plaintext (a synthetic
+  ;; nonce): the same input always gives the same token, so builds are
+  ;; repeatable, and different inputs never share a nonce.
+  (define (synthetic-nonce key plain ad)
+    (let* ([tag (string->utf8 "chezstro-nonce-v1")]
+           [in (make-bytevector (+ (bytevector-length tag) 8 (bytevector-length ad) (bytevector-length plain)))]
+           [out (make-bytevector nonce-bytes 0)])
+      (bytevector-copy! tag 0 in 0 (bytevector-length tag))
+      ;; ad's length first, so (ad, plain) pairs can't run together
+      (bytevector-u64-set! in (bytevector-length tag) (bytevector-length ad) (endianness big))
+      (bytevector-copy! ad 0 in (+ (bytevector-length tag) 8) (bytevector-length ad))
+      (bytevector-copy! plain 0 in (+ (bytevector-length tag) 8 (bytevector-length ad)) (bytevector-length plain))
+      (unless (= 0 ((foreign-procedure "crypto_generichash" (u8* size_t u8* unsigned-long-long u8* size_t) int)
+                    out nonce-bytes in (bytevector-length in) key (bytevector-length key)))
+        (error 'sodium "hashing failed"))
+      out))
+
   ;; -> nonce followed by ciphertext and tag. ad is authenticated, not
   ;; encrypted: a token made for one ad doesn't open with another.
   (define (aead-encrypt key plain ad)
     (need)
     (check-key key)
-    (let* ([nonce (random-bytes nonce-bytes)]
+    (let* ([nonce (synthetic-nonce key plain ad)]
            [out (make-bytevector (+ (bytevector-length plain) tag-bytes) 0)]
            [rc ((foreign-procedure "crypto_aead_xchacha20poly1305_ietf_encrypt"
                   (u8* uptr u8* unsigned-long-long u8* unsigned-long-long uptr u8* u8*) int)

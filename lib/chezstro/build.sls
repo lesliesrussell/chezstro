@@ -875,9 +875,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                 (let ([is (config-ref 'integrations '())]) (if (list? is) is '())))
 ;; chezstro-pfu.4: pages were encrypted with this key; the server needs it
       (let ([key (islands-key-file root)])
-        (when (file-exists? key)
-          (copy-file key (islands-key-file (path-join bundle "project")))
-          (chmod (islands-key-file (path-join bundle "project")) #o600)))
+        (when (and (file-exists? key) (not (islands-env-key root)))   ; an env key is the server's to set
+          (write-private-file (islands-key-file (path-join bundle "project")) (read-file-string key))))
       (write-file-string (path-join bundle "entry.ss") server-entry-script)
       (write-file-string (path-join bundle "run") server-run-script)
       (chmod (path-join bundle "run") #o755)))
@@ -930,7 +929,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (unless (file-directory? pages-dir) (fail "no src/pages directory in ~a" root))
              (validate-i18n!)  ; chezstro-dx4
              (reset-components!)
-             (reset-content!)
+             (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
              ;; chezstro-7n4
              (reset-images!)
              (register-image-components!)
@@ -1136,7 +1135,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
                            (directory-walk islands-dir))
                  ;; chezstro-px0: on-demand pages may use either runtime
-                 (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project)))
+                 (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project))
+                           (server-islands-used))   ; chezstro-pfu.4: islands inside server islands
                    (write-file-string (path-join out-dir "_chezstro" "islands.js") islands-runtime-js)
                    ;; chezstro-apz
                    (for-each (lambda (a) (write-file-string (path-join out-dir "_chezstro" "frameworks" (string-append (car a) ".js")) (cdr a)))

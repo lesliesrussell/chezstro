@@ -113,7 +113,7 @@ Options for dev, preview and serve:
             (plural (length (build-result-pages r)) "page") (build-result-out-dir r) (build-result-millis r))
     ;; chezstro-r4d.8
     (when (file-directory? (path-join (build-result-out-dir r) "_server"))
-      (printf "  ✓ standalone server in ~a: run sh ~a\n    (it holds your sources: deploy it as a server, not to a static file host)\n"
+      (printf "  ✓ standalone server in ~a: run sh ~a\n    (it holds your sources and any server islands key: deploy it as a server, not to a static file host)\n"
               (path-join (build-result-out-dir r) "_server") (path-join (build-result-out-dir r) "_server" "run")))))
 
 ;; chezstro-s5o

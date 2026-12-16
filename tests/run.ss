@@ -1439,6 +1439,24 @@
             (filter (lambda (h) (string-ci=? (car h) "cache-control"))
                     (response-headers (render-server-island p "C" (make-request "GET" path raw '() (make-bytevector 0)))))))
         '(("Cache-Control" . "public, max-age=60")))
+  (test "the same props give the same token; islands.js is written"
+        (let ([root (si-site "si-same" island-page)])
+          (build-site root)
+          (let ([a (island-src root)])
+            (build-site root)
+            (list (string=? a (island-src root))
+                  (file-exists? (path-join root "dist" "_chezstro" "islands.js")))))
+        '(#t #t))
+  (test "CHEZSTRO_ISLANDS_KEY from .env"
+        (let ([root (make-project "si-dotenv" `(("chezstro.config.ss" . "()") ("src/components/Greeting.ss" . ,greeting)
+                                                ("src/pages/index.ss" . ,island-page)
+                                                (".env" . ,(string-append "CHEZSTRO_ISLANDS_KEY=" (base64url-encode (make-bytevector 32 9)) "\n"))))])
+          (build-site root)
+          (list (file-exists? (islands-key-file root)) (car (fetch-island root (island-src root)))))
+        '(#f 200))
+  (test-error "a component defined in the page"
+        (build-site (si-site "si-local" "(define-component (Local) `(p \"l\"))\n`(server-island (@ (component \"Local\")))"))
+        "Local is defined in the page")
   (test-error "an unknown component" (build-site (si-site "si-unknown" "`(server-island (@ (component \"Nope\")))"))
         "no component Nope")
   (test-error "props that aren't data"

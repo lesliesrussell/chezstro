@@ -46,8 +46,12 @@
   ;; Run thunk; components it registers are discarded afterwards (so a page's
   ;; own define-component does not leak into later pages).
   (define (with-component-scope thunk)
-    (parameterize ([component-registry (hashtable-copy (component-registry) #t)])
+    (parameterize ([project-registry (or (project-registry) (component-registry))]   ; chezstro-pfu.4
+                   [component-registry (hashtable-copy (component-registry) #t)])
       (thunk)))
+  ;; chezstro-pfu.4: the registry outside any page's scope, which is what a
+  ;; server island's request sees
+  (define project-registry (make-thread-parameter #f))
 
   (define prop-ref
     (case-lambda
@@ -251,6 +255,8 @@
         (error 'server-island "server-island needs (component \"Name\"): letters, digits, - and _" node))
       (unless (lookup-component (string->symbol name))
         (error 'server-island (format "no component ~a: a server island renders a component from src/components/" name)))
+      (unless (hashtable-ref (or (project-registry) (component-registry)) (string->symbol name) #f)
+        (error 'server-island (format "~a is defined in the page; a server island's component must be in src/components/, where its request can find it" name)))
       (unless (and (list? island-props) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) island-props))
         (error 'server-island (format "~a: props must be an alist like ((user . \"ada\"))" name)))
       (server-island-placeholder name island-props (expand-children (sxml-children node)))))
