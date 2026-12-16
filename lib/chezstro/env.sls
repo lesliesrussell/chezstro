@@ -150,7 +150,7 @@
                            (skip-blank (+ i 6)) i)]
                     [eq (let find ([j i]) (cond [(or (not (peek j)) (char=? (peek j) #\newline)) #f]
                                                 [(char=? (peek j) #\=) j] [else (find (+ j 1))]))])
-               (if (not eq)
+               (if (or (not eq) (string=? (string-trim (substring text i eq)) ""))
                    (loop (line-end i) acc)
                    (let ([key (string-trim (substring text i eq))]
                          [v (skip-blank (+ eq 1))])
@@ -160,7 +160,7 @@
                        [(#\")
                         (let q ([j (+ v 1)] [out '()])
                           (cond
-                            [(not (peek j)) (add (list->string (reverse out)) j)]
+                            [(not (peek j)) (env-fail ".env: ~a's double quote is never closed" key)]
                             [(char=? (peek j) #\") (add (list->string (reverse out)) (line-end (+ j 1)))]
                             [(and (char=? (peek j) #\\) (peek (+ j 1)))
                              (q (+ j 2) (cons (case (peek (+ j 1)) [(#\n) #\newline] [(#\r) #\return] [(#\t) #\tab] [else (peek (+ j 1))]) out))]
@@ -168,7 +168,7 @@
                             [else (q (+ j 1) (cons (peek j) out))]))]
                        [(#\')
                         (let q ([j (+ v 1)])
-                          (cond [(not (peek j)) (add (substring text (+ v 1) j) j)]
+                          (cond [(not (peek j)) (env-fail ".env: ~a's single quote is never closed" key)]
                                 [(char=? (peek j) #\') (add (substring text (+ v 1) j) (line-end (+ j 1)))]
                                 [else (q (+ j 1))]))]
                        [else

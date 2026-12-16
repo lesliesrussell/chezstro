@@ -44,10 +44,11 @@ API_KEY="sk-live-..."
 
 An empty value counts as unset. Lines are `NAME=value` (`export NAME=value`
 works too) and a later line wins. `#` starts a comment, also after a value.
-`"Double quotes"` allow `\n`, `\t` and `\"` escapes and may span lines,
-for keys; `'single quotes'` keep the text as it is. If a variable is
-missing or has the wrong type, `build`, `dev`, `preview` and `serve` all
-stop with a list of the problems. New projects
+`"Double quotes"` allow `\n`, `\t` and `\"` escapes and may span several
+lines (for PEM keys, say); `'single quotes'` keep the text as it is. If a
+variable is missing or has the wrong type, `build`, `preview` and `serve`
+stop with a list of the problems, and `dev` shows the list as its error
+page until you fix it. New projects
 list `.env` in `.gitignore`; keep it out of version control. The
 [standalone server](../deploying/) doesn't copy `.env` either: give the
 server its variables in its environment.

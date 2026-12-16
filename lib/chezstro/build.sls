@@ -462,10 +462,10 @@ export const actions = new Proxy({}, {
       "mp4" "webm" "mov" "mp3" "wav" "ogg" "flac" "pdf" "zip" "gz" "br" "zst" "wasm"))
 
   (define (secret-forms v)
-    (let ([html (fold-left (lambda (s r) (string-replace-all s (car r) (cdr r))) v
-                           '(("&" . "&amp;") ("<" . "&lt;") (">" . "&gt;") ("\"" . "&quot;") ("'" . "&#39;")))]
+    ;; the forms chezstro's own serializer writes: text and attribute values
+    (let ([html (html-escape v)] [attr (attr-escape v)]
           [json (let ([j (json->string v)]) (substring j 1 (- (string-length j) 1)))])
-      (fold-left (lambda (acc f) (if (member f acc) acc (cons f acc))) '() (list v html json (url-encode v)))))
+      (fold-left (lambda (acc f) (if (member f acc) acc (cons f acc))) '() (list v html attr json (url-encode v)))))
 
   ;; substring search without allocating (built sites can be large)
   (define (has-substring? text needle)

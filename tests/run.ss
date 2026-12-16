@@ -1419,6 +1419,12 @@
                                                ("src/pages/index.ss" . "`(a (@ (href ,(env-get 'CZ_KEY))) \"x\")")
                                                ("src/pages/data.CSV.ss" . "(env-get 'CZ_KEY)"))))
         "CZ_KEY in data.CSV, CZ_KEY in index.html")
+  (test-error "leaks escaped the way pages escape them"
+        (build-site (make-project "env-leak3" `(("chezstro.config.ss" . "((env . ((CZ_KEY string))))")
+                                               (".env" . "CZ_KEY=\"p&ss'word123\"\n")
+                                               ("src/pages/index.ss" . "`(p (@ (title ,(env-get 'CZ_KEY))) ,(env-get 'CZ_KEY))"))))
+        "CZ_KEY in index.html")
+  (test-error ".env: an unclosed quote is an error" (parse-dotenv "A=\"oops\nB=2\n") "A's double quote is never closed")
   (test "a missing variable stops a server from opening the project"
         (guard (c [#t (env-error? c)])
           (open-project (env-site "env-open" '((CZ_REQ string)) "" "\"x\"") #f)
