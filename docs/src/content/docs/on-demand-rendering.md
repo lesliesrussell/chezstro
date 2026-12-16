@@ -37,6 +37,58 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 | `(request-cookie "session")` | return `(redirect "/login")` or `(redirect url 301)` |
 | `(request-form "name")` (urlencoded), `(request-body)` | return `(response body status headers)` for full control |
 | `(on-demand?)` | `(url-encode s)` |
+| | return `(stream-response (lambda (send) ...))` to [stream](#streaming) |
+
+## Streaming
+
+A page or endpoint rendered on demand can send its body in pieces, as they
+are ready, instead of all at once:
+
+```scheme title="src/pages/report.txt.ss"
+(define prerender #f)
+(stream-response
+  (lambda (send)
+    (send "Report\n")
+    (for-each (lambda (row) (send (format "~a\n" row)))
+              (slow-rows)))           ; each line goes out as soon as it's made
+  200 '(("Content-Type" . "text/plain")))
+```
+
+`send` takes a string, a bytevector or an SXML element, and each call goes
+to the browser at once. That suits slow data, large exports and
+server-sent events.
+
+- **Context.** The producer runs after the page and the middleware have
+  returned, but with the same request, locals, config and session (to read)
+  around it. SXML is expanded like a page, with the project's components
+  (from `src/components/` and layouts; not ones the page file defines
+  itself); their scoped styles come inline, since the `<head>` may be gone
+  already. A `send` called from another thread runs without this context:
+  send strings from there.
+- **What's sealed.** The headers went out before the producer runs, so set
+  the status, headers and cookies before returning the response:
+  `set-header!`, `set-cookie!` and changing the session are errors inside it.
+- **Whole pages.** A streamed page is sent exactly as written: start with
+  `"<!doctype html>"` and your own `<head>`. chezstro adds nothing to it (no
+  island or live-reload scripts, no integration `transform-html` hooks).
+- **`send` belongs to its stream.** Once the producer returns (or fails, or
+  the client leaves), `send` raises "the stream has ended" instead of
+  writing. Other threads may call it while the stream is open, one chunk at
+  a time: a list of subscribers' `send`s works for server-sent events.
+- **Limits.** At most 32 streams are open at once; more get a `503` with
+  `Retry-After`, so long streams can't take every connection. The limit
+  counts every open stream, short ones too. A producer
+  that waits for events only notices a client that left when it next sends:
+  send a comment line (`": ping\n\n"`) every 15 s or so.
+- Middleware sees the response but not its contents (`response-body` is a
+  stream). Streams aren't gzipped, and `X-Accel-Buffering: no` asks proxies
+  such as nginx not to hold the pieces back.
+- If the producer fails, the server logs the error and cuts the response
+  short, so the browser can tell it's incomplete.
+- Clients speaking HTTP/1.0 get the same bytes, with the connection closed
+  at the end.
+- A prerendered page can't stream: the build stops and asks for
+  `(define prerender #f)`.
 
 `chezstro build` writes the prerendered pages and lists the on-demand routes
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders

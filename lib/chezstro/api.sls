@@ -17,6 +17,7 @@
     ;; on-demand rendering (chezstro-px0)
     request-method request-path request-url request-query request-header request-cookie
     request-form request-body set-status! set-header! set-cookie! response redirect on-demand? url-encode
+    stream-response   ; chezstro-2tg.8
     ;; middleware (chezstro-pfu.1)
     sequence local-ref local-set! locals response? response-status response-body response-headers response-with-header
     ;; actions (chezstro-pfu.2)

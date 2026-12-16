@@ -1438,6 +1438,88 @@
   (test-error "a missing local file"
         (build-site (font-site "fonts-missing" "((name . \"B\") (css-variable . \"--b\") (provider . local) (src ((path . \"nope.woff2\"))))" "`(Font (@ (css-variable \"--b\")))"))
         "no file nope.woff2"))
+;; chezstro-2tg.8
+(group "streaming"
+  (define c-socketpair (foreign-procedure "socketpair" (int int int u8*) int))
+  (define c-read (foreign-procedure "read" (int u8* size_t) ssize_t))
+  (define c-close (foreign-procedure "close" (int) int))
+  ;; what send-stream writes, as text
+  (define (wire proc http11 . head)
+    (let ([fds (make-bytevector 8 0)])
+      (c-socketpair 1 1 0 fds)
+      (let ([a (bytevector-s32-native-ref fds 0)] [b (bytevector-s32-native-ref fds 4)])
+        (parameterize ([client-http11? http11])
+          (send-stream b 200 "text/plain" proc (pair? head) '("X-A: 1") "/t"))
+        (c-close b)
+        (let loop ([acc '()])
+          (let* ([buf (make-bytevector 4096)] [n (c-read a buf 4096)])
+            (if (<= n 0)
+                (begin (c-close a) (utf8->string (apply bytevector-append* (reverse acc))))
+                (loop (cons (let ([c (make-bytevector n)]) (bytevector-copy! buf 0 c 0 n) c) acc))))))))
+  (define (bytevector-append* . bvs)
+    (let ([out (make-bytevector (apply + (map bytevector-length bvs)))])
+      (let loop ([bvs bvs] [i 0]) (unless (null? bvs) (bytevector-copy! (car bvs) 0 out i (bytevector-length (car bvs))) (loop (cdr bvs) (+ i (bytevector-length (car bvs))))))
+      out))
+  (define (body-of text) (substring text (+ 4 (string-contains text "\r\n\r\n")) (string-length text)))
+  (define kept #f)
+  ;; the producer of an on-demand stream, run with a collecting send
+  (define (run-stream files)
+    (let* ([root (make-project (car files) (cdr files))]
+           [p (build-result-project (build-site root))]
+           [res (render-on-demand p (car (project-on-demand p)) '() (make-request "GET" "/" "/?q=hi" '() (make-bytevector 0)))]
+           [out '()])
+      (guard (c [#t (list 'error (condition-message c))])
+        ((stream-body-proc (response-body res)) (lambda (x) (set! out (cons (if (bytevector? x) (utf8->string x) x) out))))
+        (apply string-append (reverse out)))))
+
+  (test "chunks, SXML and empty sends"
+        (let ([w (wire (lambda (send) (send "hello") (send "") (send (string->utf8 "é"))) #t)])
+          (list (contains? w "Transfer-Encoding: chunked") (contains? w "X-A: 1") (contains? w "Content-Length")
+                (body-of w)))
+        '(#t #t #f "5\r\nhello\r\n2\r\né\r\n0\r\n\r\n"))
+  (test "a send kept after the stream ended is dead"
+        (begin
+          (wire (lambda (send) (set! kept send) (send "a")) #t)
+          (guard (c [#t (condition-message c)]) (kept "late") 'wrote))
+        "the stream has ended (the client went away, or the response is finished)")
+  (test "HTTP/1.0: no chunks, closed after"
+        (let ([w (wire (lambda (send) (send "a") (send "b")) #f)])
+          (list (contains? w "Transfer-Encoding") (contains? w "Connection: close") (body-of w)))
+        '(#f #t "ab"))
+  (test "an error cuts the stream short"
+        (body-of (wire (lambda (send) (send "a") (error 'x "boom")) #t))
+        "1\r\na\r\n")
+  (test "HEAD sends the head only" (body-of (wire (lambda (send) (send "a")) #t 'head)) "")
+  (test-error "stream-response wants (lambda (send) ...)" (stream-response (lambda () 1)) "procedure of one argument")
+  (test-error "a prerendered page can't stream"
+        (build-site (make-project "stream-pre" '(("chezstro.config.ss" . "()")
+                                                 ("src/pages/index.ss" . "(stream-response (lambda (send) (send \"x\")))"))))
+        "needs a server")
+  (test "the producer has the request, locals and components; SXML is expanded"
+        (run-stream '("stream-ctx" ("chezstro.config.ss" . "((output . server) (title . \"T\"))")
+                      ("src/middleware.ss" . "(define (on-request next) (local-set! 'who \"mw\") (next))")
+                      ("src/components/Card.ss" . "(define-component (Card t) `(b ,t))")
+                      ("src/pages/index.ss" . "(stream-response (lambda (send) (send (format \"~a ~a ~a \" (request-query \"q\") (local-ref 'who) (config-ref 'title))) (send '(p (Card (@ (t \"c\")))))))")))
+        "hi mw T <p><b>c</b></p>")
+  (test "headers and the session are sealed inside the producer"
+        (list (run-stream '("stream-seal1" ("chezstro.config.ss" . "((output . server))")
+                            ("src/pages/index.ss" . "(stream-response (lambda (send) (set-header! \"X\" \"1\")))")))
+              (run-stream '("stream-seal2" ("chezstro.config.ss" . "((output . server))")
+                            ("src/pages/index.ss" . "(stream-response (lambda (send) (send (format \"~a\" (session-get 'n 0))) (session-set! 'n 1)))"))))
+        '((error "the headers were already sent: set status, headers and cookies before returning the stream-response")
+          (error "the session cookie was already sent: change the session before returning the stream-response")))
+  (test-error "send rejects other values"
+        (let ([r (run-stream '("stream-bad" ("chezstro.config.ss" . "((output . server))") ("src/pages/index.ss" . "(stream-response (lambda (send) (send 42)))")))])
+          (if (pair? r) (error 't (cadr r)) r))
+        "send takes a string, a bytevector or an SXML element")
+  (test "on demand, a stream passes through the middleware"
+        (let* ([root (make-project "stream-od" '(("chezstro.config.ss" . "((output . server))")
+                                                ("src/middleware.ss" . "(define (on-request next) (set-header! \"X-Mw\" \"1\") (next))")
+                                                ("src/pages/index.ss" . "(stream-response (lambda (send) (send \"x\")))")))]
+               [p (build-result-project (build-site root))]
+               [res (render-on-demand p (car (project-on-demand p)) '() (make-request "GET" "/" "/" '() (make-bytevector 0)))])
+          (list (procedure? (stream-body-proc (response-body res))) (assoc "X-Mw" (response-headers res))))
+        '(#t ("X-Mw" . "1"))))
 
 ;; chezstro-pfu.7.2
 (group "keep-alive"
