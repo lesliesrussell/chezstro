@@ -608,6 +608,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
     (lambda (target)
       (let ([full (decode-url-path target)])
         (cond
+          [(not (or (string=? base "/") (under-base? base full))) (rewrite-not-found out-dir)]
           [(on-demand-match project full base) => (lambda (m) m)]
           [(let ([r (resolve-request-path out-dir full base)])
              (case (car r)
@@ -617,10 +618,12 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                              (and (eq? (car r2) 'file) (cdr r2)))]
                [else #f]))
            => (lambda (file) (response (read-file-bytes file) 200 (list (cons "Content-Type" (mime-type file)))))]
-          [else
-           (let ([nf (path-join out-dir "404.html")])
-             (response (if (file-exists? nf) (read-file-bytes nf) "<h1>404 Not Found</h1>") 404
-                       '(("Content-Type" . "text/html; charset=utf-8"))))]))))
+          [else (rewrite-not-found out-dir)]))))
+
+  (define (rewrite-not-found out-dir)
+    (let ([nf (path-join out-dir "404.html")])
+      (response (if (file-exists? nf) (read-file-bytes nf) "<h1>404 Not Found</h1>") 404
+                '(("Content-Type" . "text/html; charset=utf-8")))))
 
   (define (serve-on-demand client method raw-path headers body project route params path start rematch)
     (let* ([req (make-request method path raw-path headers body)]

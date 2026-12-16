@@ -1038,6 +1038,31 @@
     (let ([res (go "/docs/t/" "t.ss")])
       (test "status and type set after next win" (list (response-status res) (hdr res "Content-Type")) '(418 "text/plain")))
     (test "next shows the page's headers" (contains? (response-body (go "/docs/peek/" "peek.ss")) "p=1; Path=/") #t))
+  (let* ([root (make-project "mw-order"
+                 '(("chezstro.config.ss" . "((output . server))")
+                   ("src/middleware.ss" . "
+(define (on-request next)
+  (set-header! \"Cache-Control\" \"public, max-age=60\")
+  (set-header! \"X-Default\" \"mw\")
+  (set-status! 203)
+  (next))")
+                   ("src/pages/private.ss" . "(set-header! \"Cache-Control\" \"no-store\") \"p\"")
+                   ("src/pages/plain.ss" . "\"p\"")
+                   ("src/pages/go.ss" . "(redirect \"/x/\")")
+                   ("src/pages/empty.ss" . "\"\"")))]
+         [p (build-result-project (build-site root))])
+    (define (go file)
+      (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))])
+        (render-on-demand p route '() (make-request "GET" "/" "/" '() (make-bytevector 0)) #f)))
+    (define (hdr res name) (let ([h (assoc name (response-headers res))]) (and h (cdr h))))
+    (test "page overrides a default set before next" (hdr (go "private.ss") "Cache-Control") "no-store")
+    (test "defaults fill gaps" (map (lambda (r) (list (response-status r) (hdr r "Cache-Control") (hdr r "X-Default"))) (list (go "plain.ss")))
+          '((203 "public, max-age=60" "mw")))
+    (test "page redirect keeps its status" (response-status (go "go.ss")) 302)
+    (test "empty page is still html" (hdr (go "empty.ss") "Content-Type") "text/html; charset=utf-8"))
+  (test "rewrite outside base is a 404"
+        (response-status ((rewrite-matcher (build-result-project (build-site "tests/.tmp/mw-rw2")) "tests/.tmp/mw-rw2/dist" "/docs/") "/about/"))
+        404)
   (test-error "on-request must be defined"
     (build-site (make-project "mw-none" '(("src/middleware.ss" . "(define x 1)") ("src/pages/index.ss" . "\"x\""))))
     "define on-request")

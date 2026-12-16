@@ -118,24 +118,28 @@
   ;; the page set one.
   ;; chezstro-pfu.1: the project's middleware runs around the page; rematch
   ;; (path -> (route params path) or a response) makes (next "/path") work.
-  ;; The page and the middleware each have their own response state: what
-  ;; the page sets is in the response (next) returns; what the middleware
-  ;; sets is applied over the final response.
+;; The page and the middleware each have their own response state: what
+  ;; the page sets is in the response (next) returns. What the middleware
+  ;; sets before (next) is a default the page can change; what it sets
+  ;; after (or without ever calling next) wins.
   (define render-on-demand
     (case-lambda
       [(p route params req) (render-on-demand p route params req #f)]
       [(p route params req rematch)
        (with-project p
          (lambda ()
-           (let ([state (make-response-state)])
+           (let* ([state (make-response-state)]
+                  [snap #f]   ; (status . headers) when next was first called
+                  [snap! (lambda () (unless snap (set! snap (cons (response-state-status state) (response-state-headers state)))))])
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
                             [current-page (make-page-info (path-join (src-path "pages") (route-file route)) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
-                                          (lambda () (render-route p route params req))
+                                          (lambda () (snap!) (render-route p route params req))
                                           (and rematch
                                                (lambda (target)
                                                  (unless (string-prefix? "/" target)
                                                    (error 'next "a rewrite target is a path starting with /" target))
+                                                 (snap!)
                                                  (let ([m (rematch target)])
                                                    (if (response? m)
                                                        m
@@ -148,16 +152,23 @@
                                                          (render-route p (car m) (cadr m)
                                                                        (make-request (request-method* req) (caddr m) raw2
                                                                                      (request-headers* req) (request-body-bytes req)))))))))])
-                 (apply-state res state #t))))))]))
+                 (let* ([final (response-state-headers state)]
+                        [status (response-state-status state)])
+                   (if (not snap)
+                       (apply-state res status final #t)
+                       ;; set-header! keeps untouched pairs, so eq? tells before from after
+                       (let* ([before (filter (lambda (h) (memq h (cdr snap))) final)]
+                              [after (filter (lambda (h) (not (memq h (cdr snap)))) final)]
+                              [res (apply-state res (and (car snap) (= (response-status res) 200) (car snap)) before #f)])
+                         (apply-state res (and (not (eqv? status (car snap))) status) after #t)))))))))]))
 
-  ;; res with the headers and status set through state. Set-Cookie always
-  ;; adds; another header replaces res's (over? #t) or fills a gap (#f).
-  (define (apply-state res state over?)
+  ;; res with headers set (and status, unless #f). Set-Cookie always adds;
+  ;; another header replaces res's (over? #t) or fills a gap (#f).
+  (define (apply-state res status set over?)
     (let* ([own (response-headers res)]
-           [set (response-state-headers state)]
            [has? (lambda (hs name) (exists (lambda (h) (string-ci=? (car h) name)) hs))])
       (response (response-body res)
-                (or (and over? (response-state-status state)) (response-status res))
+                (or status (response-status res))
                 (if over?
                     (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie") (not (has? set (car h))))) own) set)
                     (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie") (not (has? own (car h))))) set) own)))))
@@ -187,7 +198,7 @@
                 (let* ([value (eval-forms (read-forms file) env)]
                        [res (if (response? value)
                                 ;; chezstro-hxn: keep cookies/headers set before returning
-                                (apply-state value state #f)
+                                (apply-state value #f (response-state-headers state) #f)
                                 (let* ([out (render-page-value value route)]
                                        [out (if (and html? (string? out))
                                                 (fold-left (lambda (html np)
@@ -198,9 +209,10 @@
                                                            (integration-procs (project-integrations p) 'transform-html))
                                                 out)])
                                   (response out (or (response-state-status state) 200) (response-state-headers state))))])
-                  ;; an empty body (a redirect) gets text/plain from the server
+                  ;; an empty response the page returned (a redirect) gets
+                  ;; text/plain from the server
                   (if (or (exists (lambda (h) (string-ci=? (car h) "content-type")) (response-headers res))
-                          (equal? (response-body res) ""))
+                          (and (response? value) (equal? (response-body res) "")))
                       res
                       (response (response-body res) (response-status res)
                                 (cons (cons "Content-Type"

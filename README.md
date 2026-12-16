@@ -352,8 +352,8 @@ there is no request, so check `(on-demand?)` before reading one or setting
 headers. A prerendered page must come out with status 200 and can't be
 rewritten, and the headers on its response are dropped (a static file has
 none); `(define prerender #f)` makes it answer per request. `set-status!` and
-`set-header!` in middleware apply to the final response, over what the page
-set. Static files served
+`set-header!` in middleware before `(next)` set defaults the page can
+change (a `Cache-Control` the page sets wins); after `(next)` they win. Static files served
 by `dev`, `preview` and `serve` don't pass through middleware.
 
 ### Integrations
