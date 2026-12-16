@@ -114,7 +114,8 @@ anything that changes between builds. Give it a `live-loader`:
               (fetch-json (if filter
                               (string-append "https://shop.example/api/products?tag=" (url-encode filter))
                               "https://shop.example/api/products")))
-            ;; optional: one record by id, or #f (fetch-json raises on a 404)
+            ;; optional: one record by id, or #f (fetch-json raises on a 404;
+            ;; this guard takes any failure, an outage too, for "missing")
             (lambda (id)
               (guard (e [#t #f])
                 (fetch-json (string-append "https://shop.example/api/products/" (url-encode id)))))))

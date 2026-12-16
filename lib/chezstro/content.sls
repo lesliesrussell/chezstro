@@ -244,7 +244,7 @@
 
   (define (register-loader! name loader opts)
     (when (and (live-loader? loader) (pair? opts))   ; chezstro-ui2.11
-      (error 'define-collection (format "collection ~a: a live loader takes no options (~s)" name opts)))
+      (error 'define-collection (format "collection ~a: a live loader takes no options, got ~s" name opts)))
     (set! loader-out-dir (path-join (current-root) (let ([o (config-ref 'out-dir "dist")]) (if (string? o) o "dist"))))
     (unless (or (glob-loader? loader) (file-loader? loader) (procedure? loader) (live-loader? loader))   ; chezstro-ui2.11
       (error 'define-collection "a loader is (glob pattern), (file path), (live-loader ...) or a procedure" loader))
