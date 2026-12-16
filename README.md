@@ -307,7 +307,11 @@ connections at once, each on its own thread, and serves static files and
 renders on-demand pages in parallel. Connections stay open for more
 requests (HTTP/1.1 keep-alive, including pipelined requests) until 5 s pass
 idle, 100 requests have been served, or the server is near its connection
-limit. Each request's state (request, locals,
+limit. Text responses of 1 KiB or more (HTML, CSS, JavaScript, JSON, SVG,
+XML) are sent gzipped to clients that accept it, using the system zlib
+when there is one; static files are compressed once and cached. A
+response that sets its own `Content-Encoding` or
+`Cache-Control: no-transform` is left as it is. Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
 mutex. Each page is compiled once and then called per request. A page

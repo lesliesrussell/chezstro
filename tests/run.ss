@@ -6,7 +6,8 @@
         (chezstro context) (chezstro build) (chezstro check) (chezstro server) (chezstro css) (chezstro images) (chezstro highlight) (chezstro redirects)
         (chezstro integrations) (chezstro request)
         (chezstro scaffold) (chezstro deploy)
-        (chezstro actions))  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
+        (chezstro actions)  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
+        (chezstro gzip))  ; chezstro-pfu.7.3
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1355,6 +1356,35 @@
         '(("POST /a HTTP/1.1" "hi") #f))
   (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
         '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
+
+;; chezstro-pfu.7.3
+(group "compression"
+  (test "accept-encoding"
+        (map accepts-gzip? '("gzip" "deflate, gzip;q=0.5" "br" "gzip;q=0" "*" "*, gzip;q=0" "GZIP" " x-gzip " "identity" #f "gzip; q=0.0"))
+        '(#t #t #f #f #t #f #t #t #f #f #f))
+  (test "compressible types"
+        (map (lambda (t) (and (compressible-type? t) #t))
+             '("text/html; charset=utf-8" "application/json" "image/svg+xml" "application/activity+json" "image/png" "font/woff2" "application/zip"))
+        '(#t #t #t #t #f #f #f))
+  (let ([big (string->utf8 (apply string-append (map (lambda (i) (format "<p>row ~a</p>" i)) (iota 300))))]
+        [z? (gzip-available?)])
+    (define (neg type body extra accept?)
+      (let-values ([(b h) (gzip-negotiate type body extra accept? #f)]) (list (eq? b body) h)))
+    (test "zlib is there" z? #t)
+    (test "gzipped when accepted"
+          (let-values ([(b h) (gzip-negotiate "text/html" big '() #t #f)])
+            (list (< (bytevector-length b) (quotient (bytevector-length big) 3)) (gunzip-size b) h))
+          (list #t (bytevector-length big) '("Vary: Accept-Encoding" "Content-Encoding: gzip")))
+    (test "not accepted: Vary only" (neg "text/html" big '() #f) '(#t ("Vary: Accept-Encoding")))
+    (test "small bodies stay as they are" (neg "text/html" (string->utf8 "<p>hi</p>") '() #t) '(#t ("Vary: Accept-Encoding")))
+    (test "images untouched" (neg "image/png" big '() #t) '(#t ()))
+    (test "an encoding already set wins" (neg "text/html" big '("Content-Encoding: br") #t) '(#t ("Content-Encoding: br")))
+    (test "no-transform respected" (neg "text/html" big '("Cache-Control: no-transform") #t) '(#t ("Cache-Control: no-transform")))
+    (test "random bytes don't grow"
+          (let ([rnd (make-bytevector 4096)])
+            (do ([i 0 (+ i 1)] [x 12345 (mod (+ (* x 1103515245) 12345) 2147483648)]) ((= i 4096)) (bytevector-u8-set! rnd i (mod (quotient x 65536) 256)))
+            (neg "text/plain" rnd '() #t))
+          '(#t ("Vary: Accept-Encoding")))))
 
 ;; chezstro-pfu.7.4
 (group "compiled pages"

@@ -13,10 +13,12 @@
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
           rewrite-matcher  ; chezstro-pfu.1
-          read-request-head)  ; chezstro-pfu.7.2
+          read-request-head  ; chezstro-pfu.7.2
+          accepts-gzip? compressible-type? gzip-negotiate)  ; chezstro-pfu.7.3
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
-          (chezstro request) (chezstro router))
+          (chezstro request) (chezstro router)
+          (chezstro gzip))  ; chezstro-pfu.7.3
 
   ;; ------------------------------------------------------------ libc
 
@@ -432,9 +434,82 @@
                ;; chezstro-x8u: any status a dev-request hook returns
                [else (cond [(< code 300) "OK"] [(< code 400) "Redirect"] [(< code 500) "Client Error"] [else "Server Error"])]))
 
+  ;; chezstro-pfu.7.3
+  ;; Does an Accept-Encoding value allow gzip? "gzip" or "*" with q > 0,
+  ;; unless gzip itself is refused with q=0.
+  (define (accepts-gzip? value)
+    (and value
+         (let* ([items (map (lambda (t)
+                              (let* ([parts (map string-trim (string-split t #\;))]
+                                     [q (exists (lambda (p)
+                                                  (and (string-ci-prefix? "q=" p)
+                                                       (string->number (substring p 2 (string-length p)))))
+                                                (cdr parts))])
+                                (cons (string-downcase (car parts)) (if (real? q) q 1))))
+                            (string-split value #\,))]
+                [q-of (lambda (name) (let ([i (assoc name items)]) (and i (cdr i))))])
+           (let ([g (or (q-of "gzip") (q-of "x-gzip"))])
+             (if g (> g 0) (let ([star (q-of "*")]) (and star (> star 0))))))))
+
+  (define (string-ci-prefix? pre s)
+    (and (>= (string-length s) (string-length pre))
+         (string-ci=? pre (substring s 0 (string-length pre)))))
+
+  ;; Text compresses; images, fonts (woff2 is compressed already), archives don't.
+  (define (compressible-type? type)
+    (let ([t (string-downcase (string-trim (car (string-split type #\;))))])
+      (or (string-prefix? "text/" t)
+          (member t '("application/json" "application/javascript" "application/xml" "application/manifest+json"
+                      "application/ld+json" "application/rss+xml" "application/atom+xml" "image/svg+xml"
+                      "application/wasm" "font/ttf" "font/otf" "application/vnd.ms-fontobject"))
+          (string-suffix? "+json" t) (string-suffix? "+xml" t))))
+
+  ;; Responses served gzipped while the client accepts it (a thread
+  ;; parameter set per request), and a cache of gzipped static files.
+  (define accept-gzip? (make-thread-parameter #f))
+  (define gzip-cache-key (make-thread-parameter #f))
+  (define gzip-cache (make-hashtable string-hash string=?))
+  (define gzip-cache-lock (make-mutex))
+  (define gzip-cache-bytes 0)
+  (define gzip-cache-limit (* 32 1024 1024))
+
+  (define (cached-gzip key body)
+    (or (and key (with-mutex gzip-cache-lock (hashtable-ref gzip-cache key #f)))
+        (let ([gz (let ([z (gzip-bytevector body)]) (if (and z (< (bytevector-length z) (bytevector-length body))) z 'no))])
+          (when key
+            (with-mutex gzip-cache-lock
+              (when (> (+ gzip-cache-bytes (if (bytevector? gz) (bytevector-length gz) 0)) gzip-cache-limit)
+                (hashtable-clear! gzip-cache)
+                (set! gzip-cache-bytes 0))
+              (hashtable-set! gzip-cache key gz)
+              (set! gzip-cache-bytes (+ gzip-cache-bytes (if (bytevector? gz) (bytevector-length gz) 0)))))
+          gz)))
+
+  ;; -> (values body extra-headers): gzipped with Content-Encoding when that
+  ;; pays, and Vary: Accept-Encoding whenever the answer could differ.
+  (define (gzip-negotiate type body extra accept? key)
+    (let ([has? (lambda (name) (exists (lambda (h) (string-ci-prefix? name h)) extra))])
+      (if (or (not (compressible-type? type))
+              (has? "content-encoding:")
+              (exists (lambda (h) (and (string-ci-prefix? "cache-control:" h) (string-contains (string-downcase h) "no-transform"))) extra)
+              (not (gzip-available?)))
+          (values body extra)
+          (let ([extra (append extra '("Vary: Accept-Encoding"))])
+            (if (and accept? (>= (bytevector-length body) 1024))
+                (let ([gz (cached-gzip key body)])
+                  (if (bytevector? gz)
+                      (values gz (append extra '("Content-Encoding: gzip")))
+                      (values body extra)))
+                (values body extra))))))
+
   (define (respond fd code type body head? . extra-headers)
-    (let* ([body (if (string? body) (string->utf8 body) body)]
-           ;; chezstro-pfu.7.2: these statuses have no body; sending one
+    (let*-values ([(body) (if (string? body) (string->utf8 body) body)]
+                  ;; chezstro-pfu.7.3
+                  [(body extra-headers)
+                   (if (or (< code 200) (= code 204) (= code 304))
+                       (values body extra-headers)
+                       (gzip-negotiate type body extra-headers (accept-gzip?) (gzip-cache-key)))])
+     (let* (;; chezstro-pfu.7.2: these statuses have no body; sending one
            ;; would be read as the start of the next response
            [no-body? (or (< code 200) (= code 204) (= code 304))]
            [head? (or head? no-body?)]
@@ -452,7 +527,7 @@
       ;; one send for small responses (no Nagle wait between head and body)
       (if (or head? (> (bytevector-length body) 65536))
           (and (send-all fd (string->utf8 head)) (or head? (send-all fd body)))
-          (send-all fd (bytevector-append* (string->utf8 head) body)))))
+          (send-all fd (bytevector-append* (string->utf8 head) body))))))
 
   ;; ------------------------------------------------------------ watching
 
@@ -567,7 +642,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                      (< (+ count 1) max-requests)
                                      (< active-connections (- max-connections 16)))])
                      ;; chezstro-px0: headers and body for on-demand pages
-                     (parameterize ([keep-alive? keep])
+                     (parameterize ([keep-alive? keep]
+                                    [accept-gzip? (accepts-gzip? (let ([h (assoc "accept-encoding" headers)]) (and h (cdr h))))]   ; chezstro-pfu.7.3
+                                    [gzip-cache-key #f])
                        (handler client (car parts) (cadr parts) headers (cdr req)))
                      (when (and keep (not (unbox (send-failed)))) (loop leftover (+ count 1))))))]
             [else (void)]))))))   ; closed, garbage or idle: just close
@@ -629,9 +706,11 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (if fresh?
                    (begin (send-all client (string->utf8 (string-append "HTTP/1.1 304 Not Modified\r\n"
                                                                         (apply string-append (map (lambda (v) (string-append v "\r\n")) validators))
+                                                                        (if (and (compressible-type? (mime-type file)) (gzip-available?)) "Vary: Accept-Encoding\r\n" "")   ; chezstro-pfu.7.3
                                                                         (connection-header) "\r\n")))   ; chezstro-pfu.7.2
                           (log-request method raw-path 304 start))
-                   (begin (apply respond client 200 (mime-type file) bytes head? validators)
+                   (begin (parameterize ([gzip-cache-key (string-append file "|" etag)])   ; chezstro-pfu.7.3
+                            (apply respond client 200 (mime-type file) bytes head? validators))
                           (log-request method raw-path 200 start))))
              (begin (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
                     (log-request method raw-path 200 start)))]
