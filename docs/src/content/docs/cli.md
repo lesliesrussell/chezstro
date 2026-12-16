@@ -69,7 +69,8 @@ window; builds never do:
   or on demand.
 
 `×` hides it in this browser; `chezstroToolbar()` in the console brings it
-back. `(dev-toolbar . #f)` in the config turns it off.
+back. `(dev-toolbar . #f)` in the config turns it off. Integrations can add
+[apps](../integrations/#dev-toolbar-apps) to it.
 
 ## Hot CSS and islands
 

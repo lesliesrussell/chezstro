@@ -17,7 +17,8 @@
           rewrite-matcher  ; chezstro-pfu.1
           read-request-head  ; chezstro-pfu.7.2
           accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
-          send-stream client-http11?)  ; chezstro-2tg.8
+          send-stream client-http11?  ; chezstro-2tg.8
+          toolbar-module)  ; chezstro-ui2.9
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -1114,6 +1115,41 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                       ""))
           (flush-output-port (current-output-port)))))))
 
+;; chezstro-ui2.9
+  ;; /__chezstro/toolbar/<id>/<file>: a file in the folder of app id's entry
+  ;; (its entry, and what it imports). -> (status content-type body)
+  (define (toolbar-module root raw-path)
+    (let* ([rest (substring raw-path (string-length "/__chezstro/toolbar/") (string-length raw-path))]
+           [rest (let ([q (string-index rest #\?)]) (if q (substring rest 0 q) rest))]
+           [segs (string-split (url-decode rest) #\/)]
+           [app (and (pair? segs)
+                     (let ([a (find (lambda (na) (equal? (cdr (assq 'id (cdr na))) (car segs))) (dev-toolbar-apps (active-integrations)))])
+                       (and a (cdr a))))]
+           [not-found (list 404 "text/plain; charset=utf-8" "no such toolbar file")])
+      (cond
+        ;; no dotfiles (.env), no control characters, only what a module
+        ;; loads: scripts, styles, data, images, fonts
+        [(or (not app) (null? (cdr segs))
+             (exists (lambda (s) (or (string=? s "") (char=? (string-ref s 0) #\.)
+                                     (exists (lambda (c) (or (char<? c #\space) (char=? c #\delete))) (string->list s))))
+                     (cdr segs))
+             (not (exists (lambda (x) (string-suffix? x (string-downcase (car (last-pair segs)))))
+                          '(".js" ".mjs" ".css" ".json" ".svg" ".png" ".jpg" ".jpeg" ".gif" ".webp" ".avif" ".woff" ".woff2"))))
+         not-found]
+        [else
+         (let* ([entry (cdr (assq 'entry app))]
+                [dir (path-parent (path-join root entry))]
+                [file (path-join dir (string-join (cdr segs) "/"))]
+                ;; and no links on the way, from the project down
+                [linked? (let loop ([p root]
+                                    [rest (append (let ([e (string-split entry #\/)]) (reverse (cdr (reverse e)))) (cdr segs))])
+                           (and (pair? rest)
+                                (let ([q (path-join p (car rest))])
+                                  (or (file-symbolic-link? q) (loop q (cdr rest))))))])
+           (if (and (file-regular? file) (not linked?))
+               (list 200 (mime-type file) (read-file-bytes file))
+               not-found))])))
+
   ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
   ;; -> (status content-type body) or #f
   (define (dev-middleware method raw-path)
@@ -1219,6 +1255,14 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                         ;; chezstro-2tg.2: a failed build reloads to show its error
                         ;; and a restarted server is always a full reload
                         (format "~a-~a ~a-~a ~a ~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce islands-id css-id) #f)]   ; chezstro-ui2.4
+              ;; chezstro-ui2.9: a dev toolbar app's module, and the files beside it
+              [(string-prefix? "/__chezstro/toolbar/" raw-path)
+               (maybe-rebuild!)
+               (let ([r (if (and project (not (alist-ref (project-config project) 'dev-toolbar #t)))
+                            (list 404 "text/plain; charset=utf-8" "the dev toolbar is off")
+                            (toolbar-module root raw-path))])
+                 (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
+                 (log-request method raw-path (car r) start))]
               ;; chezstro-x8u
               [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)
