@@ -1370,8 +1370,11 @@
                   (CZ_DEBUG boolean optional)
                   (CZ_MODE (one-of "dev" "prod") (default . "dev"))))
   (test ".env parsing"
-        (parse-dotenv "# comment\nA=1\nexport B = two words # note\nC=\"x\\ny\"\nD='$raw # kept'\n\nnoequals\nE=\r\n")
-        '(("A" . "1") ("B" . "two words") ("C" . "x\ny") ("D" . "$raw # kept") ("E" . "")))
+        (parse-dotenv "# comment\nA=1\nexport B = two words # note\nC=\"x\\ny\"\nD='$raw # kept'\n\nnoequals\nE=\r\nF=a=b\n")
+        '(("A" . "1") ("B" . "two words") ("C" . "x\ny") ("D" . "$raw # kept") ("E" . "") ("F" . "a=b")))
+  (test ".env: comments after quotes, blank values, tabs, BOM, multi-line, last wins"
+        (parse-dotenv "\xFEFF;Q=\"quoted\" # c\nS='single' # c\nB= #c\nexport\tT=1\nP=\"-----BEGIN\nline\n-----END\"\nR=\"a\\rb\"\nT=2\n")
+        '(("Q" . "quoted") ("S" . "single") ("B" . "") ("P" . "-----BEGIN\nline\n-----END") ("R" . "a\rb") ("T" . "2")))
   (test "typed values, defaults and optional"
         (let ([root (env-site "env-ok" decls "CZ_URL=https://api.example\nCZ_KEY=sk-12345678-secret\nCZ_DEBUG=yes\n"
                               "(format \"~s\" (list (env-get 'CZ_URL) (env-get 'CZ_PORT) (env-get 'CZ_DEBUG) (env-get 'CZ_MODE) (string-length (env-get 'CZ_KEY))))")])
@@ -1389,13 +1392,38 @@
         "9090")
   (test-error "every problem at once"
         (build-site (env-site "env-bad" '((CZ_A string) (CZ_B integer) (CZ_C (one-of "x")) (CZ_D string client secret) (9bad string)) "CZ_B=1.5\nCZ_C=y\n" "\"x\""))
-        "environment variables:\n  env: CZ_D can't be both client and secret: client variables are sent to the browser\n  env: 9bad is not a valid variable name\n  CZ_A is not set (string, server secret); set it in the environment or in .env\n  CZ_B is \"<secret>\", not integer\n  CZ_C is \"<secret>\", not one of \"x\"")
+        "environment variables:\n  env: CZ_D can't be both client and secret: client variables are sent to the browser\n  env: 9bad is not a valid variable name\n  CZ_A is not set (string, server secret); set it in the environment or in .env\n  CZ_B is \"1.5\", not integer\n  CZ_C is \"y\", not one of \"x\"")
   (test-error "a bad secret's value isn't shown"
         (build-site (env-site "env-badsecret" '((CZ_N integer secret)) "CZ_N=hunter2hunter2\n" "\"x\""))
         "CZ_N is \"<secret>\", not integer")
   (test-error "a secret written into the site fails the build"
         (build-site (env-site "env-leak" '((CZ_KEY string secret)) "CZ_KEY=sk-12345678-secret\n" "`(p ,(env-get 'CZ_KEY))"))
-        "a secret environment variable's value is in index.html")
+        "CZ_KEY in index.html")
+  (test "false is a value, not unset"
+        (let ([root (env-site "env-false" '((CZ_DEBUG boolean optional) (CZ_FLAG boolean client public (default . #t)))
+                              "CZ_DEBUG=false\nCZ_FLAG=0\n"
+                              "(format \"~s\" (list (env-get 'CZ_DEBUG \"off\") (env-get 'CZ_FLAG #t)))")])
+          (build-site root)
+          (list (read-file-string (path-join root "dist" "index.html"))
+                (contains? (read-file-string (path-join root "dist" "_chezstro" "env.js")) "CZ_FLAG = false")))
+        '("(#f #f)" #t))
+  (test "only text is secret by default"
+        (let ([root (env-site "env-oneof" '((CZ_STAGE (one-of "staging" "production") (default . "production")) (CZ_N integer (default . 12345678)))
+                              "" "\"We deploy to production weekly, 12345678 times.\"")])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist" "index.html")) "production"))
+        #t)
+  (test-error "leaks in any text file, escaped or not"
+        (build-site (make-project "env-leak2" `(("chezstro.config.ss" . "((env . ((CZ_KEY string secret))))")
+                                               (".env" . "CZ_KEY=abc&defghij\n")
+                                               ("src/pages/index.ss" . "`(a (@ (href ,(env-get 'CZ_KEY))) \"x\")")
+                                               ("src/pages/data.CSV.ss" . "(env-get 'CZ_KEY)"))))
+        "CZ_KEY in data.CSV, CZ_KEY in index.html")
+  (test "a missing variable stops a server from opening the project"
+        (guard (c [#t (env-error? c)])
+          (open-project (env-site "env-open" '((CZ_REQ string)) "" "\"x\"") #f)
+          'opened)
+        #t)
   (test-error "undeclared names"
         (build-site (env-site "env-undecl" '((CZ_A string optional)) "" "(env-get 'CZ_NOPE)"))
         "not declared in (env ...)")

@@ -28,7 +28,7 @@ A variable is `(NAME type option ...)`.
 | Option | |
 |---|---|
 | `server` (default), `client` | `client` variables are also available to island scripts |
-| `secret` (default for `server`), `public` | `client` variables must be public |
+| `secret`, `public` | `string` variables on the server are secret unless marked `public`; every other type is public unless marked `secret`; `client` variables must be public |
 | `optional` | may be unset; `env-get` returns `#f` |
 | `(default . v)` | the value when unset |
 
@@ -42,8 +42,12 @@ API_URL=https://api.example.com
 API_KEY="sk-live-..."
 ```
 
-An empty value counts as unset. Lines are `NAME=value`, `export NAME=value`
-also works, `#` starts a comment, and values may be quoted. New projects
+An empty value counts as unset. Lines are `NAME=value` (`export NAME=value`
+works too) and a later line wins. `#` starts a comment, also after a value.
+`"Double quotes"` allow `\n`, `\t` and `\"` escapes and may span lines,
+for keys; `'single quotes'` keep the text as it is. If a variable is
+missing or has the wrong type, `build`, `dev`, `preview` and `serve` all
+stop with a list of the problems. New projects
 list `.env` in `.gitignore`; keep it out of version control. The
 [standalone server](../deploying/) doesn't copy `.env` either: give the
 server its variables in its environment.
@@ -66,8 +70,9 @@ import { API_URL } from "/_chezstro/env.js";
 ## Secrets
 
 A secret can be used while building, for example to fetch data, but it must
-not end up in the site: if a secret's value (eight characters or more)
-appears in any built HTML, CSS, JavaScript, JSON, XML or text file, the build
-fails and names the file. Error messages show `<secret>` instead of a
+not end up in the site: if a secret text value of eight characters or more
+appears in any built file other than images, fonts, media and archives, as
+written, HTML-escaped, JSON-escaped or percent-encoded, the build fails and
+names the variable and the file. Error messages show `<secret>` instead of a
 secret's value. Pages rendered [on demand](../on-demand-rendering/) read
 secrets per request; what they send is up to you.

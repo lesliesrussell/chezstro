@@ -15,7 +15,7 @@
 ;; Values come from the process environment, then from a .env file in the
 ;; project. They are checked when a build or a server starts, all at once.
 (library (chezstro env)
-  (export env-get current-env load-env env-secret-values env-client-js
+  (export env-get current-env load-env env-secret-values env-client-js env-error?
           parse-env-schema parse-dotenv)
   (import (chezscheme) (chezstro util) (chezstro json))
 
@@ -71,13 +71,15 @@
                    (let opts ([os (cddr d)] [context 'server] [access #f] [optional? #f] [default #f] [has-default? #f] [bad '()])
                      (cond
                        [(null? os)
-                        (let* ([access (or access (if (eq? context 'client) 'public 'secret))]
+                        ;; only text can be secret by default: numbers, booleans and
+                        ;; one-of values are public unless marked secret
+                        (let* ([access (or access (if (and (eq? context 'server) (eq? (cadr d) 'string)) 'secret 'public))]
                                [bad (if (and (eq? context 'client) (eq? access 'secret))
                                         (cons (format "env: ~a can't be both client and secret: client variables are sent to the browser" (car d)) bad)
                                         bad)]
                                [spec (vector (car d) (cadr d) context access optional? default has-default?)]
                                [bad (if (and has-default? (not (default-ok? spec default)))
-                                        (cons (format "env: ~a's default ~s is not a ~a" (car d) default (type-name (cadr d))) bad)
+                                        (cons (format "env: ~a's default ~s is not ~a" (car d) default (type-name/article (cadr d))) bad)
                                         bad)])
                           (if (null? bad)
                               (loop (cdr ds) (cons spec specs) problems)
@@ -88,6 +90,9 @@
                        [(and (pair? (car os)) (eq? (caar os) 'default)) (opts (cdr os) context access optional? (cdar os) #t bad)]
                        [else (opts (cdr os) context access optional? default has-default?
                                    (cons (format "env: ~a has unknown option ~s (server, client, public, secret, optional, (default . v))" (car d) (car os)) bad))]))]))))))
+
+  (define (type-name/article t)
+    (if (pair? t) (type-name t) (if (eq? t 'integer) "an integer" (string-append "a " (type-name t)))))
 
   (define (type-name t)
     (if (pair? t) (format "one of ~{~s~^, ~}" (cdr t)) (symbol->string t)))
@@ -108,8 +113,8 @@
     (let ([t (spec-type spec)])
       (case (if (pair? t) 'one-of t)
         [(string) (cons #t text)]
-        [(number) (let ([n (json-number text)]) (if n (cons #t n) (cons #f #f)))]
-        [(integer) (let ([n (json-number text)])
+        [(number) (let ([n (json-number (string-trim text))]) (if n (cons #t n) (cons #f #f)))]
+        [(integer) (let ([n (json-number (string-trim text))])
                      (if (and n (integer? n) (exact? n)) (cons #t n) (cons #f #f)))]
         [(boolean) (let ([s (string-downcase (string-trim text))])
                      (cond [(member s '("true" "1" "yes")) (cons #t #t)]
@@ -120,40 +125,62 @@
 
   ;; ------------------------------------------------------------ .env
 
-  ;; KEY=value lines; `export ` is allowed; # starts a comment line; values
-  ;; may be "double quoted" (with \n, \", \\) or 'single quoted' (as is).
-  ;; -> alist of (string . string)
+  ;; KEY=value lines, as most dotenv tools read them: `export ` may lead;
+  ;; # starts a comment (also after a value); "double quotes" allow \n, \r,
+  ;; \t, \", \\ and span lines (PEM keys); 'single quotes' are taken as is.
+  ;; A later line wins. -> alist of (string . string)
   (define (parse-dotenv text)
-    (let loop ([lines (string-split text #\newline)] [acc '()])
-      (if (null? lines)
-          (reverse acc)
-          (let* ([l (string-trim (string-trim-cr (car lines)))]
-                 [l (if (string-prefix? "export " l) (string-trim (substring l 7 (string-length l))) l)]
-                 [eq (string-index l #\=)])
-            (if (or (= (string-length l) 0) (char=? (string-ref l 0) #\#) (not eq))
-                (loop (cdr lines) acc)
-                (let ([k (string-trim (substring l 0 eq))]
-                      [v (string-trim (substring l (+ eq 1) (string-length l)))])
-                  (loop (cdr lines) (cons (cons k (unquote-value v)) acc))))))))
-
-  (define (string-trim-cr s)
-    (if (and (> (string-length s) 0) (char=? (string-ref s (- (string-length s) 1)) #\return))
-        (substring s 0 (- (string-length s) 1))
-        s))
-
-  (define (unquote-value v)
-    (let ([n (string-length v)])
-      (cond
-        [(and (>= n 2) (char=? (string-ref v 0) #\") (char=? (string-ref v (- n 1)) #\"))
-         (let loop ([cs (string->list (substring v 1 (- n 1)))] [acc '()])
-           (cond [(null? cs) (list->string (reverse acc))]
-                 [(and (char=? (car cs) #\\) (pair? (cdr cs)))
-                  (loop (cddr cs) (cons (case (cadr cs) [(#\n) #\newline] [(#\t) #\tab] [else (cadr cs)]) acc))]
-                 [else (loop (cdr cs) (cons (car cs) acc))]))]
-        [(and (>= n 2) (char=? (string-ref v 0) #\') (char=? (string-ref v (- n 1)) #\'))
-         (substring v 1 (- n 1))]
-        ;; an unquoted value ends at " #" (an inline comment)
-        [else (let ([c (string-contains v " #")]) (if c (string-trim (substring v 0 c)) v))])))
+    (let* ([text (if (and (> (string-length text) 0) (char=? (string-ref text 0) #\xFEFF))
+                     (substring text 1 (string-length text)) text)]   ; a UTF-8 BOM
+           [n (string-length text)])
+      (define (peek i) (and (< i n) (string-ref text i)))
+      (define (skip-blank i) (if (and (peek i) (memv (peek i) '(#\space #\tab))) (skip-blank (+ i 1)) i))
+      (define (line-end i) (if (and (peek i) (not (char=? (peek i) #\newline))) (line-end (+ i 1)) i))
+      (define (trim-cr s) (if (and (> (string-length s) 0) (char=? (string-ref s (- (string-length s) 1)) #\return))
+                              (substring s 0 (- (string-length s) 1)) s))
+      (let loop ([i 0] [acc '()])
+        (let ([i (skip-blank i)])
+          (cond
+            [(>= i n) (reverse acc)]
+            [(memv (peek i) '(#\newline #\return)) (loop (+ i 1) acc)]
+            [(char=? (peek i) #\#) (loop (line-end i) acc)]
+            [else
+             (let* ([i (if (and (<= (+ i 7) n) (string=? (substring text i (+ i 6)) "export")
+                                (memv (peek (+ i 6)) '(#\space #\tab)))
+                           (skip-blank (+ i 6)) i)]
+                    [eq (let find ([j i]) (cond [(or (not (peek j)) (char=? (peek j) #\newline)) #f]
+                                                [(char=? (peek j) #\=) j] [else (find (+ j 1))]))])
+               (if (not eq)
+                   (loop (line-end i) acc)
+                   (let ([key (string-trim (substring text i eq))]
+                         [v (skip-blank (+ eq 1))])
+                     (define (add value next)
+                       (loop next (cons (cons key value) (filter (lambda (p) (not (string=? (car p) key))) acc))))
+                     (case (peek v)
+                       [(#\")
+                        (let q ([j (+ v 1)] [out '()])
+                          (cond
+                            [(not (peek j)) (add (list->string (reverse out)) j)]
+                            [(char=? (peek j) #\") (add (list->string (reverse out)) (line-end (+ j 1)))]
+                            [(and (char=? (peek j) #\\) (peek (+ j 1)))
+                             (q (+ j 2) (cons (case (peek (+ j 1)) [(#\n) #\newline] [(#\r) #\return] [(#\t) #\tab] [else (peek (+ j 1))]) out))]
+                            [(char=? (peek j) #\return) (q (+ j 1) out)]
+                            [else (q (+ j 1) (cons (peek j) out))]))]
+                       [(#\')
+                        (let q ([j (+ v 1)])
+                          (cond [(not (peek j)) (add (substring text (+ v 1) j) j)]
+                                [(char=? (peek j) #\') (add (substring text (+ v 1) j) (line-end (+ j 1)))]
+                                [else (q (+ j 1))]))]
+                       [else
+                        (let* ([e (line-end v)]
+                               [raw (trim-cr (substring text v e))]
+                               ;; an unquoted value ends at a # after a blank (or right away)
+                               [c (let find ([k 0])
+                                    (cond [(>= k (string-length raw)) #f]
+                                          [(and (char=? (string-ref raw k) #\#)
+                                                (or (= k 0) (memv (string-ref raw (- k 1)) '(#\space #\tab)))) k]
+                                          [else (find (+ k 1))]))])
+                          (add (string-trim (if c (substring raw 0 c) raw)) e))]))))])))))
 
   ;; ------------------------------------------------------------ loading
 
@@ -182,10 +209,10 @@
                        [text
                         (let ([r (coerce s text)])
                           (if (car r)
-                              (loop (cdr ss) (cons (list (spec-name s) (cdr r) s) acc) problems)
+                              (loop (cdr ss) (cons (list (spec-name s) (cdr r) s #t) acc) problems)
                               (loop (cdr ss) acc (cons (format "~a is ~s, not ~a" name (if (eq? (spec-access s) 'secret) "<secret>" text) (type-name (spec-type s))) problems))))]
-                       [(spec-has-default? s) (loop (cdr ss) (cons (list (spec-name s) (spec-default s) s) acc) problems)]
-                       [(spec-optional? s) (loop (cdr ss) (cons (list (spec-name s) #f s) acc) problems)]
+                       [(spec-has-default? s) (loop (cdr ss) (cons (list (spec-name s) (spec-default s) s #t) acc) problems)]
+                       [(spec-optional? s) (loop (cdr ss) (cons (list (spec-name s) #f s #f) acc) problems)]   ; unset
                        [else (loop (cdr ss) acc
                                    (cons (format "~a is not set (~a, ~a ~a); set it in the environment or in .env"
                                                  name (type-name (spec-type s)) (spec-context s) (spec-access s))
@@ -197,18 +224,23 @@
       [(name) (env-get name #f)]
       [(name default)
        (let ([env (current-env)])
-         (unless env (error 'env-get "no variables are declared; add (env . (...)) to chezstro.config.ss" name))
+         (unless env (error 'env-get "no environment variables here: declare them with (env . (...)) in chezstro.config.ss (dev-request hooks can't read them)" name))
          (let ([e (assq name env)])
            (unless e (error 'env-get "not declared in (env ...)" name))
-           (let ([v (cadr e)]) (if (eq? v #f) default v))))]))
+           (if (cadddr e) (cadr e) default)))]))   ; only an unset variable takes the default
 
-  ;; Secret values long enough to look for in built files.
+  ;; Secret text values long enough to look for in built files:
+  ;; -> list of (name . value)
   (define (env-secret-values env)
     (if env
-        (filter (lambda (v) (>= (string-length v) 8))
-                (map (lambda (e) (let ([v (cadr e)]) (if (string? v) v (format "~a" v))))
-                     (filter (lambda (e) (and (eq? (spec-access (caddr e)) 'secret) (cadr e))) env)))
+        (map (lambda (e) (cons (car e) (cadr e)))
+             (filter (lambda (e) (and (cadddr e) (eq? (spec-access (caddr e)) 'secret)
+                                      (string? (cadr e)) (>= (string-length (cadr e)) 8)))
+                     env))
         '()))
+
+  ;; A condition load-env raised: callers that tolerate other errors stop on these.
+  (define (env-error? c) (and (who-condition? c) (eq? (condition-who c) 'env)))
 
   ;; export const NAME = value; for every client variable, or #f when none.
   (define (env-client-js env)
@@ -218,5 +250,5 @@
                   "// Generated by chezstro build from the client variables in (env ...).\n"
                   (map (lambda (e)
                          (format "export const ~a = ~a;\n" (car e)
-                                 (let ([v (cadr e)]) (if (eq? v #f) "undefined" (json->string v)))))
+                                 (if (cadddr e) (json->string (cadr e)) "undefined")))
                        client))))))

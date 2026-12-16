@@ -490,7 +490,7 @@ Declare what a site needs, and chezstro checks it at build and server start:
 
 ```scheme
 (env . ((API_URL string client public)        ; also in /_chezstro/env.js
-        (API_KEY string secret)               ; server only; the default
+        (API_KEY string)                      ; server-only text is secret by default
         (PORT integer (default . 8080))
         (DEBUG boolean optional)))
 ```

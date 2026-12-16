@@ -18,7 +18,8 @@
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
-          (chezstro gzip))  ; chezstro-pfu.7.3
+          (chezstro gzip)  ; chezstro-pfu.7.3
+          (chezstro env))  ; chezstro-pfu.5
 
   ;; ------------------------------------------------------------ libc
 
@@ -927,7 +928,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   (define (serve-preview root host port . label)   ; chezstro-r4d.6: label for the banner
     ;; chezstro-hxn: the opened project carries the config after integration hooks
-    (let* ([project (guard (c [#t (printf "  warning: could not load the project for on-demand pages:\n  ~a\n"
+    (let* ([project (guard (c [(env-error? c) (raise c)]   ; chezstro-pfu.5: missing variables stop the server
+                              [#t (printf "  warning: could not load the project for on-demand pages:\n  ~a\n"
                                           (condition->string c))
                                   #f])
                       (open-project root #f))]
@@ -1051,7 +1053,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (log-request method raw-path 500 start))
                    (serve-request client method raw-path headers body out-dir base start redirects project))])))
         (lambda (port)
-          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/ and public/ for changes\n" (host-for-url host) port base)
+          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/, public/, the config and .env for changes\n" (host-for-url host) port base)   ; chezstro-pfu.5: .env
           ;; chezstro-r4d.7
           (let ([url (browse-address host port base)])
             (when (alist-ref options 'hotkeys #f)

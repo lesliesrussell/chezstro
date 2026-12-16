@@ -454,17 +454,48 @@ export const actions = new Proxy({}, {
                       (make-message-condition (apply format fmt args)))))
 
   ;; chezstro-pfu.5
-  ;; Fails naming every built text file that contains a secret's value.
+  ;; Fails naming each secret whose value (as written, HTML-escaped,
+  ;; JSON-escaped or percent-encoded) is in a built file. Every file is read
+  ;; except known binary types and the never-served _server/.
+  (define binary-extensions
+    '("png" "jpg" "jpeg" "gif" "webp" "avif" "ico" "bmp" "tif" "tiff" "woff" "woff2" "ttf" "otf" "eot"
+      "mp4" "webm" "mov" "mp3" "wav" "ogg" "flac" "pdf" "zip" "gz" "br" "zst" "wasm"))
+
+  (define (secret-forms v)
+    (let ([html (fold-left (lambda (s r) (string-replace-all s (car r) (cdr r))) v
+                           '(("&" . "&amp;") ("<" . "&lt;") (">" . "&gt;") ("\"" . "&quot;") ("'" . "&#39;")))]
+          [json (let ([j (json->string v)]) (substring j 1 (- (string-length j) 1)))])
+      (fold-left (lambda (acc f) (if (member f acc) acc (cons f acc))) '() (list v html json (url-encode v)))))
+
+  ;; substring search without allocating (built sites can be large)
+  (define (has-substring? text needle)
+    (let ([n (string-length text)] [m (string-length needle)])
+      (and (> m 0)
+           (let ([c0 (string-ref needle 0)])
+             (let loop ([i 0])
+               (cond
+                 [(> (+ i m) n) #f]
+                 [(and (char=? (string-ref text i) c0)
+                       (let cmp ([k 1]) (or (= k m) (and (char=? (string-ref text (+ i k)) (string-ref needle k)) (cmp (+ k 1))))))
+                  #t]
+                 [else (loop (+ i 1))]))))))
+
   (define (check-secret-leaks! out-dir secrets)
     (when (pair? secrets)
-      (let ([hits (filter (lambda (rel)
-                            (and (not (string-prefix? "_server/" rel))
-                                 (member (path-extension rel) '("html" "htm" "xml" "json" "js" "mjs" "css" "txt" "svg" "map" "webmanifest" "rss" "atom" ""))
-                                 (let ([text (guard (c [#t #f]) (read-file-string (path-join out-dir rel)))])
-                                   (and (string? text) (exists (lambda (v) (string-contains text v)) secrets)))))
-                          (directory-walk out-dir))])
+      (let* ([forms (map (lambda (s) (cons (car s) (secret-forms (cdr s)))) secrets)]
+             [hits (fold-left
+                     (lambda (acc rel)
+                       (if (or (string-prefix? "_server/" rel)
+                               (member (string-downcase (path-extension rel)) binary-extensions))
+                           acc
+                           (let ([text (guard (c [#t #f]) (read-file-string (path-join out-dir rel)))])
+                             (if (string? text)
+                                 (append acc (map (lambda (f) (format "~a in ~a" (car f) rel))
+                                                  (filter (lambda (f) (exists (lambda (v) (has-substring? text v)) (cdr f))) forms)))
+                                 acc))))
+                     '() (directory-walk out-dir))])
         (when (pair? hits)
-          (fail "a secret environment variable's value is in ~a; secrets may be used while building but not written into the site (make the variable public if it isn't secret)"
+          (fail "secret environment variables are written into the site: ~a. Secrets may be used while building, but not output; declare the variable public if it isn't secret"
                 (string-join hits ", "))))))
 
   (define (load-config root)
@@ -828,14 +859,18 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                         [markdown-transforms '()]   ; chezstro-x8u
                         [component-registry (make-eq-hashtable)]   ; chezstro-pfu.7.1: the build's own
                         [current-env #f])   ; chezstro-pfu.5
-           (let* ([integrations (configure-integrations root)]   ; chezstro-x8u, chezstro-3kh
+           (let* ([integrations (begin
+                                  ;; chezstro-pfu.5: config hooks may read the env too
+                                  (current-env (load-env root (config-ref 'env #f)))
+                                  (configure-integrations root))]   ; chezstro-x8u, chezstro-3kh
                   [_ (begin
                        (highlighting? (and (config-ref 'highlight #t) #t))
                        (markdown-transforms (map (lambda (np) (lambda (nodes) (run-hook np nodes)))   ; chezstro-hxn
                                                  (integration-procs integrations 'transform-markdown))))]
                   [html-transforms (integration-procs integrations 'transform-html)]
-                  ;; chezstro-pfu.5: checked before anything is built; integrations may add to it
-                  [_ (current-env (load-env root (config-ref 'env #f)))]
+                  ;; chezstro-pfu.5: again if an integration changed the declarations
+                  [_ (unless (equal? (config-ref 'env #f) (alist-ref config 'env #f))
+                       (current-env (load-env root (config-ref 'env #f))))]
                   [out-dir (let ([o (build-out-dir-override)])
                              (if o
                                  (begin (when (and (file-directory? o) (pair? (directory-list o))
