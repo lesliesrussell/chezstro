@@ -885,7 +885,10 @@
                   ("src/pages/local.ss" . "(define-component (Card name) `(b ,name))\n`(p (Card (@ (name \"n\"))))")
                   ("src/pages/_drafts/wip.ss" . "(not-yet-written)")
                   ("src/pages/.#index.ss" . "(editor-lock)")
-                  ("dist/notes.txt" . "mine")))])
+                  ("dist/notes.txt" . "mine")
+                  ;; a page expanded at top level keeps its macros to itself
+                  ("src/pages/m1.ss" . "(import (chezscheme))\n(define (my-local x) x)\n(define-syntax string-upcase (syntax-rules () [(_ x) (my-local x)]))\n`(p ,(string-upcase \"a\"))")
+                  ("src/pages/m2.ss" . "`(p ,(string-upcase \"b\"))")))])
     (let-values ([(problems pages) (check-site root)])
       (test "check: spliced attrs, own element name, local components, defaults reading props, _ and dot files, a foreign dist/"
             (map problem-message problems) '())))

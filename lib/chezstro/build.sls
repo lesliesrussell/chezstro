@@ -607,13 +607,19 @@ export const actions = new Proxy({}, {
       ;; forms: what to expand; fallback: tried when that doesn't expand
       ;; (a page with top-level import, say), or #f
       (define (check-file f forms fallback)
-        (let ([expanded (or (guard (c [#t #f]) (expand forms fenv))
-                            (and fallback (guard (c [#t #f]) (expand fallback fenv))))])
+        (let-values ([(expanded pfx)
+                      (let ([x (guard (c [#t #f]) (expand forms fenv))])
+                        (if (or x (not fallback))
+                            (values x prefix)
+                            ;; top-level forms can define macros: their own copy,
+                            ;; so nothing leaks into the files after
+                            (let ([own (copy-environment env #t)])
+                              (values (guard (c [#t #f]) (expand fallback own)) (env-prefix own)))))])
           (when expanded
             (for-each (lambda (s)
                         (unless names (set! names (environment-symbols env)))
                         (add! f "`~a` isn't defined~a" s (suggest s names)))
-                      (unbound-references expanded bound prefix))))
+                      (unbound-references expanded bound pfx))))
         (check-props f forms))
       ;; components the file defines itself (they shadow the project's, and a
       ;; component's own name in its output is the plain element)
