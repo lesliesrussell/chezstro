@@ -1332,7 +1332,7 @@
 ;; chezstro-2tg.2
 (group "hot css"
   (test "only .css changed"
-        (map (lambda (pair) (css-only-change? (car pair) (cdr pair)))
+        (map (lambda (pair) (css-only-change? (car pair) (cdr pair) "/p/src/islands"))
              '(((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 2) ("p.ss" . 1)))
                ((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 2) ("p.ss" . 2)))
                ((("a.css" . 1)) . (("a.css" . 1) ("b.CSS" . 5)))

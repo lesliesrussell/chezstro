@@ -588,7 +588,8 @@
                    (filter file-exists? (list config dotenv))))))
 
   ;; chezstro-2tg.2: signatures differ only in .css files
-  (define (css-only-change? old new)
+  (define (css-only-change? old new . maybe-islands-dir)
+    (define islands-dir (and (pair? maybe-islands-dir) (string-append (car maybe-islands-dir) "/")))
     (define (index sig) (let ([h (make-hashtable string-hash string=?)]) (for-each (lambda (e) (hashtable-set! h (car e) (cdr e))) sig) h))
     (let* ([ho (index old)] [hn (index new)]
            [differs (lambda (h) (lambda (e) (not (equal? (hashtable-ref h (car e) #f) (cdr e)))))]
@@ -596,7 +597,7 @@
       ;; an island's stylesheet is added by its script, which a swap keeps
       (and (pair? changed)
            (for-all (lambda (e) (and (string-suffix? ".css" (string-downcase (car e)))
-                                     (not (string-contains (car e) "/src/islands/"))))
+                                     (not (and islands-dir (string-prefix? islands-dir (car e))))))
                     changed))))
 
   (define (error-page message)
@@ -604,6 +605,7 @@
       `(html (head (meta (@ (charset "utf-8"))) (title "Build error · chezstro")
                    (style "body{font:15px/1.5 ui-monospace,Menlo,monospace;background:#1d1a16;color:#f4ead8;margin:0;padding:2rem}
 h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;padding:1rem;border-radius:6px;border-left:4px solid #ff8a65}")
+                   (script (*raw* "window.__chzErrorPage = true;"))   ; chezstro-2tg.2
                    (script (*raw* ,livereload-js)))
              (body (h1 "chezstro: build failed") (pre ,message)
                    (p "Fix the file and save; this page reloads automatically.")))))
@@ -1148,7 +1150,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         ;; wrong, and the next poll reloads)
         (let ([old signature] [ok-before (not last-error)])
           (set! signature (watch-signature root))
-          (unless (and old ok-before (css-only-change? old signature))
+          (unless (and old ok-before (css-only-change? old signature (path-join root "src" "islands")))
             (set! full-id (+ build-id 1))))
         (set! build-id (+ build-id 1))
         (guard (c [#t (set! last-error (condition->string c))

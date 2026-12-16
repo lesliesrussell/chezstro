@@ -114,7 +114,8 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
         const [n, full] = id.split(' ');
         const was = current.split(' ')[1];
         current = id;
-        if (full === undefined || full !== was) return location.reload();
+        // the dev error page comes back on any change, CSS too
+        if (full === undefined || full !== was || window.__chzErrorPage) return location.reload();
         swapping = swapping.then(() => hotCss(n)).then(() => console.debug('[chezstro] CSS updated')).catch(() => location.reload());
       }
     } catch (_) { /* server restarting */ }
