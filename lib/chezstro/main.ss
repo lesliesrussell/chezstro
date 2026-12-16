@@ -388,9 +388,9 @@ Options for dev, preview and serve:
           [(string=? cmd "dev")   ; chezstro-r4d.7: --open, and hotkeys in a terminal
            (serve-dev (project-dir rest) (host-opt opts) (port-opt opts)
                       (cons 'open (and (alist-ref opts 'open) #t))
-                      ;; chezstro-e11: whenever stdin is a terminal; the reader
-                      ;; waits while the job is in the background
-                      (cons 'hotkeys (and (not (alist-ref opts 'no-hotkeys)) (tty?))))]
+                      ;; chezstro-e11: whenever stdin and stdout are this process's
+                      ;; terminal; the reader waits while the job is in the background
+                      (cons 'hotkeys (and (not (alist-ref opts 'no-hotkeys)) (tty?) (controlling-terminal?))))]
           [(string=? cmd "info") (run-info (project-dir rest))]  ; chezstro-r4d.7
           [(member cmd '("preview" "serve"))   ; chezstro-px0
            (serve-preview (project-dir rest) (host-opt opts) (port-opt opts) cmd)]

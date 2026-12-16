@@ -35,8 +35,9 @@ bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
 
 In a terminal, `dev` takes one-letter commands: `o` + enter opens the browser,
-`r` rebuilds now, `q` quits, `h` lists them. They work once `dev` is the terminal's foreground job, so
-`chezstro dev &` followed by `fg` works too; `--no-hotkeys` turns them off. `dev --open` opens the browser when the
+`r` rebuilds now, `q` quits, `h` lists them. They work whenever `dev` is the
+terminal's foreground job, so `chezstro dev &` followed by `fg` works too;
+`--no-hotkeys` turns them off. `dev --open` opens the browser when the
 server starts.
 
 `check` builds into a scratch directory, which it then deletes, and leaves

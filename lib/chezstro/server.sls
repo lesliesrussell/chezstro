@@ -9,7 +9,7 @@
           parse-size http-date static-cache-control  ; chezstro-r4d.4
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           browse-url  ; chezstro-r4d.7
-          foreground-terminal?  ; chezstro-r4d.8
+          foreground-terminal? controlling-terminal?  ; chezstro-r4d.8, chezstro-e11
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
           rewrite-matcher  ; chezstro-pfu.1
@@ -67,6 +67,9 @@
   ;; job reading the terminal would be stopped by SIGTTIN)
   (define (foreground-terminal?)
     (let ([fg (c-tcgetpgrp 0)]) (and (> fg 0) (= fg (c-getpgrp)))))
+  ;; chezstro-e11: stdin is this process's controlling terminal, in front or
+  ;; not (after setsid, or for another tty, it never can be)
+  (define (controlling-terminal?) (> (c-tcgetpgrp 0) 0))
   (define SIG_IGN 1)
 
   (define (sockaddr-in host port)
