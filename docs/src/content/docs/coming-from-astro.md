@@ -9,7 +9,7 @@ Most Astro features have a direct counterpart. Each row names the Astro feature 
 | Astro | chezstro |
 |---|---|
 | `src/pages/about.astro` | `src/pages/about.ss`: forms evaluated top to bottom; the **last value** is the page (SXML) |
-| Markdoc (`.mdoc`) | `.mdoc` pages and entries: tags mapped to components with `(markdoc (tags (callout . Callout)))`, `{% $variables %}`, `if`/`else`, annotations; see [Markdoc](../markdoc/) |
+| Markdoc (`.mdoc`) | `.mdoc` pages and entries: tags mapped to components with `(markdoc (tags (callout . Callout)))`, `{% $variables %}`, `if`/`else`, `{% partial %}`, `{% table %}`, annotations; see [Markdoc](../markdoc/) |
 | MDX (`.mdx`) | `.mdx` pages and collection entries: `{(Card (@ (title "x")))}` (SXML), `{,(expr)}` (evaluated, `frontmatter` in scope), and `:::(Callout (@ (type "tip")))` ... `:::` containers whose Markdown body becomes the children |
 | `about.md` with `layout:` | same: frontmatter `layout: Post` names a component; it receives frontmatter, `headings` and `url` as props |
 | `[slug].astro` + `getStaticPaths` | `[slug].ss` + `(define (get-static-paths) (list (static-path '((slug . "a")) '((k . v))) ...))` |
@@ -30,6 +30,7 @@ Most Astro features have a direct counterpart. Each row names the Astro feature 
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
+| `prefetch` config, `data-astro-prefetch`, `prefetch()` from `astro:prefetch` | `(prefetch . #t)` or `((prefetch-all . #t) (default-strategy . "viewport"))`, `(data-prefetch "tap")` on links, `import { prefetch } from '/_chezstro/prefetch.js'`; see [Prefetch](../prefetch/) |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |

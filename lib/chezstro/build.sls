@@ -841,6 +841,25 @@ export const actions = new Proxy({}, {
           (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
                          dev-toolbar-js "</script>"))))
 
+;; chezstro-ui2.6
+  ;; (prefetch . #t), or ((prefetch-all . #t) (default-strategy . "viewport")):
+  ;; -> (strategy . all?), or #f when off
+  (define prefetch-strategies '("hover" "tap" "viewport" "load"))
+  (define (prefetch-setting)
+    (let ([p (config-ref 'prefetch #f)])
+      (cond
+        [(not p) #f]
+        [(eq? p #t) (cons "hover" #f)]
+        [(and (list? p) (for-all pair? p))
+         (for-each (lambda (e) (unless (memq (car e) '(prefetch-all default-strategy))
+                                 (fail "prefetch: unknown key ~a (there are prefetch-all and default-strategy)" (car e))))
+                   p)
+         (let ([s (let ([s (alist-ref p 'default-strategy "hover")]) (if (symbol? s) (symbol->string s) s))])
+           (unless (member s prefetch-strategies)
+             (fail "prefetch: default-strategy must be ~a" (string-join prefetch-strategies ", ")))
+           (cons s (and (alist-ref p 'prefetch-all #f) #t)))]
+        [else (fail "prefetch must be #t or ((prefetch-all . #t) (default-strategy . \"hover\"))")])))
+
   (define (finish-html html islands? styles)
     (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
                      ;; chezstro-9yf: code theme only on pages with code blocks
@@ -857,6 +876,15 @@ export const actions = new Proxy({}, {
                        (format "<script type=\"module\" src=\"~a\"></script>"
                                (path-join (config-ref 'base "/") "_chezstro/islands.js")))
                      html)]
+           ;; chezstro-ui2.6: the router, when a page has it, prefetches on hover itself
+           [html (let ([p (prefetch-setting)])
+                   (if (and p (not (string-contains html "name=\"chezstro-router\"")))
+                       (inject-before-head-close
+                         html
+                         (format "<meta name=\"chezstro-prefetch\" content=\"~a~a\"><script type=\"module\" src=\"~a\"></script>"
+                                 (car p) (if (cdr p) " all" "")
+                                 (path-join (config-ref 'base "/") "_chezstro/prefetch.js")))
+                       html))]
            [html (if (current-dev?)
                      (inject-before-head-close html (string-append "<script>" livereload-js "</script>"
                                                                    (dev-toolbar-snippet)))   ; chezstro-2tg.4
@@ -1380,6 +1408,9 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              framework-adapters))
                  (when (or router-used? (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js))
+                 ;; chezstro-ui2.6
+                 (when (prefetch-setting)
+                   (write-file-string (path-join out-dir "_chezstro" "prefetch.js") prefetch-js))
                  ;; chezstro-pfu.2
                  (when (project-actions project)
                    (write-file-string (path-join out-dir "_chezstro" "actions.js")

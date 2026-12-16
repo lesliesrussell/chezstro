@@ -41,6 +41,7 @@ order: 1
 | `node-timeout` | `60` | seconds one Node render or asset build may take before it's stopped; `#f` for no limit |
 | `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
+| `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |
 
 ## Server
 
