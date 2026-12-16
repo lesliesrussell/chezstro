@@ -29,6 +29,7 @@
           (chezstro server-islands)   ; chezstro-pfu.4
           (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
           (only (chezstro styles) expand-stylesheet)   ; chezstro-ui2.1
+          (only (chezstro island-modules) island-module)   ; chezstro-ui2.2
           (chezstro island-ssr))   ; chezstro-2tg.1
 
   ;; chezstro-pfu.7.1
@@ -253,7 +254,9 @@
       ;; chezstro-2tg.1: framework components render on the server (Node);
       ;; with no client they stay HTML, with client "only" browser-only
       (let ([server-html (and framework (not (string=? client "only"))
-                              (render-framework-island name framework (src-path "islands" (string-append name ".js"))
+                              (render-framework-island name framework
+                                                       ;; chezstro-ui2.2: a TypeScript or JSX island, compiled
+                                                       (or (island-module name) (src-path "islands" (string-append name ".js")))
                                                        (if (null? island-props) "{}" (json->string island-props))))])
       (if static?
           `(*raw* ,server-html)

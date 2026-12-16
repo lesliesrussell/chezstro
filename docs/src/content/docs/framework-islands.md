@@ -30,7 +30,8 @@ react` writes it):
 ```scheme
 ;; chezstro.config.ss: where the browser gets each package
 (import-map . (("react" . "https://esm.sh/react@19")
-               ("react-dom/client" . "https://esm.sh/react-dom@19/client")))
+               ("react-dom/client" . "https://esm.sh/react-dom@19/client")
+               ("react/jsx-runtime" . "https://esm.sh/react@19/jsx-runtime")))
 ```
 
 ```scheme
@@ -41,8 +42,42 @@ react` writes it):
 `src/islands/Chart.js` default-exports the component. On the server its
 imports (`react` and so on) resolve from `node_modules`, in the browser
 through the import map, so keep the versions the same. Plain JS works as
-is, e.g. `htm` or `h()` calls. For JSX or `.vue` files, compile them with
-your framework's tooling into an ES module in `src/islands/`.
+is, e.g. `htm` or `h()` calls.
+
+## TypeScript and JSX
+
+Write the component as `Chart.tsx` (or `.ts`, `.jsx`) and install esbuild:
+
+```sh
+npm install esbuild
+```
+
+```tsx title="src/islands/Chart.tsx"
+import { useState } from 'react';
+import { scale } from './lib/scale.ts';
+
+export default function Chart({ points }: { points: number[] }) {
+  const [zoom, setZoom] = useState(1);
+  return <svg onClick={() => setZoom(zoom * 2)}>{/* ... */}</svg>;
+}
+```
+
+- **Compilation:** chezstro compiles it with esbuild, in the same Node
+  process. The browser loads it as `_islands/Chart.js`, and the server
+  renders from the same file.
+- **Imports:** the island's own imports (`./lib/scale.ts`) are bundled in.
+  npm packages stay imports, resolved by the import map and `node_modules`
+  as above, so every island shares one copy of the framework.
+- **JSX:** uses the automatic runtime, so the import map also needs
+  `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.
+  JSX is React's unless the import map has Preact and not React. Set
+  `(jsx-import-source . "preact")` in the config, or `jsx`/`jsxImportSource`
+  in a `tsconfig.json`, to choose.
+- **Types:** not checked, as in Astro's build: run `tsc --noEmit` for that.
+- **One source per island:** `Chart.js` and `Chart.tsx` together are an
+  error. Files in subfolders and `.d.ts` files are helpers, never islands.
+- **Svelte, Solid and `.vue` files:** they need their own compilers. Build
+  them into an ES module in `src/islands/` with your framework's tooling.
 
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,

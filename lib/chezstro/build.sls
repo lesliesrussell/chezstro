@@ -44,7 +44,8 @@
           (chezstro server-islands)  ; chezstro-pfu.4
           (only (chezstro sodium) aead-random-nonce?)
           (only (chezstro fonts) reset-fonts! prepare-fonts! font-source-files font-cache-dir)   ; chezstro-2tg.5
-          (only (chezstro styles) reset-stylesheets! prepare-stylesheets! stylesheet-manifest-file))   ; chezstro-ui2.1
+          (only (chezstro styles) reset-stylesheets! prepare-stylesheets! stylesheet-manifest-file)   ; chezstro-ui2.1
+          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!))   ; chezstro-ui2.2
 
   (define default-config
     '((site . #f)
@@ -1088,6 +1089,11 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                   (unless (or (string-prefix? "/" rel) (member ".." (path-split-segments rel)) (string-prefix? "src/" rel))
                     (when (file-regular? (path-join root rel)) (copy-file (path-join root rel) (path-join bundle "project" rel)))))
                 (font-source-files))
+      ;; chezstro-ui2.2: compiled islands, which a server rendering them imports
+      (let ([c (path-join root ".chezstro-cache" "islands")])
+        (when (file-directory? c)
+          (for-each (lambda (f) (copy-file (path-join c f) (path-join bundle "project" ".chezstro-cache" "islands" f)))
+                    (directory-walk c))))
       ;; chezstro-ui2.1: the processed stylesheets' names, so the server needn't redo them
       (let ([m (stylesheet-manifest-file)])
         (when (file-regular? m) (copy-file m (path-join bundle "project" ".chezstro-cache" "styles.ss"))))
@@ -1152,6 +1158,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (reset-components!)
              (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
              (reset-island-ssr!)   ; chezstro-2tg.1
+             (reset-island-modules!)   ; chezstro-ui2.2
              (reset-fonts!)   ; chezstro-2tg.5
              (reset-stylesheets!)   ; chezstro-ui2.1
              ;; chezstro-7n4
@@ -1351,13 +1358,16 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                (let ([islands-dir (src-path "islands")])
                  (vector-for-each
                    (lambda (name)
-                     (unless (file-exists? (path-join islands-dir (string-append name ".js")))
-                       (fail "island ~a is used by ~a but src/islands/~a.js does not exist"
+                     (unless (island-source name)   ; chezstro-ui2.2: or .ts, .tsx, .jsx
+                       (fail "island ~a is used by ~a but src/islands/~a.js (or .ts, .tsx, .jsx) does not exist"
                              name (hashtable-ref islands-used name "?") name)))
                    (hashtable-keys islands-used))
                  (for-each (lambda (rel)
-                             (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
+                             ;; chezstro-ui2.2: TypeScript and JSX are served compiled
+                             (unless (compiled-island-ext? rel)
+                               (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel))))
                            (directory-walk islands-dir))
+                 (emit-island-modules! out-dir)   ; chezstro-ui2.2
                  ;; chezstro-px0: on-demand pages may use either runtime
                  (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project))
                            (server-islands-used))   ; chezstro-pfu.4: islands inside server islands

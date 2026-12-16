@@ -168,6 +168,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` (server-rendered, hydrated), `svelte` / `solid-js` (`client:only`) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
+| TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -232,8 +233,14 @@ react` writes it):
 `src/islands/Chart.js` default-exports the component. On the server its
 imports (`react` and so on) resolve from `node_modules`, in the browser
 through the import map, so keep the versions the same. Plain JS works as
-is, e.g. `htm` or `h()` calls. For JSX or `.vue` files, compile them with
-your framework's tooling into an ES module in `src/islands/`.
+is, e.g. `htm` or `h()` calls. An island written as `Chart.tsx` (or `.ts`,
+`.jsx`) is compiled with esbuild (`npm install esbuild`) in the same Node
+process. Its own imports are bundled in, and npm packages stay on the import
+map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
+JSX is React's unless the import map has only Preact, or
+`(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
+aren't checked. Svelte, Solid and `.vue` files need their own compilers:
+build them into an ES module in `src/islands/`.
 
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,

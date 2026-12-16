@@ -183,10 +183,12 @@
        (integrations "sitemap"))
       ("react" "React islands: (island (@ (framework \"react\") ...))"
        (import-map ("react" . "https://esm.sh/react@19")
-                   ("react-dom/client" . "https://esm.sh/react-dom@19/client")))
+                   ("react-dom/client" . "https://esm.sh/react-dom@19/client")
+                   ("react/jsx-runtime" . "https://esm.sh/react@19/jsx-runtime")))   ; chezstro-ui2.2: JSX islands
       ("preact" "Preact islands"
        (import-map ("preact" . "https://esm.sh/preact@10")
-                   ("preact/hooks" . "https://esm.sh/preact@10/hooks")))
+                   ("preact/hooks" . "https://esm.sh/preact@10/hooks")
+                   ("preact/jsx-runtime" . "https://esm.sh/preact@10/jsx-runtime")))   ; chezstro-ui2.2: JSX islands
       ("vue" "Vue islands"
        (import-map ("vue" . "https://esm.sh/vue@3")))
       ("svelte" "Svelte 5 islands (compile components to JS first)"
