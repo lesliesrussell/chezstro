@@ -24,7 +24,7 @@
           response-state-status response-state-headers
           response-state-status-set!  ; chezstro-pfu.1
           response response? response-status response-body response-headers
-          stream-response stream-body? stream-body-proc   ; chezstro-2tg.8
+          stream-response stream-body? stream-body-proc headers-sent wrap-stream   ; chezstro-2tg.8
           redirect on-demand?
           request-method request-path request-url request-query request-header request-cookie
           request-form request-body set-status! set-header! set-cookie!
@@ -153,7 +153,11 @@
 
   (define (state who)
     (req who)
-    (current-response-state))
+    (let ([st (current-response-state)])
+      ;; chezstro-2tg.8: inside a stream's producer
+      (when (eq? st headers-sent)
+        (error who "the headers were already sent: set status, headers and cookies before returning the stream-response"))
+      st))
 
   (define (set-status! code)
     ;; chezstro-pfu.7.2: 1xx are interim answers, never the final one
@@ -213,6 +217,11 @@
   ;; A response sent in pieces as they are made: (proc send) calls (send x)
   ;; with strings, bytevectors or SXML, and each goes out at once.
   (define-record-type stream-body (fields proc))
+  (define headers-sent (string->uninterned-symbol "headers-sent"))
+  ;; res with its producer replaced by (wrap producer)
+  (define (wrap-stream res wrap)
+    (make-response (response-status res) (response-headers res)
+                   (make-stream-body (wrap (stream-body-proc (response-body res))))))
   (define stream-response
     (case-lambda
       [(proc) (stream-response proc 200 '())]

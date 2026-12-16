@@ -1350,11 +1350,27 @@
       (let loop ([bvs bvs] [i 0]) (unless (null? bvs) (bytevector-copy! (car bvs) 0 out i (bytevector-length (car bvs))) (loop (cdr bvs) (+ i (bytevector-length (car bvs))))))
       out))
   (define (body-of text) (substring text (+ 4 (string-contains text "\r\n\r\n")) (string-length text)))
+  (define kept #f)
+  ;; the producer of an on-demand stream, run with a collecting send
+  (define (run-stream files)
+    (let* ([root (make-project (car files) (cdr files))]
+           [p (build-result-project (build-site root))]
+           [res (render-on-demand p (car (project-on-demand p)) '() (make-request "GET" "/" "/?q=hi" '() (make-bytevector 0)))]
+           [out '()])
+      (guard (c [#t (list 'error (condition-message c))])
+        ((stream-body-proc (response-body res)) (lambda (x) (set! out (cons (if (bytevector? x) (utf8->string x) x) out))))
+        (apply string-append (reverse out)))))
+
   (test "chunks, SXML and empty sends"
-        (let ([w (wire (lambda (send) (send "hello") (send "") (send '(p "x")) (send (string->utf8 "é"))) #t)])
+        (let ([w (wire (lambda (send) (send "hello") (send "") (send (string->utf8 "é"))) #t)])
           (list (contains? w "Transfer-Encoding: chunked") (contains? w "X-A: 1") (contains? w "Content-Length")
                 (body-of w)))
-        '(#t #t #f "5\r\nhello\r\n8\r\n<p>x</p>\r\n2\r\né\r\n0\r\n\r\n"))
+        '(#t #t #f "5\r\nhello\r\n2\r\né\r\n0\r\n\r\n"))
+  (test "a send kept after the stream ended is dead"
+        (begin
+          (wire (lambda (send) (set! kept send) (send "a")) #t)
+          (guard (c [#t (condition-message c)]) (kept "late") 'wrote))
+        "the stream has ended (the client went away, or the response is finished)")
   (test "HTTP/1.0: no chunks, closed after"
         (let ([w (wire (lambda (send) (send "a") (send "b")) #f)])
           (list (contains? w "Transfer-Encoding") (contains? w "Connection: close") (body-of w)))
@@ -1368,6 +1384,23 @@
         (build-site (make-project "stream-pre" '(("chezstro.config.ss" . "()")
                                                  ("src/pages/index.ss" . "(stream-response (lambda (send) (send \"x\")))"))))
         "needs a server")
+  (test "the producer has the request, locals and components; SXML is expanded"
+        (run-stream '("stream-ctx" ("chezstro.config.ss" . "((output . server) (title . \"T\"))")
+                      ("src/middleware.ss" . "(define (on-request next) (local-set! 'who \"mw\") (next))")
+                      ("src/components/Card.ss" . "(define-component (Card t) `(b ,t))")
+                      ("src/pages/index.ss" . "(stream-response (lambda (send) (send (format \"~a ~a ~a \" (request-query \"q\") (local-ref 'who) (config-ref 'title))) (send '(p (Card (@ (t \"c\")))))))")))
+        "hi mw T <p><b>c</b></p>")
+  (test "headers and the session are sealed inside the producer"
+        (list (run-stream '("stream-seal1" ("chezstro.config.ss" . "((output . server))")
+                            ("src/pages/index.ss" . "(stream-response (lambda (send) (set-header! \"X\" \"1\")))")))
+              (run-stream '("stream-seal2" ("chezstro.config.ss" . "((output . server))")
+                            ("src/pages/index.ss" . "(stream-response (lambda (send) (send (format \"~a\" (session-get 'n 0))) (session-set! 'n 1)))"))))
+        '((error "the headers were already sent: set status, headers and cookies before returning the stream-response")
+          (error "the session cookie was already sent: change the session before returning the stream-response")))
+  (test-error "send rejects other values"
+        (let ([r (run-stream '("stream-bad" ("chezstro.config.ss" . "((output . server))") ("src/pages/index.ss" . "(stream-response (lambda (send) (send 42)))")))])
+          (if (pair? r) (error 't (cadr r)) r))
+        "send takes a string, a bytevector or an SXML element")
   (test "on demand, a stream passes through the middleware"
         (let* ([root (make-project "stream-od" '(("chezstro.config.ss" . "((output . server))")
                                                 ("src/middleware.ss" . "(define (on-request next) (set-header! \"X-Mw\" \"1\") (next))")

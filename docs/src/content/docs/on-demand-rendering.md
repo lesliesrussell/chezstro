@@ -54,15 +54,28 @@ are ready, instead of all at once:
   200 '(("Content-Type" . "text/plain")))
 ```
 
-`send` takes a string, a bytevector or SXML (written as HTML), and each
-call goes to the browser at once. That suits slow data, large exports and
-server-sent events. Pages can stream too: send the `<head>` first and the
-slow parts after.
+`send` takes a string, a bytevector or an SXML element, and each call goes
+to the browser at once. That suits slow data, large exports and
+server-sent events.
 
-- The headers go out before the producer runs, so set the status, headers
-  and cookies before returning the response. The producer runs after the
-  page and the middleware are done: read anything you need from the
-  request beforehand, and don't call `set-header!` or the session inside it.
+- **Context.** The producer runs after the page and the middleware have
+  returned, but with the same request, locals, config and session (to read)
+  around it. SXML is expanded like a page, components included; their
+  scoped styles come inline, since the `<head>` may be gone already.
+- **What's sealed.** The headers went out before the producer runs, so set
+  the status, headers and cookies before returning the response:
+  `set-header!`, `set-cookie!` and changing the session are errors inside it.
+- **Whole pages.** A streamed page is sent exactly as written: start with
+  `"<!doctype html>"` and your own `<head>`. chezstro adds nothing to it (no
+  island or live-reload scripts, no integration `transform-html` hooks).
+- **`send` belongs to its stream.** Once the producer returns (or fails, or
+  the client leaves), `send` raises "the stream has ended" instead of
+  writing. Other threads may call it while the stream is open, one chunk at
+  a time: a list of subscribers' `send`s works for server-sent events.
+- **Limits.** At most 32 streams are open at once; more get a `503` with
+  `Retry-After`, so long streams can't take every connection. A producer
+  that waits for events only notices a client that left when it next sends:
+  send a comment line (`": ping\n\n"`) every 15 s or so.
 - Middleware sees the response but not its contents (`response-body` is a
   stream). Streams aren't gzipped, and `X-Accel-Buffering: no` asks proxies
   such as nginx not to hold the pieces back.

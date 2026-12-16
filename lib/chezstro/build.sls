@@ -229,6 +229,7 @@
                                                                                      (request-headers* req) (request-body-bytes req)))))))))])
                  (let* ([final (response-state-headers state)]
                         [status (response-state-status state)])
+                   (stream-in-context p   ; chezstro-2tg.8
                    (session-finish   ; chezstro-pfu.3
                    (if (not snap)
                        (apply-state res status final #t)
@@ -236,7 +237,35 @@
                        (let* ([before (filter (lambda (h) (memq h (cdr snap))) final)]
                               [after (filter (lambda (h) (not (memq h (cdr snap)))) final)]
                               [res (apply-state res (and (car snap) (= (response-status res) 200) (car snap)) before #f)])
-                         (apply-state res status after #t)))))))))))
+                         (apply-state res status after #t))))))))))))
+
+;; chezstro-2tg.8
+  ;; A stream's producer runs after the request is answered, on the
+  ;; server's side; give it this request's context back: the project, the
+  ;; request, locals, the session (read only) and components for SXML.
+  ;; Headers and cookies are sealed: they already went out.
+  (define (stream-in-context p res)
+    (if (not (stream-body? (response-body res)))
+        res
+        (let ([req (current-request)] [locals (current-locals)] [page (current-page)]
+              [sess (current-session)] [action (current-action-result)])
+          (seal-session! sess)
+          (wrap-stream res
+            (lambda (proc)
+              (lambda (send)
+                (with-project p
+                  (lambda ()
+                    (parameterize ([current-request req] [current-locals locals] [current-page page]
+                                   [current-session sess] [current-action-result action]
+                                   [current-response-state headers-sent] [aead-random-nonce? #t]
+                                   [page-styles #f])   ; components keep their styles inline
+                      (with-component-scope
+                        (lambda ()
+                          (proc (lambda (x)
+                                  (send (cond
+                                          [(or (string? x) (bytevector? x)) x]
+                                          [(and (pair? x) (symbol? (car x))) (sxml->html (expand-sxml x))]
+                                          [else (error 'send "send takes a string, a bytevector or an SXML element" x)])))))))))))))))
 
   ;; res with headers set (and status, unless #f). Set-Cookie always adds;
   ;; another header replaces res's (over? #t) or fills a gap (#f).
@@ -385,6 +414,8 @@ export const actions = new Proxy({}, {
         (if (not mw)
             (thunk)
             (let ([res (run-middleware mw (lambda () (response (thunk) 200 '())) #f)])
+              (when (stream-body? (response-body res))   ; chezstro-2tg.8
+                (fail "middleware answered ~a with a streamed response, but this page is prerendered: add (define prerender #f) to render it per request" url))
               (unless (= (response-status res) 200)
                 (fail "middleware answered ~a with status ~a, but this page is prerendered: add (define prerender #f) to render it per request, or check (on-demand?) in the middleware"
                       url (response-status res)))
