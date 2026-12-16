@@ -1451,6 +1451,63 @@
           (list (contains? (read-file-string (path-join root "dist/intro/index.html")) "<h1 id=\"hi-v2\">Hi v2</h1><aside class=\"tip\"><p>x</p></aside>")
                 (contains? (read-file-string (path-join root "dist/index.html")) "<aside class=\"note\"><p>y</p></aside>")))
         '(#t #t))
+  ;; chezstro-ui2.13
+  (test "a partial, relative to its file, with its own variables and the page's"
+        (let ([root (make-project "mdoc-partial" '(("chezstro.config.ss" . "((markdoc . ((variables . ((site . \"S\"))))))")
+                                                   ("src/pages/a.mdoc" . "{% partial file=\"_p/hi.mdoc\" variables={who: \"you\", \"n-x\": [1, 2]} /%}\n")
+                                                   ("src/pages/_p/hi.mdoc" . "Hi {% $who %} at {% $site %}\n\n{% partial file=\"_in.mdoc\" /%}\n")
+                                                   ("src/pages/_p/_in.mdoc" . "*in*\n")))])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist/a/index.html")) "<p>Hi you at S</p><p><em>in</em></p>"))
+        #t)
+  (test-error "a partial that includes itself"
+        (let ([root (make-project "mdoc-loop" '(("src/pages/a.mdoc" . "{% partial file=\"_l.mdoc\" /%}\n")
+                                                ("src/pages/_l.mdoc" . "{% partial file=\"_l.mdoc\" /%}\n")))])
+          (build-site root))
+        "partial _l.mdoc includes itself")
+  (test-error "a missing partial"
+        (let ([root (make-project "mdoc-nopart" '(("src/pages/a.mdoc" . "{% partial file=\"_x.mdoc\" /%}\n")))])
+          (build-site root))
+        "partial _x.mdoc: no file")
+  (test "a table: the first row is the head, cells hold Markdown, annotations apply"
+        (parameterize ([markdoc-enabled? #t])
+          (markdown->sxml "{% table .t %}\n* A\n* **B**\n---\n* 1\n* `2`\n---\n* 3\n* 4\n{% /table %}\n"))
+        '((table (@ (class "t")) (thead (tr (th "A") (th (strong "B"))))
+                 (tbody (tr (td "1") (td (code "2"))) (tr (td "3") (td "4"))))))
+  (test "a --- in a code block inside a cell doesn't split the row"
+        (let ([html (sxml->html (parameterize ([markdoc-enabled? #t])
+                                  (markdown->sxml "{% table %}\n* A\n---\n* x\n\n  ```\n  ---\n  ```\n{% /table %}\n")))])
+          (list (length (filter (lambda (i) (string-prefix? "<tr>" (substring html i (string-length html))))
+                                (iota (string-length html))))
+                (contains? html "<span class=\"line\">---</span>")))
+        '(2 #t))
+  (test-error "a partial that includes itself through ./ or .."
+        (let ([root (make-project "mdoc-loop2" '(("src/pages/a.mdoc" . "{% partial file=\"sub/_a.mdoc\" /%}\n")
+                                                 ("src/pages/sub/_a.mdoc" . "{% partial file=\"../sub/./_a.mdoc\" /%}\n")))])
+          (build-site root))
+        "includes itself")
+  (test "a partial: frontmatter dropped, its own link definitions, / from the root, errors name it"
+        (let ([root (make-project "mdoc-part2" '(("src/pages/a.mdoc" . "[d]\n\n{% partial file=\"/src/_p/x.mdoc\" /%}\n\nafter [d]\n")
+                                                 ("src/_p/x.mdoc" . "---\ntitle: X\n---\nin [d]\n\n[d]: /p\n")
+                                                 ("src/pages/b.mdoc" . "{% partial file=\"../_p/bad.mdoc\" /%}\n")
+                                                 ("src/_p/bad.mdoc" . "{% nosuch %}\nx\n{% /nosuch %}\n")))])
+          (list (guard (e [#t (contains? (condition-message e) "in partial tests/.tmp/mdoc-part2/src/_p/bad.mdoc: unknown tag {% nosuch %}")]) (build-site root) #f)
+                (begin (delete-file (path-join root "src/pages/b.mdoc")) (build-site root)
+                       (let ([h (read-file-string (path-join root "dist/a/index.html"))])
+                         (list (contains? h "<p>[d]</p><p>in <a href=\"/p\">d</a></p><p>after [d]</p>") (contains? h "title: X"))))))
+        '(#t (#t #f)))
+  (test "table rows: breaks inside a cell, ***, conditional rows, an empty head"
+        (parameterize ([markdoc-enabled? #t] [markdoc-variables '((x . #t) (y . #f))])
+          (map (lambda (s) (sxml->html (markdown->sxml s)))
+               '("{% table %}\n* A\n---\n* a\n\n  ---\n\n  after\n{% /table %}\n"
+                 "{% table %}\n* H\n***\n* a\n{% if $x %}\n---\n* b\n{% /if %}\n{% if $y %}\n---\n* c\n{% /if %}\n{% /table %}\n"
+                 "{% table %}\n---\n* a\n{% /table %}\n")))
+        '("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td><p>a</p><hr><p>after</p></td></tr></tbody></table>"
+          "<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>"
+          "<table><thead></thead><tbody><tr><td>a</td></tr></tbody></table>"))
+  (test-error "a table row that isn't a list"
+        (parameterize ([markdoc-enabled? #t]) (markdown->sxml "{% table %}\nplain\n{% /table %}\n"))
+        "each row is a list")
   (test-error "a bad tags table is an error"
         (let ([root (make-project "mdoc-bad" '(("chezstro.config.ss" . "((markdoc . ((tags . ((callout . \"Callout\"))))))") ("src/pages/a.mdoc" . "x")))])
           (build-site root))
