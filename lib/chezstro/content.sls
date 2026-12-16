@@ -10,7 +10,8 @@
 ;;     (draft boolean #f)          ; optional with default
 ;;     (tags (list string) '()))
 ;;
-;; Types: string number integer boolean date symbol any list (list T).
+;; Types: string number integer boolean date symbol any list (list T),
+;; (reference c).
 ;;
 ;; chezstro-pfu.6: a collection may instead be fed by a loader, and fields
 ;; may refer to entries of other collections:
@@ -23,7 +24,7 @@
 ;;     (loader (lambda () (fetch-json "https://example.com/releases.json")) (max-age . 3600)))
 (library (chezstro content)
   (export define-collection register-collection! reset-content!
-          glob file register-loader! fetch-text fetch-json loader-watch-paths   ; chezstro-pfu.6
+          glob file register-loader! fetch-text fetch-json loader-watch-paths loader-walk   ; chezstro-pfu.6
           reference? reference-collection reference-id get-entries
           get-collection get-entry
           entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
@@ -93,7 +94,7 @@
       [(eq? type 'symbol) (or (symbol? v) (string? v))]
       [(eq? type 'list) (list? v)]
       ;; chezstro-pfu.6: an id or slug in the named collection
-      [(and (pair? type) (eq? (car type) 'reference)) (or (string? v) (symbol? v) (reference? v))]
+      [(and (pair? type) (eq? (car type) 'reference)) (or (string? v) (symbol? v) (and (integer? v) (exact? v)) (reference? v))]
       [(and (pair? type) (eq? (car type) 'list))
        (and (list? v) (for-all (lambda (x) (type-ok? (cadr type) x)) v))]
       [else (error 'define-collection "unknown field type" type)]))
@@ -108,8 +109,8 @@
                 (let* ([f (car spec)] [field (car f)] [type (cadr f)]
                        [present (assq field data)])
                   (cond
-                    [(and (not present) (caddr f))
-                     (loop (cdr spec) (append data (list (cons field (cadddr f)))))]
+                    [(and (not present) (caddr f))   ; chezstro-pfu.6: then converted like a given value
+                     (loop spec (append data (list (cons field (cadddr f)))))]
                     [(not present)
                      (error 'content (format "~a: missing required field `~a` (collection ~a)" file field collection))]
                     [(not (type-ok? type (cdr present)))
@@ -120,7 +121,7 @@
                           (not (reference? (cdr present)))
                           (not (and (list? (cdr present)) (for-all reference? (cdr present)))))
                      (let* ([target (symbol->string (cadr (if (eq? (car type) 'list) (cadr type) type)))]
-                            [mk (lambda (v) (if (reference? v) v (make-reference target (if (symbol? v) (symbol->string v) v))))]
+                            [mk (lambda (v) (if (reference? v) v (make-reference target (id-string v))))]
                             [v (if (eq? (car type) 'list) (map mk (cdr present)) (mk (cdr present)))])
                        (loop (cdr spec) (map (lambda (p) (if (eq? (car p) field) (cons field v) p)) data)))]
                     [(and (eq? type 'symbol) (string? (cdr present)))
@@ -179,6 +180,7 @@
            (vector->list (hashtable-values loaders)))))
 
   (define (register-loader! name loader opts)
+    (set! loader-out-dir (path-join (current-root) (let ([o (config-ref 'out-dir "dist")]) (if (string? o) o "dist"))))
     (unless (or (glob-loader? loader) (file-loader? loader) (procedure? loader))
       (error 'define-collection "a loader is (glob pattern), (file path) or a procedure" loader))
     (hashtable-set! loaders (if (symbol? name) (symbol->string name) name) (cons loader opts)))
@@ -191,21 +193,41 @@
                   (hashtable-set! seen (entry-id e) #t))
                 es)))
 
+  ;; Hidden drafts aren't checked; a reference to one is reported as such.
   (define (check-references! es)
     (for-each
       (lambda (e)
-        (for-each
-          (lambda (p)
-            (for-each (lambda (r)
-                        (when (reference? r)
-                          (unless (get-entry r)
-                            (error 'content (format "~a: field `~a` refers to ~a/~a, which doesn't exist"
-                                                    (entry-label e) (car p) (reference-collection r) (reference-id r))))))
-                      (if (list? (cdr p)) (cdr p) (list (cdr p)))))
-          (entry-data e)))
+        (unless (and (entry-draft? e) (not (drafts-visible?)))
+          (for-each
+            (lambda (p)
+              (for-each (lambda (r)
+                          (when (and (reference? r) (not (get-entry r)))
+                            (error 'content (format "~a: field `~a` refers to ~a/~a, ~a"
+                                                    (entry-label e) (car p) (reference-collection r) (reference-id r)
+                                                    (if (any-entry r) "which is a draft" "which doesn't exist")))))
+                        (if (list? (cdr p)) (cdr p) (list (cdr p)))))
+            (entry-data e))))
       es))
 
-  (define (entry-label e) (or (entry-file e) (format "~a/~a" (entry-collection e) (entry-id e))))
+  ;; the referenced entry even when it is a hidden draft
+  (define (any-entry r)
+    (let ([es (with-mutex cache-lock (hashtable-ref cache (reference-collection r) #f))])
+      (and es (find (lambda (x) (or (string=? (entry-id x) (reference-id r)) (string=? (entry-slug x) (reference-id r)))) es))))
+
+  (define (entry-label e) (or (entry-file e) (format "collection ~a, entry ~a" (entry-collection e) (entry-id e))))
+
+  ;; Files under dir for loaders and for dev to watch: no hidden files or
+  ;; directories, no node_modules, nothing in the output directory, and no
+  ;; symbolic links.
+  (define loader-out-dir #f)   ; the output directory, set when loaders register
+  (define (loader-walk dir)
+    (let-values ([(files links) (directory-walk/no-links dir)])
+      (filter (lambda (rel)
+                (and (not (exists (lambda (s) (or (string-prefix? "." s) (string=? s "node_modules"))) (path-split-segments rel)))
+                     (not (and loader-out-dir
+                               (let ([full (path-join dir rel)])
+                                 (string-prefix? (string-append loader-out-dir "/") full))))))
+              files)))
 
   (define (run-loader name loader+opts)
     (let ([loader (car loader+opts)] [opts (cdr loader+opts)])
@@ -254,12 +276,12 @@
         (filter (lambda (x) x)
                 (map (lambda (rel)
                        (and (glob-match? pats (path-split-segments rel))
+                            (not (exists (lambda (s) (string-prefix? "_" s)) (path-split-segments rel)))
                             (if (string-suffix? ".json" rel)
                                 (json-file-entry name dir rel)
                                 (or (load-entry name dir rel)
-                                    (and (not (exists (lambda (s) (string-prefix? "_" s)) (path-split-segments rel)))
-                                         (error 'glob (format "collection ~a: can't load ~a (use .md, .mdx, .ss or .json)" name (path-join base rel))))))))
-                     (sort string<? (directory-walk dir)))))))
+                                    (error 'glob (format "collection ~a: can't load ~a (use .md, .mdx, .ss or .json)" name (path-join base rel)))))))
+                     (sort string<? (loader-walk dir)))))))
 
   (define (json-file-entry name dir rel)
     (let* ([f (path-join dir rel)]
@@ -289,10 +311,10 @@
        (map (lambda (r)
               (let ([id (id-string (alist-ref r 'id))])
                 (unless id (error 'file (format "~a: an entry has no id" where)))
-                (make-data-entry name id r where)))
+                (make-data-entry name id r (and (file-exists? where) where))))
             records)]
       [(and (list? records) (for-all (lambda (r) (and (pair? r) (id-string (car r)) (list? (cdr r)))) records))
-       (map (lambda (r) (make-data-entry name (id-string (car r)) (cdr r) where)) records)]
+       (map (lambda (r) (make-data-entry name (id-string (car r)) (cdr r) (and (file-exists? where) where))) records)]
       [else (error 'file (format "~a must hold a list of records with an id, or a record keyed by id" where))]))
 
   (define (file-entries name path)
@@ -310,19 +332,22 @@
     (let* ([cache-file (path-join (current-root) ".chezstro-cache" "content" (string-append name ".ss"))]
            [fresh (and (number? max-age) (> max-age 0) (file-exists? cache-file)
                        (< (- (time-second (current-time)) (time-second (file-modification-time cache-file))) max-age)
-                       (guard (c [#t #f]) (call-with-input-file cache-file read)))]
+                       (let ([d (guard (c [#t #f]) (call-with-input-file cache-file read))]) (and (list? d) d)))]
            [records (or fresh (proc))])
       (unless (list? records) (error 'define-collection (format "collection ~a: the loader must return a list of records" name)))
       (when (and (not fresh) (number? max-age) (> max-age 0))
         (guard (c [#t (void)])   ; data that can't be written back isn't cached
           (let ([text (with-output-to-string (lambda () (write records)))])
             (when (equal? (read (open-input-string text)) records)
-              (write-file-string cache-file text)))))
-      (records->entries name records #f)))
+              ;; written aside and renamed, so a reader never sees half a file
+              (let ([tmp (string-append cache-file "." (unique-suffix) ".tmp")])
+                (write-file-string tmp text)
+                (rename-file tmp cache-file))))))
+      (records->entries name records (format "collection ~a" name))))
 
   ;; (fetch-text url): the body of a GET, through curl. Fails on HTTP errors.
   (define (fetch-text url)
-    (unless (and (string? url) (or (string-prefix? "https://" url) (string-prefix? "http://" url)))
+    (unless (and (string? url) (let ([u (string-downcase url)]) (or (string-prefix? "https://" u) (string-prefix? "http://" u))))
       (error 'fetch-text "expected an http(s) URL" url))
     (unless (zero? (system "command -v curl >/dev/null 2>&1"))
       (error 'fetch-text "needs curl on PATH" url))
@@ -333,7 +358,7 @@
         (lambda ()
           (let ([rc (system (format "curl -fsSL --max-time 30 -o ~a -- ~a 2>/dev/null"
                                     (shell-quote tmp) (shell-quote url)))])
-            (unless (zero? rc) (error 'fetch-text "request failed" url))
+            (unless (zero? rc) (error 'fetch-text (format "request failed (curl exit ~a: 22 is an HTTP error, 28 a timeout, 6 an unknown host)" rc) url))
             (let ([t (read-file-string tmp)]) (if (string? t) t ""))))
         (lambda () (when (file-exists? tmp) (delete-file tmp))))))
 
@@ -351,7 +376,11 @@
     (let ([cfg (let ([c (current-config)]) (and (list? c) (assq 'drafts c)))])
       (if cfg (and (cdr cfg) #t) (current-dev?))))
 
-  ;; All entries of a collection (sorted by id), optionally filtered.
+  ;; chezstro-pfu.6: procedure-loader entries have no file
+  (define (mdx-entry? e) (and (entry-file e) (string-suffix? ".mdx" (entry-file e)) #t))
+
+  ;; All entries of a collection (sorted by id for directories and globs, in
+  ;; file order for `file` and procedure loaders), optionally filtered.
   (define get-collection
     (case-lambda
       [(name) (get-collection name #f)]
@@ -369,8 +398,10 @@
                                              (map (lambda (rel) (load-entry name dir rel)) (directory-walk dir))))))])
                      (check-unique-ids! name es)
                      (with-mutex cache-lock (hashtable-set! cache name es))
-                     ;; chezstro-pfu.6: after caching, so references back here don't loop
-                     (check-references! es)
+                     ;; chezstro-pfu.6: after caching, so references back here don't
+                     ;; loop; a failed check takes the entries out again
+                     (guard (c [#t (with-mutex cache-lock (hashtable-delete! cache name)) (raise c)])
+                       (check-references! es))
                      es))])
          (let ([entries (if (drafts-visible?) entries (filter (lambda (e) (not (entry-draft? e))) entries))])  ; chezstro-gl3
            (if pred (filter pred entries) entries)))]))
@@ -402,12 +433,12 @@
   ;; Rendered markdown body as a list of SXML nodes (cached).
   (define (render-entry e)
     (or (entry-rendered e)
-        (let ([sx (parameterize ([mdx-enabled? (string-suffix? ".mdx" (entry-file e))]  ; chezstro-kzs
+        (let ([sx (parameterize ([mdx-enabled? (mdx-entry? e)]  ; chezstro-kzs
                                  [markdown-frontmatter (entry-data e)])
                     (markdown->sxml (entry-body e)))])
           ;; chezstro-czf: .mdx output can depend on the page rendering it
           ;; ({,(current-url)}), so only plain markdown is cached
-          (unless (string-suffix? ".mdx" (entry-file e)) (entry-rendered-set! e sx))
+          (unless (mdx-entry? e) (entry-rendered-set! e sx))
           sx)))
 
   (define (entry-headings e) (markdown-headings (render-entry e)))

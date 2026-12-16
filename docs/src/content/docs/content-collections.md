@@ -83,11 +83,18 @@ A collection doesn't have to live in `src/content/`. Give it a loader:
 - **`file`** takes one `.json` or `.ss` file.
 - **A procedure** is called on every build. With `(max-age . seconds)`, its
   result is kept in `.chezstro-cache/content/` and reused until it is that
-  old, so `dev` doesn't refetch on every save.
+  old. The cache is used by every command, not only `dev`, and is keyed by
+  the collection's name: after changing the loader, delete
+  `.chezstro-cache/content/<name>.ss` (or run `just clean-all`). Options
+  are data, not code: write `(max-age . 3600)`, not `(* 60 60)`.
 - A record's `body` field, if it has one, is the entry's Markdown.
 
-Ids must be unique within a collection. `chezstro dev` also watches the
-directories and files that `glob` and `file` read.
+Ids must be unique within a collection, including in `src/content/`
+collections (`a.md` beside `a.ss` is an error). Paths are relative to the
+project root. Hidden files and folders, `node_modules`, `_`-prefixed files,
+symbolic links and the output directory are skipped. `chezstro dev` also
+watches the directories and files that `glob` and `file` read. A field
+can't be called `loader`: that name starts the loader clause.
 
 `(fetch-text url)` and `(fetch-json url)` fetch a URL with `curl`, failing on
 HTTP errors.
@@ -96,7 +103,9 @@ HTTP errors.
 
 A field of type `(reference authors)` holds the id or slug of an entry in
 `authors`; `(list (reference posts))` holds several. The build fails if a
-reference points at an entry that doesn't exist. Follow them with
+reference points at an entry that doesn't exist, or at a draft that the
+build leaves out. A reference printed straight into a page shows as
+`#<reference authors/ada>`: follow it first. Follow them with
 `get-entry` and `get-entries`:
 
 ```scheme

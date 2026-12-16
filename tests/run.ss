@@ -1419,6 +1419,52 @@
         (build-site (loader-site "ld-ext" "(define-collection d (loader (glob \"data/*\")))"
                       '(("data/x.txt" . "hi")) "(length (get-collection \"d\"))"))
         "can't load data/x.txt")
+  (test "a glob with no fixed directory skips dist, hidden and node_modules"
+        (let ([root (loader-site "ld-root" "(define-collection d (loader (glob \"**/*.md\")))"
+                      '(("README.md" . "hi") (".hidden.md" . "x") ("node_modules/m/a.md" . "x") ("data/.DS_Store" . "x"))
+                      "(format \"~s\" (map entry-id (get-collection \"d\")))")])
+          (build-site root)
+          (write-file-string (path-join root "dist" "stale.md") "x")
+          (built root))
+        "(\"README\")")
+  (test "drafts: a hidden draft's references aren't checked"
+        (built (loader-site "ld-draft"
+                 "(define-collection a (loader (glob \"data/a/*.md\")))
+                  (define-collection p (loader (glob \"data/p/*.md\")) (author (reference a)))"
+                 '(("data/a/bob.md" . "---\ndraft: true\n---\n") ("data/p/x.md" . "---\ndraft: true\nauthor: bob\n---\n"))
+                 "(format \"~s\" (length (get-collection \"p\")))"))
+        "0")
+  (test-error "a reference to a hidden draft says so"
+        (build-site (loader-site "ld-draft2"
+                      "(define-collection a (loader (glob \"data/a/*.md\")))
+                       (define-collection p (loader (glob \"data/p/*.md\")) (author (reference a)))"
+                      '(("data/a/bob.md" . "---\ndraft: true\n---\n") ("data/p/x.md" . "---\nauthor: bob\n---\n"))
+                      "(begin (get-collection \"a\") (length (get-collection \"p\")))"))
+        "refers to a/bob, which is a draft")
+  (test "a failed reference check isn't cached"
+        (let ([root (loader-site "ld-recheck"
+                      "(define-collection a (loader (file \"data/a.json\")))
+                       (define-collection p (loader (file \"data/p.json\")) (author (reference a)))"
+                      '(("data/a.json" . "[{\"id\": \"ada\"}]") ("data/p.json" . "[{\"id\": \"x\", \"author\": \"bob\"}]"))
+                      "(length (get-collection \"p\"))")])
+          (list (guard (c [#t 'failed]) (build-site root))
+                (with-project (open-project root #f)
+                  (lambda () (guard (c [#t 'failed-again]) (get-collection "p"))))))
+        '(failed failed-again))
+  (test "procedure entries render their body; reference defaults are references"
+        (built (loader-site "ld-proc-body"
+                 "(define-collection a (loader (file \"data/a.json\")))
+                  (define-collection n (loader (lambda () (list '((id . 1) (body . \"# Hi\"))))) (author (reference a) \"ada\"))"
+                 '(("data/a.json" . "[{\"id\": \"ada\"}]"))
+                 "(let ([e (car (get-collection \"n\"))]) (format \"~s\" (list (sxml-text (car (render-entry e))) (length (entry-headings e)) (entry-id (get-entry (entry-ref e 'author))))))"))
+        "(\"Hi\" 1 \"ada\")")
+  (test "an empty or non-list cache file is refetched"
+        (let ([root (loader-site "ld-badcache"
+                      "(define-collection r (loader (lambda () (list '((id . \"v\")))) (max-age . 3600)))"
+                      '((".chezstro-cache/content/r.ss" . "")) "(entry-id (car (get-collection \"r\")))")])
+          (list (built root)
+                (begin (write-file-string (path-join root ".chezstro-cache" "content" "r.ss") "42") (built root))))
+        '("v" "v"))
   (test-error "fetch-text wants http(s)" (fetch-text "file:///etc/passwd") "expected an http(s) URL")
   (test "the default loader still works"
         (built (loader-site "ld-default" "(define-collection blog (title string))"

@@ -20,7 +20,7 @@
           (chezstro request) (chezstro router)
           (chezstro gzip)  ; chezstro-pfu.7.3
           (chezstro env)  ; chezstro-pfu.5
-          (only (chezstro content) loader-watch-paths))  ; chezstro-pfu.6
+          (only (chezstro content) loader-watch-paths loader-walk))  ; chezstro-pfu.6
 
   ;; ------------------------------------------------------------ libc
 
@@ -577,7 +577,7 @@
                    ;; chezstro-pfu.6: what content loaders read
                    (apply append (map (lambda (rel)
                                         (let ([p (path-join root rel)])
-                                          (cond [(file-directory? p) (map (lambda (r) (path-join p r)) (directory-walk p))]
+                                          (cond [(file-directory? p) (map (lambda (r) (path-join p r)) (loader-walk p))]
                                                 [(file-exists? p) (list p)]
                                                 [else '()])))
                                       (loader-watch-paths)))
@@ -1061,7 +1061,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (log-request method raw-path 500 start))
                    (serve-request client method raw-path headers body out-dir base start redirects project))])))
         (lambda (port)
-          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/, public/, the config and .env for changes\n" (host-for-url host) port base)   ; chezstro-pfu.5: .env
+          (printf "\n  chezstro dev  http://~a:~a~a\n  watching src/, public/, the config, .env and loader data for changes\n" (host-for-url host) port base)   ; chezstro-pfu.5: .env
           ;; chezstro-r4d.7
           (let ([url (browse-address host port base)])
             (when (alist-ref options 'hotkeys #f)
