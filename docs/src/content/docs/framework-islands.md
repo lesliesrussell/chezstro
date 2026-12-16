@@ -94,7 +94,9 @@ export default function Chart({ points }: { points: number[] }) {
   Svelte's `$props.id()` and Solid's hydration keys as React's `useId`.
   Solid renders with `renderToStringAsync`, so resources in `<Suspense>`
   arrive in the HTML and hydrate without fetching again. A Solid island's
-  JSX children are Solid's even when they import nothing; `.svelte.js` and
+  JSX children are Solid's even when they import nothing (keep them in a
+  subfolder, `src/islands/ui/Label.jsx`: a file at the top is an island of
+  its own); `.svelte.js` and
   `.svelte.ts` modules (runes) compile with Svelte too. Under a
   [Content Security Policy](../content-security-policy/), a `(client
   "only")` Svelte island loses its styles, which Svelte adds at run time:

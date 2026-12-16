@@ -28,10 +28,11 @@ class ChezIsland extends HTMLElement {
       const io = new IntersectionObserver((entries) => {
         if (entries.some((e) => e.isIntersecting)) { io.disconnect(); run(); }
       }, { rootMargin: '200px' });
-      // display:contents has no box: observe the placeholder, or a sentinel
-      let target = this.firstElementChild;
-      if (!target) { target = document.createElement('span'); target.setAttribute('data-chz-sentinel', ''); this.append(target); }
-      io.observe(target);
+      // display:contents has no box: observe what it holds (chezstro-ui2.5: not
+      // a script, as Solid's hydration script is), or a sentinel
+      const boxes = [...this.children].filter((c) => !['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META'].includes(c.tagName));
+      if (!boxes.length) { const s = document.createElement('span'); s.setAttribute('data-chz-sentinel', ''); this.append(s); boxes.push(s); }
+      boxes.forEach((b) => io.observe(b));
     } else if (client === 'media') {
       const mq = matchMedia(this.getAttribute('media') || 'all');
       if (mq.matches) run();
