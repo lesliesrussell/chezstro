@@ -85,7 +85,7 @@
   (define (create-key-file f)
     (mkdir-p (path-parent f))
     (let ([lock (string-append f ".lock")])
-      (and (guard (c [#t (if (file-directory? lock) #f (raise c))])   ; lost the race, or a real error
+      (and (guard (c [#t (if (or (file-directory? lock) (file-exists? f)) #f (raise c))])   ; lost the race, or a real error
              (mkdir lock #o700)
              #t)
            (let ([tmp (path-join lock "key")])
@@ -115,7 +115,7 @@
            (sleep (make-time 'time-duration 50000000 0))
            (loop (+ tries 1))]
           [(file-directory? lock)
-           (error 'server-island (format "~a is being made by another process, or one that stopped: delete ~a if none is running" f lock))]
+           (error 'server-island (format "~a is being made by another process, or one that stopped: remove ~a (rm -r) if none is running" f lock))]
           [else (or (create-key-file f) (loop tries))]))))
 
   ;; text -> 32-byte key, or #f
