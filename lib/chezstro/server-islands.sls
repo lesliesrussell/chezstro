@@ -14,15 +14,17 @@
 (library (chezstro server-islands)
   (export server-island-token server-island-props islands-key-file
           server-island-placeholder valid-island-name? islands-env-key
-          server-islands-used reset-server-islands-used! write-private-file)
+          server-islands-used reset-server-islands-used! write-private-file
+          islands-key-id-file write-islands-key-id! islands-key-mismatch)   ; chezstro-2tg.9
   (import (chezscheme) (chezstro util) (chezstro context) (chezstro sodium)
           (only (chezstro env) parse-dotenv))
 
   ;; set when a page renders a server island, so the build writes the
   ;; client islands runtime that islands inside it may need
-  (define used #f)
-  (define (server-islands-used) used)
-  (define (reset-server-islands-used!) (set! used #f))
+  ;; chezstro-2tg.9: per thread, so builds in other threads don't reset it
+  (define used (make-thread-parameter #f))
+  (define (server-islands-used) (used))
+  (define (reset-server-islands-used!) (used #f))
 
   ;; CHEZSTRO_ISLANDS_KEY from the process environment, else from .env
   (define (islands-env-key root)
@@ -31,8 +33,17 @@
           e
           (let ([f (path-join root ".env")])
             (and (file-exists? f)
-                 (let ([v (assoc "CHEZSTRO_ISLANDS_KEY" (parse-dotenv (let ([t (read-file-string f)]) (if (string? t) t ""))))])
-                   (and v (> (string-length (cdr v)) 0) (cdr v))))))))
+                 ;; chezstro-2tg.9: parsed again only when the file changes
+                 (let* ([stamp (cons f (time-second (file-modification-time f)))]
+                        [hit (with-mutex key-lock (and dotenv-cache (equal? (car dotenv-cache) stamp) dotenv-cache))]
+                        [v (if hit
+                               (cdr hit)
+                               (let ([v (assoc "CHEZSTRO_ISLANDS_KEY" (parse-dotenv (let ([t (read-file-string f)]) (if (string? t) t ""))))])
+                                 (let ([v (and v (> (string-length (cdr v)) 0) (cdr v))])
+                                   (with-mutex key-lock (set! dotenv-cache (cons stamp v)))
+                                   v)))])
+                   v))))))
+  (define dotenv-cache #f)   ; ((file . mtime) . value)
 
   ;; written aside with no access for others before any byte goes in, then
   ;; renamed into place
@@ -61,16 +72,56 @@
             (with-mutex key-lock
               (or (hashtable-ref keys root #f)
                   (let* ([f (islands-key-file root)]
-                         [k (if (file-exists? f)
-                                (let ([k (base64url-decode (string-trim (read-file-string f)))])
-                                  (unless (and k (= (bytevector-length k) aead-key-bytes))
-                                    (error 'server-island (format "~a is damaged: delete it to make a new key (pages built with the old one must be rebuilt)" f)))
-                                  k)
-                                (let ([k (random-bytes aead-key-bytes)])
-                                  (write-private-file f (string-append (base64url-encode k) "\n"))
-                                  k))])
+                         [k (or (and (not (file-exists? f)) (create-key-file f))
+                                (read-key-file f))])
                     (hashtable-set! keys root k)
                     k)))))))
+
+  ;; chezstro-2tg.9: the key file is created exclusively, so of two processes
+  ;; making it at once one wins and the other reads the winner's key.
+  ;; -> the new key, or #f when another process made the file first
+  (define (create-key-file f)
+    (mkdir-p (path-parent f))
+    (let ([port (guard (c [#t #f]) (open-file-output-port f (file-options) (buffer-mode block) (native-transcoder)))])
+      (and port
+           (let ([k (random-bytes aead-key-bytes)])
+             ;; private before the key goes in
+             (chmod f #o600)
+             (put-string port (string-append (base64url-encode k) "\n"))
+             (close-port port)
+             k))))
+
+  ;; A file just being written by another process may still be empty or
+  ;; short: wait for it, for up to two seconds.
+  (define (read-key-file f)
+    (let loop ([tries 0])
+      (let ([k (let ([t (read-file-string f)]) (and (string? t) (base64url-decode (string-trim t))))])
+        (cond
+          [(and k (= (bytevector-length k) aead-key-bytes)) k]
+          [(< tries 40) (sleep (make-time 'time-duration 50000000 0)) (loop (+ tries 1))]
+          [else (error 'server-island (format "~a is damaged: delete it to make a new key (pages built with the old one must be rebuilt)" f))]))))
+
+  ;; chezstro-2tg.9: a non-secret fingerprint of the key the pages were built
+  ;; with, so a server started with another key can say so
+  (define (islands-key-id-file root) (path-join root ".chezstro-cache" "islands.key-id"))
+  (define (key-id k) (base64url-encode (generichash 16 (string->utf8 "chezstro key id v1") k)))
+  (define (write-islands-key-id! root)
+    (write-file-string (islands-key-id-file root) (string-append (key-id (islands-key)) "\n")))
+  ;; -> #f when fine, else why this server can't open the pages' islands.
+  ;; Makes no key.
+  (define (islands-key-mismatch root)
+    (let ([f (islands-key-id-file root)])
+      (and (file-exists? f) (sodium-available?)
+           (let* ([want (string-trim (read-file-string f))]
+                  [env (islands-env-key root)]
+                  [k (cond [env (base64url-decode (string-trim env))]
+                           [(file-exists? (islands-key-file root)) (base64url-decode (string-trim (read-file-string (islands-key-file root))))]
+                           [else #f])])
+             (cond
+               [(not k) "the pages were built with a server islands key, but this server has none: set CHEZSTRO_ISLANDS_KEY to the build's key"]
+               [(not (and (= (bytevector-length k) aead-key-bytes) (string=? (key-id k) want)))
+                "this server's islands key isn't the one the pages were built with, so their server islands will show only their fallbacks: set CHEZSTRO_ISLANDS_KEY to the build's key, or rebuild"]
+               [else #f])))))
 
   (define (valid-island-name? s)
     (and (string? s) (> (string-length s) 0)
@@ -102,7 +153,7 @@
   (define (server-island-placeholder name props fallback)
     (let* ([base (let ([b (config-ref 'base "/")]) (if (string-suffix? "/" b) b (string-append b "/")))]
            [src (string-append base "_server-islands/" name "?p=" (server-island-token name props))])
-      (set! used #t)
+      (used #t)
       (list `(chez-server-island (@ (data-component ,name) (data-src ,src)) ,@fallback)
             `(script (*raw* ,loader-js)))))
   )

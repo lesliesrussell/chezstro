@@ -5,7 +5,7 @@
 ;; CHEZSTRO_LIBSODIUM may name the library file. Nothing else in chezstro
 ;; needs it, so it is loaded on first use.
 (library (chezstro sodium)
-  (export sodium-available? sodium-missing-message random-bytes aead-random-nonce?
+  (export sodium-available? sodium-missing-message random-bytes aead-random-nonce? generichash
           aead-key-bytes aead-encrypt aead-decrypt
           base64url-encode base64url-decode)
   (import (chezscheme))

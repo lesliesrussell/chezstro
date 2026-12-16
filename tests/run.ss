@@ -1465,6 +1465,34 @@
                [a (get)] [b (get)])
           (list (string=? a b) (car (fetch-island root a)) (car (fetch-island root b))))
         '(#f 200 200))
+  ;; chezstro-2tg.9
+  (test "the server can tell when its key isn't the build's"
+        (let ([root (si-site "si-keyid" island-page)])
+          (build-site root)
+          (let ([ok (islands-key-mismatch root)])
+            (delete-file (islands-key-file root))
+            (let ([none (islands-key-mismatch root)])
+              (write-file-string (islands-key-file root) (string-append (base64url-encode (make-bytevector 32 1)) "\n"))
+              (let ([other (islands-key-mismatch root)])
+                (write-file-string (path-join root "src" "pages" "index.ss") "\"no islands\"")
+                (build-site root)
+                (list ok (and none #t) (and other #t) (islands-key-mismatch root))))))
+        '(#f #t #t #f))
+  (test "two processes making the key at once agree on it"
+        (let* ([root (si-site "si-race" island-page)]
+               [script (path-join root "mk.ss")])
+          ;; each prints the key it used for a token
+          (write-file-string script
+            (format "(import (chezscheme) (chezstro context) (chezstro server-islands) (chezstro sodium))
+                     (parameterize ([current-root ~s]) (server-island-token \"X\" '()) (display (call-with-input-file (islands-key-file ~s) get-line)))" root root))
+          (let* ([start (lambda () (let-values ([(to from err pid) (open-process-ports (format "chez -q --libdirs lib --script ~a" script) (buffer-mode block) (native-transcoder))]) from))]
+                 [a (start)] [b (start)]   ; both running before either is read
+                 [ra (get-string-all a)] [rb (get-string-all b)])
+            (list (string? ra) (equal? ra rb) (equal? ra (string-trim (read-file-string (islands-key-file root)))))))
+        '(#t #t #t))
+  (test-error "a page component shadowing src/components"
+        (build-site (si-site "si-shadow" "(define-component (Greeting user) `(p \"local\"))\n`(server-island (@ (component \"Greeting\") (props ((user . \"x\")))))"))
+        "Greeting is defined in the page")
   (test-error "a component defined in the page"
         (build-site (si-site "si-local" "(define-component (Local) `(p \"l\"))\n`(server-island (@ (component \"Local\")))"))
         "Local is defined in the page")

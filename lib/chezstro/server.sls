@@ -21,7 +21,7 @@
           (chezstro gzip)  ; chezstro-pfu.7.3
           (chezstro env)  ; chezstro-pfu.5
           (only (chezstro content) loader-watch-paths loader-walk)  ; chezstro-pfu.6
-          (only (chezstro server-islands) valid-island-name? islands-key-file))  ; chezstro-pfu.4
+          (only (chezstro server-islands) valid-island-name? islands-key-file islands-key-mismatch))  ; chezstro-pfu.4, chezstro-2tg.9
 
   ;; ------------------------------------------------------------ libc
 
@@ -971,6 +971,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (error 'preview (format "~a does not exist; run `chezstro build` first" out-dir)))
       (configure-body-limit! config)   ; chezstro-r4d.4
       (set! cache-static? #t)
+      ;; chezstro-2tg.9
+      (let ([why (guard (c [#t #f]) (islands-key-mismatch root))])
+        (when why (printf "  warning: ~a\n" why)))
       (let ([project project])
       (serve-loop host port
         (lambda (client method raw-path headers body)

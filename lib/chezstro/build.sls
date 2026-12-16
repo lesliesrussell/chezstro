@@ -884,6 +884,9 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
       (let ([key (islands-key-file root)])
         (when (and (file-exists? key) (not (islands-env-key root)))   ; an env key is the server's to set
           (write-private-file (islands-key-file (path-join bundle "project")) (read-file-string key))))
+      ;; chezstro-2tg.9
+      (let ([id (islands-key-id-file root)])
+        (when (file-exists? id) (copy-file id (islands-key-id-file (path-join bundle "project")))))
       (write-file-string (path-join bundle "entry.ss") server-entry-script)
       (write-file-string (path-join bundle "run") server-run-script)
       (chmod (path-join bundle "run") #o755)))
@@ -1172,6 +1175,10 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                ;; chezstro-x8u: build-done hooks (the sitemap is one)
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))
+               ;; chezstro-2tg.9: which key the pages' islands need
+               (if (server-islands-used)
+                   (write-islands-key-id! root)
+                   (let ([id (islands-key-id-file root)]) (when (file-exists? id) (delete-file id))))
                ;; chezstro-pfu.5: a secret must not end up in a file anyone can download
                (check-secret-leaks! out-dir (env-secret-values (current-env)))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server
