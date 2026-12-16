@@ -1368,6 +1368,8 @@
                    ("src/pages/visit.ss" . "(set! visits (+ visits 1))\n(number->string visits)")
                    ("src/pages/own-url.ss" . "(define url (string-append \"https://ex.com\" url))\nurl")
                    ("src/pages/own-props.ss" . "(define props (if (null? props) \"default\" props))\nprops")
+                   ("src/pages/last-begin.ss" . "(begin (define url (string-append \"https://ex.com\" url)) url)")
+                   ("src/pages/record-reuse.ss" . "(define t (title-of))\n(define-record-type title (fields of))\nt")
                    ("src/pages/early-use.ss" . "(define t (title-of))\n(define (title-of) \"mine\")\nt")
                    ("src/pages/static/[id].ss" . "(define prerender #t)\n(define (get-static-paths) (list (static-path '((id . \"a\"))) (static-path '((id . \"b\")))))\n(define label (string-upcase (param 'id)))\nlabel")))]
          [r (build-site root)]
@@ -1383,6 +1385,8 @@
     (test "redefining url reads the old url" (go "own-url.ss") "https://ex.com/x/")
     (test "redefining props reads the old props" (go "own-props.ss") "default")
     (test "using a component before redefining it" (go "early-use.ss") "Site")
+    (test "a last begin that redefines url" (go "last-begin.ss") "https://ex.com/x/")
+    (test "a record accessor reusing a component name" (go "record-reuse.ss") "Site")
     (test "static paths use one compiled page" (map (lambda (id) (read-file-string (path-join root "dist/static" id "index.html"))) '("a" "b"))
           '("A" "B"))
     (test "no slowdown over many renders"

@@ -385,7 +385,22 @@ export const actions = new Proxy({}, {
                (let ([h (cadr f)]) (let loop ([h h]) (cond [(symbol? h) (list h)] [(pair? h) (loop (car h))] [else '()])))
                '())]
           [(define-values) (if (pair? (cdr f)) (let loop ([v (cadr f)]) (cond [(symbol? v) (list v)] [(pair? v) (append (loop (car v)) (loop (cdr v)))] [else '()])) '())]
-          [(define-record-type) (if (pair? (cdr f)) (let ([h (cadr f)]) (if (pair? h) (filter symbol? h) (list h))) '())]
+          [(begin) (if (list? f) (apply append (map defined-names (cdr f))) '())]
+          ;; record types, enumerations, ftypes...: names they make up
+          ;; (make-point, point-x) aren't all written out, so every symbol
+          ;; in the form, plus those for a record, counts
+          [(define-record-type define-enumeration define-condition-type define-property define-ftype)
+           (let ([syms (let loop ([x (cdr f)]) (cond [(symbol? x) (list x)] [(pair? x) (append (loop (car x)) (loop (cdr x)))] [else '()]))])
+             (if (and (eq? (car f) 'define-record-type) (pair? (cdr f)))
+                 (let ([rn (let ([h (cadr f)]) (if (pair? h) (car h) h))])
+                   (if (symbol? rn)
+                       (let ([n (symbol->string rn)])
+                         (append syms
+                                 (list (string->symbol (string-append "make-" n)) (string->symbol (string-append n "?")))
+                                 (map (lambda (s) (string->symbol (string-append n "-" (symbol->string s)))) syms)
+                                 (map (lambda (s) (string->symbol (string-append n "-" (symbol->string s) "-set!"))) syms)))
+                       syms))
+                 syms))]
           [else '()])
         '()))
 

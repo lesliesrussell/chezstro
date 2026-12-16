@@ -310,7 +310,11 @@ idle, 100 requests have been served, or the server is near its connection
 limit. Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
-mutex. Output from `display` or `printf` in pages can interleave between
+mutex. Each page is compiled once and then called per request. A page
+that `set!`s a variable from `src/`, or defines a name that already
+exists (`url`, `params`, a component), runs the slower way instead: in a
+fresh copy of the project's environment each time, as on the top level.
+Output from `display` or `printf` in pages can interleave between
 requests; chezstro's own log lines don't. `dev` renders one request at a time, since it rebuilds in whichever
 request notices a change. For production, run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
