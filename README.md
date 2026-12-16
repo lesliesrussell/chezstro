@@ -703,6 +703,11 @@ bundles a component's `<script>`. JavaScript with no imports is copied as
 written. Every file in `src/scripts/` but `_partials` is built, so keep
 import-only modules elsewhere (`src/lib/`).
 
+Builds (not `dev`) minify: stylesheets and scoped styles lose whitespace and
+comments (`/*! notices */` stay), compiled islands and bundled scripts go
+through esbuild's minifier, and plain JavaScript does too when the project
+has esbuild installed. `(minify . #f)` keeps everything as written.
+
 ### Images
 
 ```scheme

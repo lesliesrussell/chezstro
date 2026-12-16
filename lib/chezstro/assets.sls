@@ -25,7 +25,7 @@
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro css) minify-css)   ; chezstro-ui2.3
           (only (chezstro island-ssr) node-call)
-          (only (chezstro island-modules) jsx-import-source)   ; chezstro-ui2.2
+          (only (chezstro island-modules) jsx-import-source maybe-minify-js)   ; chezstro-ui2.2, chezstro-ui2.3
           (only (chezstro request) current-request))
 
   ;; chezstro-ui2.2: one kind of processed asset
@@ -154,7 +154,7 @@
                 (lambda (k rel file)
                   (let ([js (read-text file)])
                     (if (not (script-needs-node? rel js))
-                        js
+                        (maybe-minify-js (string-append "src/scripts/" rel) js)   ; chezstro-ui2.3
                         (via-node k rel
                                   (cons* 'Script
                                          (format "src/scripts/~a is bundled with esbuild in Node.js, as Astro bundles scripts" rel)

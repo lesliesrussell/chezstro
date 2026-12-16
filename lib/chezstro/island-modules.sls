@@ -9,7 +9,8 @@
 ;; of a framework serves every island. A plain Counter.js is used as written.
 (library (chezstro island-modules)
   (export island-source island-module reset-island-modules! emit-island-modules!
-          compiled-island-ext? jsx-import-source)
+          compiled-island-ext? jsx-import-source
+          maybe-minify-js)   ; chezstro-ui2.3
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
@@ -84,6 +85,23 @@
                    (write-file-string out (compile-island name src))
                    (hashtable-set! done name out)
                    out))))])))
+
+  ;; chezstro-ui2.3
+  ;; Plain JavaScript, minified in a build when the project has esbuild
+  ;; (a project without it builds without Node, its JavaScript as written).
+  (define (maybe-minify-js who code)
+    (if (and (minify-output?) (file-directory? (path-join (current-root) "node_modules" "esbuild"))
+             (not (string=? code "")))
+        (let* ([r (node-call who
+                             (cons* 'island (format "~a is minified with esbuild in Node.js" who)
+                                    ", or build with (minify . #f).")
+                             (string-append "\"op\":\"minify-js\",\"code\":" (json->string code)))]
+               [out (assq 'js r)] [err (assq 'error r)])
+          (cond
+            [(and out (string? (cdr out))) (cdr out)]
+            [err (fail "~a failed to minify:\n  ~a" who (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
+            [else code]))
+        code))
 
   ;; End of a build: every compiled island into out-dir/_islands/.
   (define (emit-island-modules! out-dir)

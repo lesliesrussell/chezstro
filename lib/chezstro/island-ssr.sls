@@ -144,6 +144,12 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
     throw e;
   }
 }
+// chezstro-ui2.3: plain JavaScript minified as it is, imports and all
+async function minifyJs({ code }) {
+  const m = await load('esbuild');
+  const esbuild = m.default ?? m;
+  return { js: (await esbuild.transform(code, { minify: true, loader: 'js', charset: 'utf8' })).code };
+}
 // a missing package by name; otherwise the message and the top of the stack
 function explain(e) {
   if (e && e.missing) return e.message;
@@ -167,6 +173,7 @@ for await (const line of rl) {
     // chezstro-ui2.1
     if (req.op === 'css') out = await css(req);
     else if (req.op === 'js') out = await js(req);   // chezstro-ui2.2
+    else if (req.op === 'minify-js') out = await minifyJs(req);   // chezstro-ui2.3
     else out = await island(req);
   } catch (e) {
     out = { error: explain(e) };

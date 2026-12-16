@@ -46,7 +46,8 @@
           (only (chezstro sodium) aead-random-nonce?)
           (only (chezstro fonts) reset-fonts! prepare-fonts! font-source-files font-cache-dir)   ; chezstro-2tg.5
           (only (chezstro assets) reset-assets! prepare-assets! asset-manifest-files)   ; chezstro-ui2.1, chezstro-ui2.2
-          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!))   ; chezstro-ui2.2
+          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!
+                maybe-minify-js))   ; chezstro-ui2.2
 
   (define default-config
     '((site . #f)
@@ -1374,7 +1375,12 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                  (for-each (lambda (rel)
                              ;; chezstro-ui2.2: TypeScript and JSX are served compiled
                              (unless (compiled-island-ext? rel)
-                               (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel))))
+                               ;; chezstro-ui2.3: plain JavaScript minified when esbuild is there
+                               (if (string-suffix? ".js" (string-downcase rel))
+                                   (write-file-string (path-join out-dir "_islands" rel)
+                                                      (maybe-minify-js (string-append "src/islands/" rel)
+                                                                       (let ([s (read-file-string (path-join islands-dir rel))]) (if (string? s) s ""))))
+                                   (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))))
                            (directory-walk islands-dir))
                  (emit-island-modules! out-dir)   ; chezstro-ui2.2
                  ;; chezstro-px0: on-demand pages may use either runtime

@@ -104,6 +104,8 @@ for stylesheets.
 - In `chezstro dev`, a change to a stylesheet in `src/styles/` (or `public/`)
   updates the page's styles without a reload. A change to a page reloads it,
   and Tailwind sees the page's new classes.
+- Builds minify stylesheets (whitespace and comments only; `/*! notices */`
+  stay) and scripts; `(minify . #f)` turns it off. `dev` never minifies.
 - Relative `url()`s and `@import`s are not rewritten: the processed file lives
   in `_assets/css/`. Point `url()` at files in `public/` with absolute paths
   (`url(/images/bg.png)`), and combine files with Sass `@use`, Tailwind's

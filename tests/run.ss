@@ -1655,6 +1655,7 @@
                        "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"\\([^\"]*\\)\".*/\\1/' | sed 's/.*\\/\\([^/]*\\/[^/]*\\)$/\\1/')\n"
                        "  case \"$line\" in\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
+                       "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
                        "  *) printf '\\001chz {\"id\":%s,\"html\":\"<b>imported:%s</b>\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
@@ -1718,6 +1719,17 @@
   (test-error "Script names a script"
               (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
               "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
+  (test "plain JavaScript is minified when the project has esbuild, and not without it"
+        (map (lambda (esbuild? config)
+               (let ([root (site (format "im-min-~a-~a" esbuild? (and config #t))
+                                 `(("src/islands/C.js" . "export default 1;") ("src/scripts/p.js" . "console.log(1);")
+                                   ,@(if esbuild? '(("node_modules/esbuild/package.json" . "{}")) '()))
+                                 "`(html (head (Script (@ (src \"p.js\")))) (body (island (@ (component \"C\") (client \"load\")))))"
+                                 (or config "()"))])
+                 (let* ([html (out root "index.html")] [i (string-contains html "/_assets/js/p.")])
+                   (list (out root "_islands/C.js") (out root (substring html (+ i 1) (string-contains html "\"" i)))))))
+             '(#t #f #t) '(#f #f "((minify . #f))"))
+        '(("/*min*/" "/*min*/") ("export default 1;" "console.log(1);") ("export default 1;" "console.log(1);")))
   (test-error "one source per island"
               (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
               "island C has more than one source: C.js, C.tsx; keep one")
