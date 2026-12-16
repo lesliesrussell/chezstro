@@ -1328,6 +1328,30 @@
           (list (hashtable-contains? (project-components p) 'Box) (hashtable-contains? (project-components p) 'Me))
           '(#t #f))))
 
+;; chezstro-2tg.4
+(group "dev toolbar"
+  (define (page root) (read-file-string (path-join root "dist" "index.html")))
+  (test "dev pages get the toolbar with their source file; builds don't"
+        (let ([root (make-project "tb-dev" '(("chezstro.config.ss" . "()") ("src/pages/index.ss" . "`(html (head (title \"t\")) (body))")))])
+          (build-site root #t)
+          (let ([dev (page root)])
+            (build-site root #f)
+            (list (contains? dev "window.__chezstroDev={\"file\":\"src/pages/index.ss\",\"onDemand\":false")
+                  (contains? dev "chezstro-dev-toolbar")
+                  (contains? (page root) "__chezstroDev"))))
+        '(#t #t #f))
+  (test "(dev-toolbar . #f) turns it off"
+        (let ([root (make-project "tb-off" '(("chezstro.config.ss" . "((dev-toolbar . #f))") ("src/pages/index.ss" . "`(html (head (title \"t\")) (body))")))])
+          (build-site root #t)
+          (list (contains? (page root) "__chezstroDev") (contains? (page root) "build-id")))
+        '(#f #t))
+  (test "the page info can't close the script"
+        (let ([root (make-project "tb-esc" '(("chezstro.config.ss" . "((base . \"/a</script>b/\"))") ("src/pages/index.ss" . "`(html (head (title \"t\")) (body))")))])
+          (build-site root #t)
+          (let ([html (page root)])
+            (list (contains? html "/a\\u003c/script") (contains? html "/a</script>b/"))))
+        '(#t #f)))
+
 ;; chezstro-2tg.5
 (group "fonts"
   (define google-css "/* cyrillic */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/c.woff2) format('woff2');\n  unicode-range: U+0400-045F;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 700;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n")

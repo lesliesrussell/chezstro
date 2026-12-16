@@ -51,6 +51,24 @@ See [Creating a project](../creating-a-project/) for more.
 In a terminal, `dev` takes one-letter commands: `o` and Enter opens the
 browser, `r` rebuilds, `q` quits and `h` lists them.
 
+## The dev toolbar
+
+Pages served by `dev` get a small toolbar at the bottom of the window (never
+in builds):
+
+- **Islands** outlines every client island (with its `client` directive)
+  and every server island still loading, and lists them.
+- **Audit** checks the page for common problems: images without `alt`,
+  links and buttons with no text, form fields without labels, a missing
+  `lang` or `<title>`, skipped heading levels and more than one `h1`. Click
+  an entry to scroll to it. These checks are a start, not a full
+  accessibility review.
+- **Info** shows the page's source file and whether it was rendered at
+  build time or on demand.
+
+`×` hides it in this browser; `chezstroToolbar()` in the console brings it
+back. `(dev-toolbar . #f)` in the config turns it off.
+
 ## Environment
 
 | Variable | |

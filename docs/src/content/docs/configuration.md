@@ -26,6 +26,7 @@ order: 1
 | `redirects` | none | `(("/old" . "/new") ...)`; see [Deploying](../deploying/) |
 | `deploy` | none | `netlify`, `cloudflare`, `vercel` or a list: writes the host's redirect and header files |
 | `i18n` | none | locales, the default locale and fallbacks; see [Internationalization](../i18n/) |
+| `dev-toolbar` | `#t` | the [dev toolbar](../cli/#the-dev-toolbar) in `chezstro dev` |
 | `fonts` | none | self-hosted [fonts](../fonts/) for the `Font` element |
 | `env` | none | typed [environment variables](../environment-variables/), checked at build and server start |
 
