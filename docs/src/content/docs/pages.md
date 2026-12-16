@@ -15,7 +15,7 @@ evaluated top to bottom; the **last value** is the page.
 | `src/pages/docs/[...path].ss` | any depth; `""` maps to `/docs/` |
 | `src/pages/rss.xml.ss` | `/rss.xml`, an endpoint |
 | `src/pages/post.md`, `post.mdx` | `/post/`, a [Markdown page](../markdown/) |
-| `src/pages/old.html` | `/old/`, copied as it is |
+| `src/pages/old.html` | `/old/`, served as written (plus hoisted styles, islands and live reload) |
 | `src/pages/404.ss`, `500.ss` | `404.html` and `500.html`, the error pages |
 
 Files and directories whose names start with `_` are not routes, so helpers
@@ -80,6 +80,6 @@ static paths. `(prop 'page)` then holds `data` (this page's items), `start`, `en
 ## Endpoints
 
 A page whose name has a second extension, such as `rss.xml.ss` or
-`data.json.ss`, is an endpoint: return a string, a bytevector, a
-[`response`](../on-demand-rendering/), or SXML, which is written as XML (as
-HTML for `*.html.ss`).
+`data.json.ss`, is an endpoint: return a string, a bytevector, or SXML,
+which is written as XML (as HTML for `*.html.ss`). An endpoint rendered
+[on demand](../on-demand-rendering/) may also return a `response`.

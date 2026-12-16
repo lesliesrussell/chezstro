@@ -4,8 +4,9 @@ description: Every chezstro command and option.
 section: Reference
 order: 2
 ---
-Every command takes the project directory as its last argument, and uses the
-current directory without one.
+Commands that work on a project take its directory after the command, and
+use the current directory without one. `new` takes the directory to create,
+and asks for it in a terminal.
 
 | Command | |
 |---|---|
@@ -19,10 +20,10 @@ current directory without one.
 | `chezstro check [dir]` | build into a scratch directory and report broken links, missing anchors and missing alt text |
 | `chezstro info [dir]` | versions, the install location and the project's settings |
 | `chezstro version`, `--version` | the version |
-| `chezstro help`, `-h` | the usage text |
+| `chezstro help`, `-h`, `--help` | the usage text |
 
-`build` and `check` exit with status 1 when something fails, so they work in
-CI: `check` fails on any problem it reports.
+Every command exits with status 1 when it fails, so `build` and `check` work
+in CI: `check` fails on any problem it reports.
 
 ## Options for `new`
 

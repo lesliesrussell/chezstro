@@ -5,7 +5,8 @@ section: Guides
 order: 3
 ---
 A `.md` or `.mdx` file in `src/pages/` is a page. Its frontmatter
-`layout:` names a component to wrap it in:
+`layout:` names a component to wrap it in (`Base`, `Base.ss` or
+`../layouts/Base.ss` all name `Base`):
 
 ```md title="src/pages/about.md"
 ---
