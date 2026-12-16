@@ -593,8 +593,11 @@
     (let* ([ho (index old)] [hn (index new)]
            [differs (lambda (h) (lambda (e) (not (equal? (hashtable-ref h (car e) #f) (cdr e)))))]
            [changed (append (filter (differs hn) old) (filter (differs ho) new))])
+      ;; an island's stylesheet is added by its script, which a swap keeps
       (and (pair? changed)
-           (for-all (lambda (e) (string-suffix? ".css" (string-downcase (car e)))) changed))))
+           (for-all (lambda (e) (and (string-suffix? ".css" (string-downcase (car e)))
+                                     (not (string-contains (car e) "/src/islands/"))))
+                    changed))))
 
   (define (error-page message)
     (sxml->html
@@ -1141,8 +1144,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           [full-id 0])   ; chezstro-2tg.2: the last rebuild pages must reload for
       (define (rebuild!)
         ;; chezstro-2tg.2: only .css files changed, and the build was and is
-        ;; fine; full-id moves first, so a reader never sees a page change
-        ;; as CSS-only
+        ;; fine; full-id moves first (an unlucky poll can still pair them
+        ;; wrong, and the next poll reloads)
         (let ([old signature] [ok-before (not last-error)])
           (set! signature (watch-signature root))
           (unless (and old ok-before (css-only-change? old signature))

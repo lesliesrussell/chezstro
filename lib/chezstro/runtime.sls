@@ -82,7 +82,8 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
   const forgetPrefetched = () => window.__chzRouterForget && window.__chzRouterForget();
   async function hotCss(n) {
     const res = await fetch(location.href, { cache: 'no-store' });
-    if (!/html/.test(res.headers.get('content-type') || '')) throw new Error('not html');
+    // an error page (a 500 from an on-demand page, say) is shown by reloading
+    if (!(res.ok || res.status === 404) || !/html/.test(res.headers.get('content-type') || '')) throw new Error('reload');
     const fresh = new DOMParser().parseFromString(await res.text(), 'text/html');
     const old = pick(document).filter(fromServer);
     const loads = pick(fresh).map((el) => {

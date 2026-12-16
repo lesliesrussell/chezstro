@@ -1337,8 +1337,9 @@
                ((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 2) ("p.ss" . 2)))
                ((("a.css" . 1)) . (("a.css" . 1) ("b.CSS" . 5)))
                ((("a.css" . 1) ("p.ss" . 1)) . (("a.css" . 1)))
-               ((("a.css" . 1)) . (("a.css" . 1)))))
-        '(#t #f #t #f #f))
+               ((("a.css" . 1)) . (("a.css" . 1)))
+               ((("/p/src/islands/w.css" . 1)) . (("/p/src/islands/w.css" . 2)))))
+        '(#t #f #t #f #f #f))
   (test "the dev script swaps stylesheets on a CSS-only build"
         (list (contains? livereload-js "hotCss") (contains? livereload-js "location.reload()"))
         '(#t #t)))
