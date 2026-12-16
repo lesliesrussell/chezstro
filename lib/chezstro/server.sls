@@ -983,8 +983,17 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (lambda ()
         (let ([buf (make-bytevector 256)])
           (let loop ([acc '()])
+            ;; chezstro-e11: started with `&` and brought back with `fg`, or
+            ;; stopped with ^Z: wait while another job owns the terminal, and
+            ;; retry a read that a signal or a move to the background broke
+            ;; (EINTR, EIO). Only end of input (0) stops the reader.
+            (if (not (foreground-terminal?))
+                (begin (sleep (make-time 'time-duration 0 1)) (loop acc))
             (let ([n (with-locked buf (lambda () (c-read* 0 buf 256)))])
-              (when (> n 0)
+              (cond
+                [(< n 0) (sleep (make-time 'time-duration 200000000 0)) (loop acc)]
+                [(= n 0) (void)]
+                [else
                 (let scan ([i 0] [acc acc])
                   (cond
                     [(= i n) (loop acc)]
@@ -993,7 +1002,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                             [a (and (> (string-length line) 0) (assv (string-ref line 0) actions))])
                        (when a ((cdr a)))
                        (scan (+ i 1) '()))]
-                    [else (scan (+ i 1) (cons (bytevector-u8-ref buf i) acc))])))))))))
+                    [else (scan (+ i 1) (cons (bytevector-u8-ref buf i) acc))]))]))))))))
 
   (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
     (set! serialize-renders? #t)   ; chezstro-pfu.7.1
@@ -1042,7 +1051,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           ;; chezstro-r4d.7
           (let ([url (browse-address host port base)])
             (when (alist-ref options 'hotkeys #f)
-              (printf "  press o + enter to open the browser, r to rebuild, q to quit\n")
+              (printf "  press o + enter to open the browser, r to rebuild, q to quit~a\n"
+                      (if (foreground-terminal?) "" " (once in the foreground)"))   ; chezstro-e11
               (start-hotkeys!
                 (list (cons #\o (lambda () (browse-url url)))
                       (cons #\r (lambda () (with-mutex render-lock (rebuild!))))
