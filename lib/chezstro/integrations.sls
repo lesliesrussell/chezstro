@@ -172,7 +172,7 @@
                    ;; the sitemap is written: on by default, or listed by name
                    [sitemap? (and (alist-ref cfg 'sitemap #t) site
                                   (or (config-ref 'sitemap #t)
-                                      (let ([l (config-ref 'integrations '())]) (and (list? l) (member "sitemap" l) #t))))])
+                                      (let ([l (config-ref 'integrations '())]) (and (list? l) (or (member "sitemap" l) (memq 'sitemap l)) #t))))])
               (unless (and (list? policies) (pair? policies) (for-all (lambda (p) (and (list? p) (for-all pair? p))) policies))
                 (error 'robots "policies is a list of alists, each with a user-agent" policies))
               (write-file-string dest
@@ -225,6 +225,8 @@
              (case (car e)
                [(plausible)   ; a domain ("a.com,b.com" for several), or ((domain . ...) (src . ...)) self-hosted
                 (let* ([o (cdr e)]
+                       [_ (unless (or (string? o) (and (list? o) (for-all (lambda (e) (and (pair? e) (memq (car e) '(domain src)))) o)))
+                            (error 'analytics "plausible: a domain, or ((domain . \"example.com\") (src . \"https://...\"))" o))]
                        [domain (if (string? o) o (alist-ref o 'domain #f))]
                        [src (if (string? o) "https://plausible.io/js/script.js" (https-src 'plausible (alist-ref o 'src "https://plausible.io/js/script.js")))])
                   (for-each (lambda (d) (safe-id 'plausible d)) (string-split (or domain "") #\,))
@@ -255,7 +257,8 @@
                       [i (string-append (substring html 0 i) tags (substring html i (string-length html)))]
                       [(and (eqv? (ci-index html "<!doctype") 0) (string-index html #\>))
                        => (lambda (gt) (string-append (substring html 0 (+ gt 1)) tags (substring html (+ gt 1) (string-length html))))]
-                      [else (string-append tags html)]))))))
+                      ;; a fragment (an htmx partial) is no page to count
+                      [else html]))))))
       ;; Google's setup, as a file of its own
       'build-done
       (lambda (out-dir pages)

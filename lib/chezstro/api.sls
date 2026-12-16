@@ -167,8 +167,8 @@
            ;; a path from the site's root (base is added) or a full URL
            [abs (lambda (u)
                   (cond [(not (string? u)) (bad "a link is a string: ~s" u)]
-                        [(or (string-prefix? "http://" u) (string-prefix? "https://" u)) u]
-                        [(string-prefix? "/" u) (site-url u)]
+                        [(let ([l (string-downcase u)]) (or (string-prefix? "http://" l) (string-prefix? "https://" l))) u]
+                        [(and (string-prefix? "/" u) (not (string-prefix? "//" u))) (site-url u)]
                         [else (bad "link ~s: give a path from the site's root (/blog/a/) or a full URL" u)]))]
            [items (get 'items '())]
            [content? (exists (lambda (i) (and (list? i) (assq 'content i))) items)])
@@ -220,7 +220,12 @@
            [mi (if timed? (num 14 16) 0)]
            [sec-end (if (and timed? (at 16 #\:)) 19 16)]
            [sec (if (and timed? (= sec-end 19)) (num 17 19) 0)]
+           ;; fractions of a second (toISOString's .000) are dropped
+           [sec-end (if (and timed? (= sec-end 19) (at 19 #\.))
+                        (let skip ([i 20]) (if (and (< i n) (char-numeric? (string-ref s i))) (skip (+ i 1)) (if (> i 20) i -1)))
+                        sec-end)]
            [zone (cond [(not timed?) (if (= n 10) "Z" #f)]
+                       [(< sec-end 0) #f]
                        [(>= n sec-end) (substring s sec-end n)]
                        [else #f])]
            [offset (cond [(member zone '("Z" "z" "")) 0]
