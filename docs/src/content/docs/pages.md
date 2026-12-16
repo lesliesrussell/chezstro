@@ -81,5 +81,7 @@ static paths. `(prop 'page)` then holds `data` (this page's items), `start`, `en
 
 A page whose name has a second extension, such as `rss.xml.ss` or
 `data.json.ss`, is an endpoint: return a string, a bytevector, or SXML,
-which is written as XML (as HTML for `*.html.ss`). An endpoint rendered
-[on demand](../on-demand-rendering/) may also return a `response`.
+which is written as XML (as HTML for `*.html.ss`). A `response` works
+too: prerendered, its body becomes the file, so it must have status 200
+and no headers besides `Content-Type`; anything else (a redirect, a
+cookie) needs the page rendered [on demand](../on-demand-rendering/).

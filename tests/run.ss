@@ -1357,6 +1357,27 @@
   (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
         '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
 
+;; chezstro-ecj
+(group "prerendered responses"
+  (define (site name page body)
+    (make-project name `(("chezstro.config.ss" . "()") (,page . ,body))))
+  (test "a 200 response becomes the file's body"
+        (let ([root (site "resp-ok" "src/pages/data.json.ss" "(response \"{\\\"a\\\":1}\" 200 (list (cons \"Content-Type\" \"application/json\")))")])
+          (build-site root)
+          (read-file-string (path-join root "dist" "data.json")))
+        "{\"a\":1}")
+  (test "a page's response body is its HTML"
+        (let ([root (site "resp-page" "src/pages/index.ss" "(response \"<p>hi</p>\")")])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist" "index.html")) "<p>hi</p>"))
+        #t)
+  (test-error "a redirect can't be prerendered"
+        (build-site (site "resp-redir" "src/pages/go.ss" "(redirect \"/elsewhere/\")"))
+        "status 302, which a prerendered file can't send; render it on demand with (define prerender #f)")
+  (test-error "headers can't be prerendered"
+        (build-site (site "resp-hdr" "src/pages/x.json.ss" "(response \"{}\" 200 (list (cons \"Set-Cookie\" \"a=1\")))"))
+        "headers (Set-Cookie)"))
+
 ;; chezstro-pfu.7.3
 (group "compression"
   (test "accept-encoding"
