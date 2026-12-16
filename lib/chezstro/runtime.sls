@@ -5,7 +5,8 @@
 (library (chezstro runtime)
   (export islands-runtime-js livereload-js router-js
           framework-adapters  ; chezstro-apz
-          dev-toolbar-js)  ; chezstro-2tg.4
+          dev-toolbar-js  ; chezstro-2tg.4
+          prefetch-js)  ; chezstro-ui2.6
   (import (chezscheme))
 
   ;; <chez-island component="X" client="load|idle|visible|media|only" props="{...}">
@@ -125,6 +126,113 @@ if (!customElements.get('chez-island')) customElements.define('chez-island', Che
   poll();
 })();
 ")
+  ;; chezstro-ui2.6
+  ;; Prefetch without the client router, like Astro's prefetch config.
+  (define prefetch-js
+    "// chezstro prefetch: pages a link points to are fetched ahead of the click,
+// on hover, tap, when the link comes into view, or at load. Links opt in
+// with data-prefetch (=\"hover\", \"tap\", \"viewport\", \"load\", or empty for the
+// default); with prefetch-all every same-site link does, and
+// data-prefetch=\"false\" opts one out. Scripts can import { prefetch }.
+const meta = document.querySelector('meta[name=\"chezstro-prefetch\"]');
+const [defaultStrategy = 'hover', scope] = (meta ? meta.content : '').split(' ');
+const done = new Set([location.href.split('#')[0]]);
+const slow = () => {
+  const c = navigator.connection;
+  return !!c && (c.saveData || /2g/.test(c.effectiveType || ''));
+};
+export function prefetch(url, { ignoreSlowConnection = false } = {}) {
+  let u;
+  try { u = new URL(url, location.href); } catch (_) { return; }
+  u.hash = '';
+  if (u.origin !== location.origin || !/^https?:$/.test(u.protocol) || done.has(u.href)) return;
+  if (!ignoreSlowConnection && slow()) return;
+  done.add(u.href);
+  const link = document.createElement('link');
+  // Safari has no <link rel=prefetch>: a low-priority fetch fills the HTTP cache
+  if (link.relList && link.relList.supports && link.relList.supports('prefetch')) {
+    link.rel = 'prefetch';
+    link.href = u.href;
+    document.head.appendChild(link);
+  } else {
+    fetch(u.href, { priority: 'low', credentials: 'same-origin' }).catch(() => {});
+  }
+}
+const strategies = ['hover', 'tap', 'viewport', 'load'];
+let warned = false;
+function strategyOf(a) {
+  if (!a.href || a.target === '_blank' || a.hasAttribute('download')) return null;
+  const v = a.dataset.prefetch;
+  if (v === 'false') return null;
+  if (v === undefined) return scope === 'all' ? defaultStrategy : null;
+  if (v === '') return defaultStrategy;
+  if (!strategies.includes(v) && !warned) {
+    warned = true;
+    console.warn(`[chezstro] data-prefetch=\"${v}\" isn't one of ${strategies.join(', ')} (or \"false\")`);
+  }
+  return v;
+}
+// an HTML link only: an SVG <a> has no plain href or target
+const anchorOf = (e) => {
+  const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+  return a instanceof HTMLAnchorElement ? a : null;
+};
+let hoverTimer = null;
+let hoverLink = null;
+document.addEventListener('mouseover', (e) => {
+  const a = anchorOf(e);
+  // entering a child of the link the timer is for keeps it
+  if (!a || a === hoverLink || strategyOf(a) !== 'hover') return;
+  clearTimeout(hoverTimer);
+  hoverLink = a;
+  hoverTimer = setTimeout(() => { hoverLink = null; prefetch(a.href); }, 80);
+}, { passive: true });
+// moving between a link's own children keeps the timer
+document.addEventListener('mouseout', (e) => {
+  const a = anchorOf(e);
+  if (!a || !(e.relatedTarget instanceof Node) || !a.contains(e.relatedTarget)) { clearTimeout(hoverTimer); hoverLink = null; }
+}, { passive: true });
+document.addEventListener('focusin', (e) => {
+  const a = anchorOf(e);
+  if (a && strategyOf(a) === 'hover') prefetch(a.href);
+});
+for (const type of ['touchstart', 'mousedown']) {
+  document.addEventListener(type, (e) => {
+    const a = anchorOf(e);
+    if (a && ['tap', 'hover'].includes(strategyOf(a))) prefetch(a.href);
+  }, { passive: true });
+}
+const seen = new WeakSet();
+const loaded = () => document.readyState === 'complete';
+const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    // its strategy may have changed since it was observed
+    if (en.isIntersecting) { io.unobserve(en.target); if (strategyOf(en.target) === 'viewport') prefetch(en.target.href); }
+  }
+}) : null;
+function scan() {
+  // \"load\" means after the page's own loading
+  if (!loaded()) return;
+  for (const a of document.querySelectorAll('a[href]')) {
+    if (seen.has(a) || !(a instanceof HTMLAnchorElement)) continue;
+    seen.add(a);
+    const s = strategyOf(a);
+    if (s === 'viewport' && io) io.observe(a);
+    else if (s === 'load') (window.requestIdleCallback || setTimeout)(() => prefetch(a.href));
+  }
+}
+let queued = false;
+new MutationObserver((records) => {
+  // a link whose href or data-prefetch changed is looked at again
+  for (const r of records) if (r.type === 'attributes') seen.delete(r.target);
+  if (queued) return;
+  queued = true;
+  setTimeout(() => { queued = false; scan(); }, 100);
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-prefetch'] });
+if (loaded()) scan();
+else addEventListener('load', scan, { once: true });
+")
+
     ;; chezstro-n2v
   ;; Opt-in client router (ViewTransitions with router #t): same-origin link
   ;; navigation through document.startViewTransition, hover prefetch,

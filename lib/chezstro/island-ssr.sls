@@ -18,7 +18,7 @@
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { statSync, readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 // stdout is the protocol: anything else written there (console.log, dir,
 // table, process.stdout.write from a component or a library) goes to stderr
@@ -111,6 +111,47 @@ async function island(req) {
   if (typeof mod.default === 'undefined') throw new Error('the module has no default export');
   return { html: await render(mod.default, props || {}) };
 }
+// chezstro-ui2.2
+// Scripts and islands in TypeScript or JSX, compiled (and their own
+// imports bundled) with esbuild. Islands keep npm packages as imports, for
+// the import map; scripts bundle them, as Astro does. JSX is React's
+// automatic runtime unless a tsconfig.json or jsconfig.json sets its own.
+// which JSX options a tsconfig.json or jsconfig.json sets: esbuild reads
+// those itself, and gets the others from chezstro
+function ownJsx(root) {
+  const own = { jsx: false, jsxImportSource: false };
+  for (const n of ['tsconfig.json', 'jsconfig.json']) {
+    const f = join(root, n);
+    if (!existsSync(f)) continue;
+    const text = readFileSync(f, 'utf8');
+    if (/\"jsx\"\\s*:/.test(text)) own.jsx = true;
+    if (/\"jsxImportSource\"\\s*:/.test(text)) own.jsxImportSource = true;
+  }
+  return own;
+}
+async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
+  const m = await load('esbuild');
+  const esbuild = m.default ?? m;
+  const opts = {
+    entryPoints: [file], bundle: true, write: false, format: 'esm', platform: 'browser',
+    absWorkingDir: root, logLevel: 'silent', minify: !!minify, charset: 'utf8',
+    define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production') },
+  };
+  if (!bundlePackages) opts.packages = 'external';
+  const own = ownJsx(root);
+  if (!own.jsx) opts.jsx = 'automatic';
+  if (!own.jsxImportSource) opts.jsxImportSource = jsxImportSource || 'react';
+  try {
+    const r = await esbuild.build(opts);
+    return { js: r.outputFiles[0].text };
+  } catch (e) {
+    if (e && Array.isArray(e.errors) && e.errors.length) {
+      throw { message: e.errors.slice(0, 5).map((x) => (x.location
+        ? `${relative(root, x.location.file)}:${x.location.line}:${x.location.column + 1}: ` : '') + x.text).join('\\n') };
+    }
+    throw e;
+  }
+}
 // a missing package by name; otherwise the message and the top of the stack
 function explain(e) {
   if (e && e.missing) return e.message;
@@ -133,6 +174,7 @@ for await (const line of rl) {
     id = req.id;
     // chezstro-ui2.1
     if (req.op === 'css') out = await css(req);
+    else if (req.op === 'js') out = await js(req);   // chezstro-ui2.2
     else out = await island(req);
   } catch (e) {
     out = { error: explain(e) };

@@ -10,7 +10,7 @@
           known-additions config-add-items add-integration  ; chezstro-r4d.3
           template-symlinks)  ; chezstro-r4d.8
   (import (chezscheme) (chezstro util)
-          (only (chezstro styles) tailwind-v4-import?))   ; chezstro-ui2.1
+          (only (chezstro assets) tailwind-v4-import?))   ; chezstro-ui2.1
 
   ;; name, location under CHEZSTRO_HOME, one-line description
   (define builtin-templates
@@ -184,10 +184,12 @@
        (integrations "sitemap"))
       ("react" "React islands: (island (@ (framework \"react\") ...))"
        (import-map ("react" . "https://esm.sh/react@19")
-                   ("react-dom/client" . "https://esm.sh/react-dom@19/client")))
+                   ("react-dom/client" . "https://esm.sh/react-dom@19/client")
+                   ("react/jsx-runtime" . "https://esm.sh/react@19/jsx-runtime")))   ; chezstro-ui2.2: JSX islands
       ("preact" "Preact islands"
        (import-map ("preact" . "https://esm.sh/preact@10")
-                   ("preact/hooks" . "https://esm.sh/preact@10/hooks")))
+                   ("preact/hooks" . "https://esm.sh/preact@10/hooks")
+                   ("preact/jsx-runtime" . "https://esm.sh/preact@10/jsx-runtime")))   ; chezstro-ui2.2: JSX islands
       ("vue" "Vue islands"
        (import-map ("vue" . "https://esm.sh/vue@3")))
       ("svelte" "Svelte 5 islands (compile components to JS first)"

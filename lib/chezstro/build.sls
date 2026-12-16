@@ -44,7 +44,8 @@
           (chezstro server-islands)  ; chezstro-pfu.4
           (only (chezstro sodium) aead-random-nonce?)
           (only (chezstro fonts) reset-fonts! prepare-fonts! font-source-files font-cache-dir)   ; chezstro-2tg.5
-          (only (chezstro styles) reset-stylesheets! prepare-stylesheets! stylesheet-manifest-file))   ; chezstro-ui2.1
+          (only (chezstro assets) reset-assets! prepare-assets! asset-manifest-files)   ; chezstro-ui2.1, chezstro-ui2.2
+          (only (chezstro island-modules) island-source compiled-island-ext? emit-island-modules! reset-island-modules!))   ; chezstro-ui2.2
 
   (define default-config
     '((site . #f)
@@ -840,6 +841,25 @@ export const actions = new Proxy({}, {
           (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
                          dev-toolbar-js "</script>"))))
 
+;; chezstro-ui2.6
+  ;; (prefetch . #t), or ((prefetch-all . #t) (default-strategy . "viewport")):
+  ;; -> (strategy . all?), or #f when off
+  (define prefetch-strategies '("hover" "tap" "viewport" "load"))
+  (define (prefetch-setting)
+    (let ([p (config-ref 'prefetch #f)])
+      (cond
+        [(not p) #f]
+        [(eq? p #t) (cons "hover" #f)]
+        [(and (list? p) (for-all pair? p))
+         (for-each (lambda (e) (unless (memq (car e) '(prefetch-all default-strategy))
+                                 (fail "prefetch: unknown key ~a (there are prefetch-all and default-strategy)" (car e))))
+                   p)
+         (let ([s (let ([s (alist-ref p 'default-strategy "hover")]) (if (symbol? s) (symbol->string s) s))])
+           (unless (member s prefetch-strategies)
+             (fail "prefetch: default-strategy must be ~a" (string-join prefetch-strategies ", ")))
+           (cons s (and (alist-ref p 'prefetch-all #f) #t)))]
+        [else (fail "prefetch must be #t or ((prefetch-all . #t) (default-strategy . \"hover\"))")])))
+
   (define (finish-html html islands? styles)
     (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
                      ;; chezstro-9yf: code theme only on pages with code blocks
@@ -856,6 +876,15 @@ export const actions = new Proxy({}, {
                        (format "<script type=\"module\" src=\"~a\"></script>"
                                (path-join (config-ref 'base "/") "_chezstro/islands.js")))
                      html)]
+           ;; chezstro-ui2.6: the router, when a page has it, prefetches on hover itself
+           [html (let ([p (prefetch-setting)])
+                   (if (and p (not (string-contains html "name=\"chezstro-router\"")))
+                       (inject-before-head-close
+                         html
+                         (format "<meta name=\"chezstro-prefetch\" content=\"~a~a\"><script type=\"module\" src=\"~a\"></script>"
+                                 (car p) (if (cdr p) " all" "")
+                                 (path-join (config-ref 'base "/") "_chezstro/prefetch.js")))
+                       html))]
            [html (if (current-dev?)
                      (inject-before-head-close html (string-append "<script>" livereload-js "</script>"
                                                                    (dev-toolbar-snippet)))   ; chezstro-2tg.4
@@ -1088,9 +1117,17 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                   (unless (or (string-prefix? "/" rel) (member ".." (path-split-segments rel)) (string-prefix? "src/" rel))
                     (when (file-regular? (path-join root rel)) (copy-file (path-join root rel) (path-join bundle "project" rel)))))
                 (font-source-files))
-      ;; chezstro-ui2.1: the processed stylesheets' names, so the server needn't redo them
-      (let ([m (stylesheet-manifest-file)])
-        (when (file-regular? m) (copy-file m (path-join bundle "project" ".chezstro-cache" "styles.ss"))))
+      ;; chezstro-ui2.2: compiled islands, which a server rendering them imports
+      (let ([c (path-join root ".chezstro-cache" "islands")])
+        (when (file-directory? c)
+          (for-each (lambda (f) (copy-file (path-join c f) (path-join bundle "project" ".chezstro-cache" "islands" f)))
+                    (directory-walk c))))
+      ;; chezstro-ui2.1, chezstro-ui2.2: the processed stylesheets' and scripts' names,
+      ;; so the server needn't redo them
+      (for-each (lambda (m)
+                  (when (file-regular? m)
+                    (copy-file m (path-join bundle "project" ".chezstro-cache" (car (last-pair (path-split-segments m)))))))
+                (asset-manifest-files))
       ;; chezstro-pfu.4: pages were encrypted with this key; the server needs it
       (let ([key (islands-key-file root)])
         (when (and (file-exists? key) (not (islands-env-key root)))   ; an env key is the server's to set
@@ -1152,8 +1189,9 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (reset-components!)
              (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
              (reset-island-ssr!)   ; chezstro-2tg.1
+             (reset-island-modules!)   ; chezstro-ui2.2
              (reset-fonts!)   ; chezstro-2tg.5
-             (reset-stylesheets!)   ; chezstro-ui2.1
+             (reset-assets!)   ; chezstro-ui2.1, chezstro-ui2.2
              ;; chezstro-7n4
              (reset-images!)
              (register-image-components!)
@@ -1351,13 +1389,16 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                (let ([islands-dir (src-path "islands")])
                  (vector-for-each
                    (lambda (name)
-                     (unless (file-exists? (path-join islands-dir (string-append name ".js")))
-                       (fail "island ~a is used by ~a but src/islands/~a.js does not exist"
+                     (unless (island-source name)   ; chezstro-ui2.2: or .ts, .tsx, .jsx
+                       (fail "island ~a is used by ~a but src/islands/~a.js (or .ts, .tsx, .jsx) does not exist"
                              name (hashtable-ref islands-used name "?") name)))
                    (hashtable-keys islands-used))
                  (for-each (lambda (rel)
-                             (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))
+                             ;; chezstro-ui2.2: TypeScript and JSX are served compiled
+                             (unless (compiled-island-ext? rel)
+                               (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel))))
                            (directory-walk islands-dir))
+                 (emit-island-modules! out-dir)   ; chezstro-ui2.2
                  ;; chezstro-px0: on-demand pages may use either runtime
                  (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project))
                            (server-islands-used))   ; chezstro-pfu.4: islands inside server islands
@@ -1367,6 +1408,9 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              framework-adapters))
                  (when (or router-used? (pair? (project-on-demand project)))
                    (write-file-string (path-join out-dir "_chezstro" "router.js") router-js))
+                 ;; chezstro-ui2.6
+                 (when (prefetch-setting)
+                   (write-file-string (path-join out-dir "_chezstro" "prefetch.js") prefetch-js))
                  ;; chezstro-pfu.2
                  (when (project-actions project)
                    (write-file-string (path-join out-dir "_chezstro" "actions.js")
@@ -1397,8 +1441,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                      (let ([id (islands-key-id-file root)]) (when (file-exists? id) (delete-file id)))))
                ;; chezstro-2tg.5: every configured font, so no server downloads one
                (prepare-fonts!)
-               ;; chezstro-ui2.1: every stylesheet, and the list the server reads
-               (prepare-stylesheets! (not (build-out-dir-override)))
+               ;; chezstro-ui2.1, chezstro-ui2.2: every stylesheet and script, and the lists the server reads
+               (prepare-assets! (not (build-out-dir-override)))
                ;; chezstro-pfu.5: a secret must not end up in a file anyone can download
                (check-secret-leaks! out-dir (env-secret-values (current-env)))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server

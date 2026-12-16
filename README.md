@@ -114,7 +114,7 @@ understood, and it checks that the change took before writing.
 |---|---|
 | `sitemap` | `"sitemap"` to `integrations` (it needs `site` to be set) |
 | `react`, `preact`, `vue`, `svelte`, `solid` | the framework's packages to `import-map`, served from esm.sh, for [framework islands](#framework-islands) |
-| `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
+| `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-scripts-and-tailwind) |
 | `src/integrations/x.ss` | a local integration file to `integrations` |
 
 Import-map entries you have already pointed somewhere else are left alone.
@@ -131,6 +131,7 @@ src/content/           content collections; config.ss holds schemas
 src/islands/           client JS for islands
 src/assets/            images processed by Image / Picture
 src/styles/            stylesheets linked with Stylesheet (Sass, PostCSS, Tailwind)
+src/scripts/           scripts linked with Script (TypeScript, npm packages)
 src/middleware.ss      (define (on-request next) ...): runs around every page
 src/actions.ss         (define-action 'name schema handler): server functions
 ```
@@ -151,7 +152,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `.astro` components | `(define-component (Card title [href "#"]) ...)` used as `(Card (@ (title "x")) children...)` |
 | `<slot />`, `<slot name="x" />` | `(slot)`, `(slot (@ (name "x")) fallback...)`; fill with `(@ (slot "x"))` on a child |
 | `<style>` in a component (scoped) | `(style "...")` in a component's template: scoped and moved into `<head>` |
-| `import '../styles/global.css'`, Tailwind (`astro add tailwind`), Sass, PostCSS | `(Stylesheet (@ (src "global.css")))` for `src/styles/global.css`, under a hashed name; `chezstro add tailwind`; `.scss`, `postcss.config.mjs` and Tailwind run through Node with the project's packages; see [Stylesheets and Tailwind](#stylesheets-and-tailwind) |
+| `import '../styles/global.css'`, Tailwind (`astro add tailwind`), Sass, PostCSS | `(Stylesheet (@ (src "global.css")))` for `src/styles/global.css`, under a hashed name; `chezstro add tailwind`; `.scss`, `postcss.config.mjs` and Tailwind run through Node with the project's packages; see [Stylesheets and Tailwind](#stylesheets-scripts-and-tailwind) |
 | `is:global`, `is:inline`, `:global()` | `(style (@ (global)) ...)`, `(style (@ (inline)) ...)`, `:global(sel)` |
 | `class:list` | `(class-list "a" (cons active? "on") #f)` |
 | `getCollection` / `defineCollection` | `(get-collection "blog" pred)`, `(define-collection blog (title string) (draft boolean #f))` |
@@ -160,6 +161,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Shiki code highlighting, `<Code />` | built in at build time: fenced code is highlighted; `(Code (@ (lang "js") (code "...")))` |
 | `redirects` config | `(redirects . (("/old" . "/new") ("/posts/[slug]" . "/blog/[slug]/") ("/go" . ((destination . "https://x.dev") (status . 302)))))`: meta-refresh pages in the build, real 3xx responses in `dev`/`preview`; dynamic sources expand from the pages built at the destination |
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
+| `prefetch` config, `data-astro-prefetch`, `prefetch()` from `astro:prefetch` | `(prefetch . #t)` or `((prefetch-all . #t) (default-strategy . "viewport"))`, `(data-prefetch "tap")` on links, `import { prefetch } from '/_chezstro/prefetch.js'`; see [Prefetch](#prefetch) |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
@@ -168,6 +170,8 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` (server-rendered, hydrated), `svelte` / `solid-js` (`client:only`) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
+| TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
+| `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](#stylesheets-scripts-and-tailwind) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
@@ -232,8 +236,14 @@ react` writes it):
 `src/islands/Chart.js` default-exports the component. On the server its
 imports (`react` and so on) resolve from `node_modules`, in the browser
 through the import map, so keep the versions the same. Plain JS works as
-is, e.g. `htm` or `h()` calls. For JSX or `.vue` files, compile them with
-your framework's tooling into an ES module in `src/islands/`.
+is, e.g. `htm` or `h()` calls. An island written as `Chart.tsx` (or `.ts`,
+`.jsx`) is compiled with esbuild (`npm install esbuild`) in the same Node
+process. Its own imports are bundled in, and npm packages stay on the import
+map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
+JSX is React's unless the import map has only Preact, or
+`(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
+aren't checked. Svelte, Solid and `.vue` files need their own compilers:
+build them into an ES module in `src/islands/`.
 
 - One `node` process renders every island of a build; set `CHEZSTRO_NODE`
   if `node` isn't on your `PATH`. Builds use `NODE_ENV=production`,
@@ -671,7 +681,7 @@ content written there, gets a `data-cs-<id>` attribute. Each selector gets
 not. Pages only carry CSS for the components they render. Styles written
 directly in a page aren't touched.
 
-### Stylesheets and Tailwind
+### Stylesheets, scripts and Tailwind
 
 ```scheme
 (head (Stylesheet (@ (src "global.css"))))   ; src/styles/global.css
@@ -686,6 +696,13 @@ through Node with the project's own packages (`sass`, `postcss`,
 finds the classes in `.ss` files itself. Every sheet but `_partials` is
 processed in each build, so pages rendered per request link the same files
 without Node. In `dev`, a stylesheet edit updates styles without a reload.
+
+`(Script (@ (src "main.ts")))` links `src/scripts/main.ts` as a module script
+in `_assets/js/`. TypeScript, JSX, or JavaScript that imports anything is
+bundled with esbuild (`npm install esbuild`), npm packages included, as Astro
+bundles a component's `<script>`. JavaScript with no imports is copied as
+written. Every file in `src/scripts/` but `_partials` is built, so keep
+import-only modules elsewhere (`src/lib/`).
 
 ### Images
 
@@ -715,6 +732,22 @@ without Node. In `dev`, a stylesheet edit updates styles without a reload.
   no suitable tool, chezstro serves the original and prints a warning. Set
   `CHEZSTRO_IMAGE_TOOLS=none` to force that.
 - **Missing `alt`:** the build fails. Use `(alt "")` for decorative images.
+
+### Prefetch
+
+```scheme
+((prefetch . #t))                                   ; chezstro.config.ss
+(a (@ (href "/about/") (data-prefetch "")) "About")  ; fetched on hover
+```
+
+With `prefetch` on, links marked `data-prefetch` load their page early:
+`"hover"` (the default, 80 ms or focus), `"tap"`, `"viewport"` or `"load"`.
+`((prefetch-all . #t) (default-strategy . "viewport"))` does every same-site
+link, and `(data-prefetch "false")` opts one out. Scripts can
+`import { prefetch } from '/_chezstro/prefetch.js'`. Pages are fetched once
+into the HTTP cache with `<link rel="prefetch">`, never on slow connections
+or with data saver on, and pages with the client router prefetch through it
+instead.
 
 ### View transitions
 

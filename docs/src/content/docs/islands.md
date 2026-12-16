@@ -19,4 +19,6 @@ pages that contain an island. `client` is one of `load`, `idle`, `visible`,
 island's own children are its content until the script runs; a plain
 island's script replaces them itself when it should (`element.textContent = ''`).
 [Framework islands](../framework-islands/) render React, Preact and Vue
-components on the server too.
+components on the server too. An island can also be `Counter.ts` (or `.tsx`,
+`.jsx`), compiled with esbuild: see
+[TypeScript and JSX](../framework-islands/#typescript-and-jsx).
