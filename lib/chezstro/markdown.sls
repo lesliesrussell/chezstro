@@ -10,7 +10,7 @@
           mdx-enabled? markdown-evaluator markdown-frontmatter
           markdown-transforms  ; chezstro-x8u
           markdoc-enabled? markdoc-tags markdoc-variables  ; chezstro-2tg.6
-          markdoc-file)  ; chezstro-ui2.13
+          markdoc-file markdoc-root)  ; chezstro-ui2.13
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro highlight))
 
   ;; ============================================================ helpers
@@ -214,6 +214,7 @@
   ;; chezstro-ui2.13: the document being read, which partials are relative to,
   ;; and the partials being read (a partial can't include itself)
   (define markdoc-file (make-thread-parameter #f))
+  (define markdoc-root (make-thread-parameter #f))   ; where /x partials start
   (define markdoc-partials (make-thread-parameter '()))
 
   (define (markdoc-fail fmt . args)
@@ -528,31 +529,97 @@
            [_ (unless (and (string? f) (not (string=? f "")))
                 (markdoc-fail "{% partial %} needs file=\"name.mdoc\""))]
            [here (markdoc-file)]
-           [path (if (or (not here) (string-prefix? "/" f)) f (path-join (path-parent here) f))]
+           ;; /x is from the project's root, as in Astro; anything else from here
+           [path (normalize-file-path
+                   (cond [(string-prefix? "/" f) (if (markdoc-root) (path-join (markdoc-root) (substring f 1 (string-length f))) f)]
+                         [here (path-join (path-parent here) f)]
+                         [else f]))]
            [vars (let ([a (assq 'variables attrs)]) (if a (markdoc-eval (cdr a)) '()))])
       (unless (and (list? vars) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) vars))
         (markdoc-fail "partial ~a: variables are written {name: value}" f))
       (unless (file-regular? path)
-        (markdoc-fail "partial ~a: no file ~a (a partial's path is relative to the file that uses it)" f path))
+        (markdoc-fail "partial ~a: no file ~a (~a)" f path
+                      (if (string-prefix? "/" f) "a path starting with / is from the project's root"
+                          "a partial's path is relative to the file that uses it")))
       (when (member path (markdoc-partials))
-        (markdoc-fail "partial ~a includes itself" f))
+        (markdoc-fail "partial ~a includes itself~a" f
+                      (if (null? (markdoc-partials)) ""
+                          (format " (through ~a)" (string-join (reverse (markdoc-partials)) " -> ")))))
       (parameterize ([markdoc-partials (cons path (markdoc-partials))]
                      [markdoc-file path]
-                     [markdoc-variables (append vars (markdoc-variables))])
-        (let ([text (let ([s (read-file-string path)]) (if (string? s) s ""))])
-          (parse-blocks (collect-link-definitions
-                          (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline))))))))
+                     [markdoc-variables (append vars (markdoc-variables))]
+                     ;; its own document: its own [link]: definitions
+                     [link-refs (make-hashtable string-hash string=?)])
+        (let ([text (drop-frontmatter (let ([s (read-file-string path)]) (if (string? s) s "")))])
+          ;; an error inside names the partial
+          (guard (c [(and (message-condition? c) (not (string-prefix? "in partial " (condition-message c))))
+                     (raise (condition (make-error) (make-who-condition (if (who-condition? c) (condition-who c) 'markdoc))
+                                       (make-message-condition (format "in partial ~a: ~a" path (condition-message c)))))])
+            (parse-blocks (collect-link-definitions
+                            (map expand-tabs (string-split (string-replace-all text "\r\n" "\n") #\newline)))))))))
+
+  ;; a/./b/../c -> a/c (a leading .. stays)
+  (define (normalize-file-path p)
+    (let* ([abs? (string-prefix? "/" p)]
+           [segs (let loop ([ss (string-split p #\/)] [acc '()])
+                   (cond [(null? ss) (reverse acc)]
+                         [(member (car ss) '("" ".")) (loop (cdr ss) acc)]
+                         [(and (string=? (car ss) "..") (pair? acc) (not (string=? (car acc) ".."))) (loop (cdr ss) (cdr acc))]
+                         [else (loop (cdr ss) (cons (car ss) acc))]))])
+      (string-append (if abs? "/" "") (string-join segs "/"))))
+
+  ;; a partial's own frontmatter isn't content
+  (define (drop-frontmatter text)
+    (if (or (string-prefix? "---\n" text) (string-prefix? "---\r\n" text))
+        (let loop ([i 3])
+          (let ([e (string-contains text "\n---" i)])
+            (cond [(not e) text]
+                  [(let ([k (+ e 4)]) (or (= k (string-length text)) (memv (string-ref text k) '(#\newline #\return))))
+                   (let ([k (+ e 4)]) (if (= k (string-length text)) "" (substring text (+ k 1) (string-length text))))]
+                  [else (loop (+ e 1))])))
+        text))
 
   ;; {% table %} * a * b --- * c * d {% /table %}: rows are lists, split at
-  ;; --- lines (not in code); the first row is the head.
+  ;; thematic breaks (---, ***, ___) at the left edge, not in code or a cell;
+  ;; {% if %} blocks at the left edge may hold rows.
   (define (markdoc-table tag lines)
+    (define (top? l) (< (leading-spaces l) 2))
+    ;; {% if %} ... {% /if %} at the left edge, replaced by its chosen lines
+    (define (expand-ifs lines)
+      (let loop ([ls lines] [acc '()] [fence #f])
+        (cond
+          [(null? ls) (reverse acc)]
+          [fence (loop (cdr ls) (cons (car ls) acc) (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence))]
+          [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (car ls) acc) (cons (cadr f) (caddr f))))]
+          [(and (top? (car ls)) (markdoc-line-tag (car ls)))
+           => (lambda (t)
+                (if (and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) 'if))
+                    (let collect ([ls (cdr ls)] [body '()] [depth 0] [fence #f])
+                      (cond
+                        [(null? ls) (markdoc-fail "{% if %} is never closed with {% /if %}")]
+                        [fence (collect (cdr ls) (cons (car ls) body) depth (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence))]
+                        [(fence-start (car ls)) => (lambda (f) (collect (cdr ls) (cons (car ls) body) depth (cons (cadr f) (caddr f))))]
+                        [(markdoc-line-tag (car ls))
+                         => (lambda (u)
+                              (cond
+                                [(and (eq? (mdoc-tag-kind u) 'close) (eq? (mdoc-tag-name u) 'if) (= depth 0))
+                                 (let-values ([(first rest) (split-else-lines (reverse body))])
+                                   (loop (cdr ls) (append (reverse (expand-ifs (or (choose-branch t first rest) '()))) acc) #f))]
+                                [else (collect (cdr ls) (cons (car ls) body)
+                                               (cond [(and (eq? (mdoc-tag-kind u) 'open) (eq? (mdoc-tag-name u) 'if)) (+ depth 1)]
+                                                     [(and (eq? (mdoc-tag-kind u) 'close) (eq? (mdoc-tag-name u) 'if)) (- depth 1)]
+                                                     [else depth])
+                                               #f)]))]
+                        [else (collect (cdr ls) (cons (car ls) body) depth #f)]))
+                    (loop (cdr ls) (cons (car ls) acc) #f)))]
+          [else (loop (cdr ls) (cons (car ls) acc) #f)])))
     (define (rows lines)
       (let loop ([ls lines] [cur '()] [acc '()] [fence #f])
         (cond
           [(null? ls) (reverse (cons (reverse cur) acc))]
           [fence (loop (cdr ls) (cons (car ls) cur) acc (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence))]
           [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) (cons (car ls) cur) acc (cons (cadr f) (caddr f))))]
-          [(string=? (string-trim (car ls)) "---") (loop (cdr ls) '() (cons (reverse cur) acc) #f)]
+          [(and (top? (car ls)) (thematic-break? (car ls))) (loop (cdr ls) '() (cons (reverse cur) acc) #f)]
           [else (loop (cdr ls) (cons (car ls) cur) acc #f)])))
     (define (cells lines)
       (let ([nodes (filter (lambda (x) (not (and (string? x) (string=? (string-trim x) "")))) (parse-blocks lines))])
@@ -563,13 +630,16 @@
                 (filter pair? (cdar nodes)))]
           [else (markdoc-fail "{% table %}: each row is a list (* cell), and rows are split by ---")])))
     (when (mdoc-tag-value tag) (markdoc-fail "{% table %} takes no value"))
-    (let* ([rs (filter values (map cells (rows lines)))]
+    (let* ([all (map cells (rows (expand-ifs lines)))]
+           ;; an empty first row (--- first) is an empty head, as in Markdoc
+           [head (and (pair? all) (car all))]
+           [body (filter values (if (pair? all) (cdr all) '()))]
            [attrs (markdoc-attrs (mdoc-tag-attrs tag))])
-      (when (null? rs) (markdoc-fail "{% table %} is empty"))
+      (when (and (not head) (null? body)) (markdoc-fail "{% table %} is empty"))
       `(table ,@(if (null? attrs) '() `((@ ,@attrs)))
-         (thead (tr ,@(map (lambda (c) `(th ,@c)) (car rs))))
-         ,@(if (null? (cdr rs)) '()
-               `((tbody ,@(map (lambda (r) `(tr ,@(map (lambda (c) `(td ,@c)) r))) (cdr rs))))))))
+         (thead ,@(if head `((tr ,@(map (lambda (c) `(th ,@c)) head))) '()))
+         ,@(if (null? body) '()
+               `((tbody ,@(map (lambda (r) `(tr ,@(map (lambda (c) `(td ,@c)) r))) body)))))))
 
   (define (markdoc-condition tag)
     (let ([v (mdoc-tag-value tag)])

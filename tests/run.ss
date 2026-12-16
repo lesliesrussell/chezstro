@@ -1481,6 +1481,30 @@
                                 (iota (string-length html))))
                 (contains? html "<span class=\"line\">---</span>")))
         '(2 #t))
+  (test-error "a partial that includes itself through ./ or .."
+        (let ([root (make-project "mdoc-loop2" '(("src/pages/a.mdoc" . "{% partial file=\"sub/_a.mdoc\" /%}\n")
+                                                 ("src/pages/sub/_a.mdoc" . "{% partial file=\"../sub/./_a.mdoc\" /%}\n")))])
+          (build-site root))
+        "includes itself")
+  (test "a partial: frontmatter dropped, its own link definitions, / from the root, errors name it"
+        (let ([root (make-project "mdoc-part2" '(("src/pages/a.mdoc" . "[d]\n\n{% partial file=\"/src/_p/x.mdoc\" /%}\n\nafter [d]\n")
+                                                 ("src/_p/x.mdoc" . "---\ntitle: X\n---\nin [d]\n\n[d]: /p\n")
+                                                 ("src/pages/b.mdoc" . "{% partial file=\"../_p/bad.mdoc\" /%}\n")
+                                                 ("src/_p/bad.mdoc" . "{% nosuch %}\nx\n{% /nosuch %}\n")))])
+          (list (guard (e [#t (contains? (condition-message e) "in partial tests/.tmp/mdoc-part2/src/_p/bad.mdoc: unknown tag {% nosuch %}")]) (build-site root) #f)
+                (begin (delete-file (path-join root "src/pages/b.mdoc")) (build-site root)
+                       (let ([h (read-file-string (path-join root "dist/a/index.html"))])
+                         (list (contains? h "<p>[d]</p><p>in <a href=\"/p\">d</a></p><p>after [d]</p>") (contains? h "title: X"))))))
+        '(#t (#t #f)))
+  (test "table rows: breaks inside a cell, ***, conditional rows, an empty head"
+        (parameterize ([markdoc-enabled? #t] [markdoc-variables '((x . #t) (y . #f))])
+          (map (lambda (s) (sxml->html (markdown->sxml s)))
+               '("{% table %}\n* A\n---\n* a\n\n  ---\n\n  after\n{% /table %}\n"
+                 "{% table %}\n* H\n***\n* a\n{% if $x %}\n---\n* b\n{% /if %}\n{% if $y %}\n---\n* c\n{% /if %}\n{% /table %}\n"
+                 "{% table %}\n---\n* a\n{% /table %}\n")))
+        '("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td><p>a</p><hr><p>after</p></td></tr></tbody></table>"
+          "<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>"
+          "<table><thead></thead><tbody><tr><td>a</td></tr></tbody></table>"))
   (test-error "a table row that isn't a list"
         (parameterize ([markdoc-enabled? #t]) (markdown->sxml "{% table %}\nplain\n{% /table %}\n"))
         "each row is a list")

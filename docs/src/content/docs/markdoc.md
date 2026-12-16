@@ -77,11 +77,15 @@ instead.
 **{% $product %}** is in beta. You're reading {% $frontmatter.title %}.
 ```
 
-- **Paths:** `file` is relative to the file that uses it, as in Astro.
-  Start partials' names (or a folder's) with `_` so they aren't pages or
-  entries.
+- **Paths:** `file` is relative to the file that uses it, as in Astro, and
+  `/src/partials/x.mdoc` starts from the project's root. Start partials'
+  names (or a folder's) with `_` so they aren't pages or entries. A
+  partial's frontmatter is ignored.
+- **A document of its own:** a partial's `[link]: /url` definitions are its
+  own, and an error in it names the partial.
 - **Variables:** a partial sees the page's variables, frontmatter included,
-  and its own `variables`, which win.
+  and its own `variables`, which win. Markdoc does the same; Astro ignores
+  `variables`.
 - **Nesting:** partials can use partials, but a partial that includes
   itself, directly or not, is an error.
 - **Mapping it away:** mapping `partial` in `(markdoc (tags ...))` makes it
@@ -102,7 +106,9 @@ instead.
 {% /table %}
 ```
 
-Each row is a list, and `---` lines separate the rows. The first row becomes
-the `<thead>`. A cell holds any Markdown: indent a cell's further lines under
+Each row is a list, and `---` lines (or `***`, `___`) at the left edge
+separate the rows: one indented under a cell is a rule in that cell. The
+first row becomes the `<thead>`; start with `---` for no head. An
+`{% if %}` at the left edge can hold rows, `---` included. A cell holds any Markdown: indent a cell's further lines under
 its `*`, as in a list. Annotations (`.compact`, `#id`) go on the `<table>`.
 Mapping `table` in `(markdoc (tags ...))` makes it your component instead.
