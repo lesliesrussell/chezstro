@@ -373,6 +373,7 @@ that response, a changed copy, or its own `(response ...)` or
 | `(sequence mw ...)` | chain middleware; a rewrite in one still runs the rest |
 | `(response-status r)` `(response-body r)` `(response-headers r)` | read a response |
 | `(response-with-header r name value)` | a copy with a header set (`Set-Cookie` adds one) |
+| `(stream-response (lambda (send) ...) [status] [headers])` | a page or endpoint that sends its body in pieces as they're made (chunked); on demand only |
 
 Everything a page can use works in middleware too: `request-*`,
 `set-cookie!`, `set-header!`, `(current-url)`, `(on-demand?)`. At build time

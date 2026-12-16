@@ -37,6 +37,41 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 | `(request-cookie "session")` | return `(redirect "/login")` or `(redirect url 301)` |
 | `(request-form "name")` (urlencoded), `(request-body)` | return `(response body status headers)` for full control |
 | `(on-demand?)` | `(url-encode s)` |
+| | return `(stream-response (lambda (send) ...))` to [stream](#streaming) |
+
+## Streaming
+
+A page or endpoint rendered on demand can send its body in pieces, as they
+are ready, instead of all at once:
+
+```scheme title="src/pages/report.txt.ss"
+(define prerender #f)
+(stream-response
+  (lambda (send)
+    (send "Report\n")
+    (for-each (lambda (row) (send (format "~a\n" row)))
+              (slow-rows)))           ; each line goes out as soon as it's made
+  200 '(("Content-Type" . "text/plain")))
+```
+
+`send` takes a string, a bytevector or SXML (written as HTML), and each
+call goes to the browser at once. That suits slow data, large exports and
+server-sent events. Pages can stream too: send the `<head>` first and the
+slow parts after.
+
+- The headers go out before the producer runs, so set the status, headers
+  and cookies before returning the response. The producer runs after the
+  page and the middleware are done: read anything you need from the
+  request beforehand, and don't call `set-header!` or the session inside it.
+- Middleware sees the response but not its contents (`response-body` is a
+  stream). Streams aren't gzipped, and `X-Accel-Buffering: no` asks proxies
+  such as nginx not to hold the pieces back.
+- If the producer fails, the server logs the error and cuts the response
+  short, so the browser can tell it's incomplete.
+- Clients speaking HTTP/1.0 get the same bytes, with the connection closed
+  at the end.
+- A prerendered page can't stream: the build stops and asks for
+  `(define prerender #f)`.
 
 `chezstro build` writes the prerendered pages and lists the on-demand routes
 (`λ`). `chezstro serve` (the same as `preview`) serves `dist/` and renders

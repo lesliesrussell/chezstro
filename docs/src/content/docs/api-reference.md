@@ -61,6 +61,7 @@ and [actions](../actions/).
 | `(on-demand?)` | true while rendering a request |
 | `(set-status! 404)`, `(set-header! "Name" "v")`, `(set-cookie! "name" "v" [options-alist])` | change the response |
 | `(response body [status] [headers])`, `(redirect url [status])` | a complete response to return |
+| `(stream-response (lambda (send) ...) [status] [headers])` | a response sent in pieces ([streaming](../on-demand-rendering/#streaming)) |
 | `response?`, `response-status`, `response-body`, `response-headers`, `(response-with-header res name v)` | inspect or copy one |
 | `(sequence mw ...)`, `(local-ref 'k [default])`, `(local-set! 'k v)`, `(locals)` | middleware |
 | `define-action`, `(action-error code message [fields])`, `action-result`, `action-url`, `action-endpoint` | [actions](../actions/) |

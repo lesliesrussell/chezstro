@@ -671,6 +671,10 @@ export const actions = new Proxy({}, {
     (cond
       ;; chezstro-ecj: a prerendered page or endpoint that returns a response
       ;; becomes a file: its body, when nothing else in it needs a server
+      ;; chezstro-2tg.8
+      [(and (response? value) (stream-body? (response-body value)))
+       (fail "~a returns a streamed response, which needs a server: render it on demand with (define prerender #f)"
+             (path-join "src/pages" (route-file route)))]
       [(response? value)
        (let ([extra (filter (lambda (h) (not (string-ci=? (car h) "content-type"))) (response-headers value))])
          (cond

@@ -24,6 +24,7 @@
           response-state-status response-state-headers
           response-state-status-set!  ; chezstro-pfu.1
           response response? response-status response-body response-headers
+          stream-response stream-body? stream-body-proc   ; chezstro-2tg.8
           redirect on-demand?
           request-method request-path request-url request-query request-header request-cookie
           request-form request-body set-status! set-header! set-cookie!
@@ -201,12 +202,25 @@
       [(body status) (response body status '())]
       [(body status headers)
        (unless (and (fixnum? status) (<= 200 status 599)) (error 'response "status must be 200-599" status))   ; chezstro-pfu.7.2
-       (unless (or (string? body) (bytevector? body)) (error 'response "body must be a string or bytevector" body))
+       (unless (or (string? body) (bytevector? body) (stream-body? body)) (error 'response "body must be a string or bytevector" body))
        (for-each (lambda (h)
                    (unless (and (pair? h) (string? (car h))) (error 'response "headers are (\"Name\" . \"value\") pairs" h))
                    (check-header 'response (car h) (cdr h)))
                  headers)
        (make-response status headers body)]))
+
+;; chezstro-2tg.8
+  ;; A response sent in pieces as they are made: (proc send) calls (send x)
+  ;; with strings, bytevectors or SXML, and each goes out at once.
+  (define-record-type stream-body (fields proc))
+  (define stream-response
+    (case-lambda
+      [(proc) (stream-response proc 200 '())]
+      [(proc status) (stream-response proc status '())]
+      [(proc status headers)
+       (unless (and (procedure? proc) (logbit? 1 (procedure-arity-mask proc)))
+         (error 'stream-response "expected a procedure of one argument (send)" proc))
+       (response (make-stream-body proc) status headers)]))
 
   (define redirect
     (case-lambda
