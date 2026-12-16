@@ -1,0 +1,16 @@
+---
+title: Islands
+description: Interactive JavaScript only where a page asks for it.
+section: Guides
+order: 2
+---
+```scheme
+`(island (@ (component "Counter") (client "visible") (props ((start . 3)))))
+```
+
+renders `<chez-island component="Counter" client="visible" props='{"start":3}'>`.
+If a Scheme component called `Counter` exists, it is server-rendered inside the
+island (SSR plus hydration). `src/islands/Counter.js` exports
+`default function (element, props)`. The ~1 KB island runtime is linked only on
+pages that contain an island. `client` is one of `load`, `idle`, `visible`,
+`media` (with `(media "(max-width: 600px)")`) or `only` (no server render).

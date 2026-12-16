@@ -5,6 +5,9 @@ An [Astro](https://astro.build)-style static site generator written in
 components are procedures, and pages ship **zero JavaScript** unless they use an
 interactive island.
 
+The full documentation is a chezstro site in [`docs/`](docs/): run
+`just docs-dev` to read it locally.
+
 ```scheme
 ;; src/pages/index.ss
 (define posts (sort-by 'date (get-collection "blog") string>?))
@@ -715,10 +718,11 @@ and its intrinsic size.
 | `lib/chezstro/images.sls` | image headers, variants, Image/Picture |
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
-| `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment; middleware |
+| `lib/chezstro/build.sls` | the build pipeline; each page is compiled once into a procedure; middleware |
 | `lib/chezstro/actions.sls` | actions: input checking, the `_actions/` endpoint, form results |
 | `lib/chezstro/session.sls` | server-side sessions: memory and file stores |
 | `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
+| `lib/chezstro/gzip.sls` | gzip through the system zlib (FFI) |
 | `lib/chezstro/main.ss` | CLI |
 
 ## Development
@@ -727,7 +731,8 @@ and its intrinsic size.
 just test        # all tests; `just test markdown` filters by group
 just lint        # compile all libraries; any warning fails
 just check-site  # chezstro check on the example
-just check       # lint, test, check-site, build the example
+just check       # lint, test, check-site, docs-check, build the example
+just docs-dev    # serve the documentation site in docs/
 just dev         # serve examples/blog
 ```
 

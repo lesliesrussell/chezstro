@@ -5,6 +5,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 chezstro := justfile_directory() / "bin/chezstro"
 example := "examples/blog"
+docs := "docs" # chezstro-vcg.2
 
 # List available recipes
 [default]
@@ -44,6 +45,24 @@ routes site=example:
 build site=example:
     {{ chezstro }} build {{ site }}
 
+# chezstro-vcg.2
+# Serve the documentation site with live reload
+[group('docs')]
+docs-dev *args:
+    {{ chezstro }} dev {{ docs }} {{ args }}
+
+# chezstro-vcg.2
+# Build the documentation site into docs/dist
+[group('docs')]
+docs-build:
+    {{ chezstro }} build {{ docs }}
+
+# chezstro-vcg.2
+# Audit the documentation site: broken links, anchors, alt text
+[group('docs')]
+docs-check:
+    {{ chezstro }} check {{ docs }}
+
 # Run the test suite (filter by group, e.g. `just test markdown`)
 [group('verify')]
 test *args:
@@ -62,12 +81,13 @@ check-site site=example:
 
 # Everything CI runs, in order
 [group('verify')]
-check: lint test check-site build
+check: lint test check-site docs-check build # chezstro-vcg.2
 
 # Remove build artifacts (keeps sources and local state)
 [group('clean')]
 clean:
     rm -rf examples/blog/dist templates/*/dist tests/.tmp # chezstro-r4d.1
+    rm -rf docs/dist # chezstro-vcg.2
 
 # chezstro-7n4
 # Remove build artifacts AND the processed-image cache
@@ -75,3 +95,4 @@ clean:
 [group('clean')]
 clean-all: clean
     rm -rf examples/blog/.chezstro-cache templates/*/.chezstro-cache # chezstro-r4d.1
+    rm -rf docs/.chezstro-cache # chezstro-vcg.2
