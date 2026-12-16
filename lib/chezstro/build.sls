@@ -646,6 +646,19 @@ export const actions = new Proxy({}, {
                 (inject-before-head-close html snippet)))
           (inject-before-head-close html snippet))))
 
+;; chezstro-2tg.4: the dev toolbar and what it says about this page
+  (define (dev-toolbar-snippet)
+    (if (not (config-ref 'dev-toolbar #t))
+        ""
+        (let* ([page (current-page)]
+               [file (and page (page-info-file page))]
+               [rel (and (string? file)
+                         (let ([root (string-append (current-root) "/")])
+                           (if (string-prefix? root file) (substring file (string-length root) (string-length file)) file)))]
+               [info (json->string `((file . ,(or rel 'null)) (onDemand . ,(if (current-request) #t #f)) (base . ,(config-ref 'base "/"))))])
+          (string-append "<script>window.__chezstroDev=" (string-replace-all info "</" "<\\/") ";"
+                         dev-toolbar-js "</script>"))))
+
   (define (finish-html html islands? styles)
     (let* ([styles (let ([theme (and (string-contains html "class=\"chz-code") (theme-css (config-ref 'code-theme "ember")))])
                      ;; chezstro-9yf: code theme only on pages with code blocks
@@ -663,7 +676,8 @@ export const actions = new Proxy({}, {
                                (path-join (config-ref 'base "/") "_chezstro/islands.js")))
                      html)]
            [html (if (current-dev?)
-                     (inject-before-head-close html (string-append "<script>" livereload-js "</script>"))
+                     (inject-before-head-close html (string-append "<script>" livereload-js "</script>"
+                                                                   (dev-toolbar-snippet)))   ; chezstro-2tg.4
                      html)]
            [html (let ([im (import-map-script)]) (if im (inject-after-head-open html im) html))])  ; chezstro-apz
       html))

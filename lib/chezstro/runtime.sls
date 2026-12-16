@@ -4,7 +4,8 @@
 ;; the island runtime is only linked from pages that render an island.
 (library (chezstro runtime)
   (export islands-runtime-js livereload-js router-js
-          framework-adapters)  ; chezstro-apz
+          framework-adapters  ; chezstro-apz
+          dev-toolbar-js)  ; chezstro-2tg.4
   (import (chezscheme))
 
   ;; <chez-island component="X" client="load|idle|visible|media|only" props="{...}">
@@ -238,4 +239,184 @@ export default (el, Component, props) => { el.textContent = ''; mount(Component,
 import { render } from 'solid-js/web';
 export default (el, Component, props) => { el.textContent = ''; render(() => createComponent(Component, props), el); };
 ")))
+
+  ;; chezstro-2tg.4
+  (define dev-toolbar-js
+    "// chezstro dev toolbar (dev only): islands, an audit, page info
+(() => {
+  if (window.__chzToolbar) return;
+  window.__chzToolbar = true;
+  const info = window.__chezstroDev || {};
+  const KEY = 'chezstro-toolbar-hidden';
+  const host = document.createElement('chezstro-dev-toolbar');
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `<style>
+    :host { all: initial; }
+    .bar { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
+      display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: #1d1a16; color: #f4ead8;
+      font: 13px/1 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
+    button { all: unset; cursor: pointer; padding: 7px 12px; border-radius: 999px; color: inherit; }
+    button:hover, button[aria-pressed=true] { background: #3a332b; }
+    button:focus-visible { outline: 2px solid #ff8a65; }
+    .count { display: inline-block; min-width: 1.4em; margin-left: 4px; padding: 1px 5px; border-radius: 999px;
+      background: #ff8a65; color: #1d1a16; font-size: 11px; text-align: center; }
+    .panel { position: fixed; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
+      width: min(560px, calc(100vw - 24px)); max-height: 50vh; overflow: auto; padding: 14px 16px; border-radius: 10px;
+      background: #1d1a16; color: #f4ead8; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
+    .panel h2 { margin: 0 0 8px; font-size: 13px; color: #ff8a65; }
+    .panel ul { margin: 0; padding: 0; list-style: none; }
+    .panel li { padding: 6px 0; border-top: 1px solid #3a332b; }
+    .panel li button { padding: 0; border-radius: 0; text-decoration: underline; }
+    .panel code { font: 12px ui-monospace, Menlo, monospace; color: #ffd8c9; }
+    .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+    .panel dt { color: #b9ab95; }
+    .panel dd { margin: 0; }
+    .hidden { display: none; }
+  </style>
+  <div class=\"bar\" role=\"toolbar\" aria-label=\"chezstro dev toolbar\">
+    <button data-tab=\"islands\" aria-pressed=\"false\">Islands<span class=\"count\" data-n=\"islands\">0</span></button>
+    <button data-tab=\"audit\" aria-pressed=\"false\">Audit<span class=\"count\" data-n=\"audit\">0</span></button>
+    <button data-tab=\"info\" aria-pressed=\"false\">Info</button>
+    <button data-hide title=\"Hide (bring it back from Info in the console: chezstroToolbar())\">×</button>
+  </div>
+  <div class=\"panel hidden\" role=\"region\" aria-live=\"polite\"></div>`;
+  const bar = root.querySelector('.bar');
+  const panel = root.querySelector('.panel');
+  let open = null;
+  const outlines = [];
+
+  const esc = (s) => String(s).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
+  const describe = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const id = el.id ? '#' + el.id : '';
+    const cls = el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '';
+    return tag + id + cls;
+  };
+
+  function islands() {
+    return [...document.querySelectorAll('chez-island, chez-server-island')];
+  }
+
+  function audit() {
+    const out = [];
+    const add = (el, msg) => out.push({ el, msg });
+    document.querySelectorAll('img').forEach((img) => {
+      if (!img.hasAttribute('alt')) add(img, 'image without alt text (use alt=\"\" if it is decorative)');
+    });
+    document.querySelectorAll('a').forEach((a) => {
+      const label = (a.textContent || '').trim() || a.getAttribute('aria-label') || a.querySelector('img[alt]:not([alt=\"\"])');
+      if (!label) add(a, 'link with no text or label');
+      if (!a.hasAttribute('href')) add(a, 'link without href');
+    });
+    document.querySelectorAll('button').forEach((b) => {
+      if (!(b.textContent || '').trim() && !b.getAttribute('aria-label') && !b.getAttribute('title')) add(b, 'button with no text or label');
+    });
+    document.querySelectorAll('input, select, textarea').forEach((f) => {
+      if (f.type === 'hidden' || f.type === 'submit' || f.type === 'button') return;
+      const labelled = (f.id && document.querySelector('label[for=\"' + CSS.escape(f.id) + '\"]')) || f.closest('label')
+        || f.getAttribute('aria-label') || f.getAttribute('aria-labelledby');
+      if (!labelled) add(f, 'form field without a label');
+    });
+    if (!document.documentElement.getAttribute('lang')) add(document.documentElement, '<html> has no lang attribute');
+    if (!document.title.trim()) add(document.documentElement, 'the page has no <title>');
+    let last = 0;
+    document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+      const level = Number(h.tagName[1]);
+      if (last && level > last + 1) add(h, `heading jumps from h${last} to h${level}`);
+      last = level;
+    });
+    if (document.querySelectorAll('h1').length > 1) add(document.querySelectorAll('h1')[1], 'more than one h1');
+    return out;
+  }
+
+  function clearOutlines() {
+    outlines.splice(0).forEach((o) => o.remove());
+  }
+  function outline(el, label, color) {
+    const r = el.getBoundingClientRect();
+    const o = document.createElement('div');
+    o.setAttribute('aria-hidden', 'true');
+    Object.assign(o.style, {
+      position: 'absolute', zIndex: 2147483645, pointerEvents: 'none',
+      left: r.left + scrollX - 2 + 'px', top: r.top + scrollY - 2 + 'px',
+      width: Math.max(r.width, 8) + 4 + 'px', height: Math.max(r.height, 8) + 4 + 'px',
+      outline: '2px dashed ' + color, borderRadius: '4px',
+    });
+    const tag = document.createElement('span');
+    tag.textContent = label;
+    Object.assign(tag.style, { position: 'absolute', top: '-1.6em', left: 0, background: color, color: '#1d1a16',
+      font: '11px/1.4 ui-sans-serif, system-ui, sans-serif', padding: '1px 6px', borderRadius: '3px', whiteSpace: 'nowrap' });
+    o.appendChild(tag);
+    document.body.appendChild(o);
+    outlines.push(o);
+  }
+
+  function goTo(el) {
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    clearOutlines();
+    setTimeout(() => outline(el, describe(el), '#ff8a65'), 350);
+  }
+
+  function render() {
+    clearOutlines();
+    bar.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === open)));
+    if (!open) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    if (open === 'islands') {
+      const list = islands();
+      list.forEach((el) => {
+        const server = el.tagName === 'CHEZ-SERVER-ISLAND';
+        outline(el, (server ? 'server island ' : 'island ') + (el.getAttribute(server ? 'data-component' : 'component') || '?')
+          + (server ? '' : ' · client:' + (el.getAttribute('client') || 'load')), server ? '#8fd0ff' : '#ffd166');
+      });
+      panel.innerHTML = '<h2>Islands</h2>' + (list.length
+        ? '<ul>' + list.map((el, i) => {
+            const server = el.tagName === 'CHEZ-SERVER-ISLAND';
+            return `<li><button data-i=\"${i}\">${esc(el.getAttribute(server ? 'data-component' : 'component') || '?')}</button>
+              ${server ? 'server island (still loading)' : 'client:' + esc(el.getAttribute('client') || 'load')}${el.getAttribute('framework') ? ' · ' + esc(el.getAttribute('framework')) : ''}</li>`;
+          }).join('') + '</ul>'
+        : '<p>No islands on this page. Server islands that already loaded have been replaced by their HTML.</p>');
+      panel.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => goTo(list[Number(b.dataset.i)])));
+    } else if (open === 'audit') {
+      const found = audit();
+      panel.innerHTML = '<h2>Audit</h2>' + (found.length
+        ? '<ul>' + found.map((f, i) => `<li><button data-i=\"${i}\">${esc(describe(f.el))}</button>: ${esc(f.msg)}</li>`).join('') + '</ul>'
+        : '<p>Nothing found. These checks are a start, not a full accessibility review.</p>');
+      panel.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => goTo(found[Number(b.dataset.i)].el)));
+    } else {
+      panel.innerHTML = `<h2>This page</h2><dl>
+        <dt>Source</dt><dd><code>${esc(info.file || 'unknown')}</code></dd>
+        <dt>Rendered</dt><dd>${info.onDemand ? 'on demand, per request' : 'at build time'}</dd>
+        <dt>URL</dt><dd><code>${esc(location.pathname)}</code></dd>
+        <dt>Base</dt><dd><code>${esc(info.base || '/')}</code></dd>
+        </dl><p>Hide the toolbar with ×; bring it back by running <code>chezstroToolbar()</code> in the console, or turn it off with <code>(dev-toolbar . #f)</code> in the config.</p>`;
+    }
+  }
+
+  function counts() {
+    root.querySelector('[data-n=islands]').textContent = islands().length;
+    root.querySelector('[data-n=audit]').textContent = audit().length;
+  }
+
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-hide')) { localStorage.setItem(KEY, '1'); open = null; render(); host.remove(); return; }
+    open = open === b.dataset.tab ? null : b.dataset.tab;
+    render();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open = null; render(); } });
+  addEventListener('resize', () => { if (open === 'islands') render(); });
+
+  function mount() {
+    if (!document.body.contains(host)) document.body.appendChild(host);
+    counts();
+  }
+  window.chezstroToolbar = () => { localStorage.removeItem(KEY); mount(); };
+  const start = () => { if (!localStorage.getItem(KEY)) mount(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  // the client router swaps the body: put the toolbar back
+  document.addEventListener('chezstro:page-load', () => { open = null; start(); });
+})();
+")
   )
