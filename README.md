@@ -378,8 +378,9 @@ from a script. Define them in `src/actions.ss`:
 Types are `string`, `number`, `integer`, `boolean`, `any` and
 `(one-of v ...)`; options are `optional`, `(default . v)`, and `(min . n)` /
 `(max . n)` (a length for strings). Form values are text, so they are
-converted: `"3"` for an `integer`, a checkbox for a `boolean` (unticked means
-`#f`), and an empty field counts as missing. A schema of `#f` passes the
+converted: `"3"` for an `integer` (numbers use JSON's decimal syntax, at
+most 400 characters, nothing infinite or NaN), a checkbox for a `boolean`
+(unticked means `#f`), and an empty field counts as missing. A schema of `#f` passes the
 input through as it came.
 
 From a form, post to the page itself; the action runs first, then the page
@@ -409,10 +410,13 @@ action with one of `bad-request` 400, `unauthorized` 401, `forbidden` 403,
 `not-found` 404, `method-not-allowed` 405, `conflict` 409,
 `payload-too-large` 413, `unprocessable-content` 422, `too-many-requests`
 429 or `internal-server-error` 500. Any other error is a 500 whose message
-shows only in `dev`. Actions run inside the middleware and can use
+shows only in `dev`. An action returns data to write as JSON, not a
+`response` or `redirect`. Actions run inside the middleware and can use
 sessions, cookies and locals. A POST whose `Origin` isn't the site's own
 host, or whose `Sec-Fetch-Site` is `cross-site`, is refused with a 403
-(CSRF protection). A page that also handles its own POSTs should leave
+(CSRF protection). The site's own hosts are the `Host` header,
+`X-Forwarded-Host` (for a proxy that rewrites `Host`), and the host of
+`(site . "https://...")` in the config. A page that also handles its own POSTs should leave
 those with `?_action=` alone.
 
 ### Sessions

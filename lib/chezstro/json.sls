@@ -5,7 +5,7 @@
 ;; string -> string, number -> number, #t/#f -> true/false, 'null -> null.
 (library (chezstro json)
   (export json->string
-          string->json)   ; chezstro-pfu.2
+          string->json json-number)   ; chezstro-pfu.2
   (import (chezscheme))
 
   (define (object-alist? x)
@@ -84,7 +84,9 @@
             (bad "unknown literal")))
       (define (hex4)
         (unless (<= (+ i 4) n) (bad "short \\u escape"))
-        (let ([v (string->number (substring text i (+ i 4)) 16)])
+        (let ([v (and (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a (char-downcase c) #\f)))
+                               (string->list (substring text i (+ i 4))))
+                      (string->number (substring text i (+ i 4)) 16))])
           (unless v (bad "bad \\u escape"))
           (set! i (+ i 4))
           v))
@@ -121,13 +123,9 @@
       (define (parse-number)
         (let ([start i])
           (let loop () (when (and (< i n) (memv (string-ref text i) (string->list "+-0123456789.eE"))) (set! i (+ i 1)) (loop)))
-          (let* ([s (substring text start i)]
-                 [v (and (> (string-length s) 0)
-                         (not (memv (string-ref s 0) '(#\+ #\.)))
-                         (for-all (lambda (c) (not (char=? c #\+))) (cdr (string->list (string-append s "x"))))
-                         (string->number s 10))])
-            (unless (and v (real? v)) (bad "bad number"))
-            (if (and (exact? v) (not (integer? v))) (inexact v) v))))
+          (let ([v (json-number (substring text start i))])
+            (unless v (bad "bad number"))
+            v)))
       (define (parse-value depth)
         (when (> depth 200) (bad "nested too deeply"))
         (skip-ws)
@@ -169,4 +167,33 @@
         (skip-ws)
         (unless (= i n) (bad "trailing text"))
         v)))
+  
+  ;; chezstro-pfu.2
+  ;; A number in JSON's grammar, -?(0|[1-9]d*)(.d+)?([eE][+-]?d+)?, else #f.
+  ;; At most 400 characters and a 4-digit exponent, so no input can build a
+  ;; huge bignum; integers are exact, the rest inexact and finite.
+  (define (json-number s)
+    (let ([n (string-length s)])
+      (define (digits i) (let loop ([j i]) (if (and (< j n) (char<=? #\0 (string-ref s j) #\9)) (loop (+ j 1)) j)))
+      (and (<= 1 n 400)
+           (let* ([i (if (char=? (string-ref s 0) #\-) 1 0)]
+                  [int-end (digits i)])
+             (and (> int-end i)
+                  (or (= int-end (+ i 1)) (not (char=? (string-ref s i) #\0)))
+                  (let* ([frac-end (if (and (< int-end n) (char=? (string-ref s int-end) #\.))
+                                       (let ([e (digits (+ int-end 1))]) (and (> e (+ int-end 1)) e))
+                                       int-end)])
+                    (and frac-end
+                         (let* ([exp-end (if (and (< frac-end n) (memv (string-ref s frac-end) '(#\e #\E)))
+                                             (let* ([j (+ frac-end 1)]
+                                                    [j (if (and (< j n) (memv (string-ref s j) '(#\+ #\-))) (+ j 1) j)]
+                                                    [e (digits j)])
+                                               (and (> e j) (<= (- e j) 4) e))
+                                             frac-end)])
+                           (and exp-end (= exp-end n)
+                                (let ([v (if (= frac-end int-end exp-end)
+                                             (string->number s 10)
+                                             (inexact (string->number s 10)))])
+                                  (and v (real? v) (or (exact? v) (and (not (nan? v)) (not (infinite? v))))
+                                       v)))))))))))
   )

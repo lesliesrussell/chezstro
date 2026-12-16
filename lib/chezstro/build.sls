@@ -130,7 +130,7 @@
     (case-lambda
       [(p route params req) (render-on-demand p route params req #f)]
       [(p route params req rematch)
-       (handle-request p req (path-join (src-path "pages") (route-file route)) params
+       (handle-request p req (list "pages" (route-file route)) params
          (lambda ()
            ;; chezstro-pfu.2: a form posted to ?_action=name runs it first
            (let ([name (form-action-name)])
@@ -143,12 +143,12 @@
   ;; POST <base>_actions/name: the action's result as JSON, through the
   ;; middleware like a page.
   (define (render-action p name req)
-    (handle-request p req (path-join (src-path) "actions.ss") '()
+    (handle-request p req '("actions.ss") '()
       (lambda () (action-json-response (run-action (project-actions p) name (project-dev? p))))
       #f))
 
   ;; The context of one request: response state, locals, session, action
-  ;; result, middleware. page: thunk -> response.
+  ;; result, middleware. page: thunk -> response. file: parts under src/.
   (define (handle-request p req file params page rematch)
        (with-project p
          (lambda ()
@@ -161,7 +161,7 @@
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
                             [current-session (make-session-slot)]   ; chezstro-pfu.3
                             [current-action-result (box #f)]   ; chezstro-pfu.2
-                            [current-page (make-page-info file (request-path* req) params '())])
+                            [current-page (make-page-info (apply src-path file) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
                                           (lambda () (snap!) (page))
                                           (and rematch
@@ -276,6 +276,11 @@ const endpoint = " (json->string base) " + \"_actions/\";
 
 async function call(name, input) {
   const form = typeof FormData !== \"undefined\" && input instanceof FormData;
+  if (form) {
+    for (const [, v] of input) {
+      if (typeof v !== \"string\") throw new TypeError(\"actions take text fields; files can't be sent\");
+    }
+  }
   let res;
   try {
     res = await fetch(endpoint + encodeURIComponent(name), {
@@ -293,9 +298,14 @@ async function call(name, input) {
   }
 }
 
-// actions.name(input) for every name; not a thenable.
+// actions.name(input) for every action name; not a thenable, and the
+// usual object methods stay ordinary.
+const reserved = new Set([\"then\", \"toJSON\", \"constructor\", \"toString\", \"valueOf\", \"inspect\"]);
 export const actions = new Proxy({}, {
-  get: (_, name) => (typeof name === \"string\" && name !== \"then\" ? (input) => call(name, input) : undefined),
+  get: (target, name) =>
+    typeof name === \"string\" && /^[A-Za-z0-9_-]+$/.test(name) && !reserved.has(name)
+      ? (input) => call(name, input)
+      : target[name],
 });
 "))
 

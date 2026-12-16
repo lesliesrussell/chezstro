@@ -1229,6 +1229,40 @@
                                             "?_action=subscribe /app/_actions/subscribe ((data (email . \"ada@x.dev\") (count . 1) (agree . #f)))")
             #t)
       (test "no result on GET" (contains? (page "GET" "/app/form/?_action=subscribe" "") " #f</p>") #t)))
+  ;; review findings
+  (test "json numbers are strict" (map json-number '("1e+21" "-0.5" "01" "#e1e30000000" "+nan.0" "1/3" "#x10" "1e99999" "1e9999"))
+        '(1e21 -0.5 #f #f #f #f #f #f #f))
+  (let* ([root (make-project "act2"
+                 '(("chezstro.config.ss" . "((output . server) (site . \"https://site.example\"))")
+                   ("src/actions.ss" . "
+(define-action 'nums '((i integer optional) (n number optional (min . 0) (max . 10))) (lambda (in) in))
+(define-action 'flags '((agree boolean) (news boolean (default . #t)) (c (one-of 1 2 free) optional)) (lambda (in) in))
+(define-action 'where #f (lambda (in) (current-file)))")
+                   ("src/pages/index.ss" . "\"x\"")))]
+         [p (build-result-project (build-site root))])
+    (define (call name type body . headers)
+      (render-action p name (make-request "POST" "/_actions/x" "/_actions/x"
+                                          (append (if type (list (cons "content-type" type)) '()) (if (pair? headers) (car headers) '()))
+                                          (string->utf8 body))))
+    (define (form name body . headers) (apply call name "application/x-www-form-urlencoded" body headers))
+    (define (json-call name body . headers) (string->json (response-body (apply call name "application/json" body headers))))
+    (define (status res) (response-status res))
+    (test "no scheme numbers from forms" (map (lambda (b) (status (form 'nums b))) '("i=%23e1e30000000" "n=%2Bnan.0" "i=%23x10" "n=1%2F3" "n=1e9999"))
+          '(400 400 400 400 400))
+    (test "decimal form numbers" (string->json (response-body (form 'nums "i=-12&n=2.5e0"))) '((data . ((i . -12) (n . 2.5)))))
+    (test "json false is a value" (json-call 'flags "{\"agree\":false,\"news\":false}") '((data . ((agree . #f) (news . #f) (c . #f)))))
+    (test "empty checkbox value is false" (alist-ref (alist-ref (string->json (response-body (form 'flags "agree="))) 'data) 'agree) #f)
+    (test "symbol and number choices from json" (map (lambda (b) (alist-ref (alist-ref (json-call 'flags b) 'data) 'c))
+                                                     '("{\"agree\":true,\"c\":\"free\"}" "{\"agree\":true,\"c\":2.0}"))
+          '("free" 2))
+    (test "behind a proxy" (status (call 'where #f "" '(("origin" . "https://pub.example") ("host" . "127.0.0.1:4321") ("x-forwarded-host" . "pub.example")))) 200)
+    (test "configured site" (status (call 'where #f "" '(("origin" . "https://site.example") ("host" . "127.0.0.1:4321")))) 200)
+    (test "default port" (status (call 'where #f "" '(("origin" . "http://a.example") ("host" . "a.example:80")))) 200)
+    (test "origin checked before the name" (status (call 'nope #f "" '(("origin" . "https://evil.example") ("host" . "a.example")))) 403)
+    (test "current-file in an action" (alist-ref (json-call 'where "{}") 'data) (path-join root "src/actions.ss")))
+  (test-error "min must be a number"
+    (build-site (make-project "act-min" '(("src/actions.ss" . "(define-action 'a '((x string (min . \"1\"))) car)") ("src/pages/index.ss" . "\"x\""))))
+    "a field is")
   (test-error "duplicate action"
     (build-site (make-project "act-dup" '(("src/actions.ss" . "(define-action 'a #f car) (define-action 'a #f car)") ("src/pages/index.ss" . "\"x\""))))
     "defined twice")

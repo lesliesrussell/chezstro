@@ -78,17 +78,19 @@
   (define (check-field-spec f)
     (unless (and (list? f) (>= (length f) 2) (symbol? (car f)) (type-ok? (cadr f))
                  (for-all (lambda (o) (or (eq? o 'optional)
-                                          (and (pair? o) (memq (car o) '(default min max)))))
+                                          (and (pair? o) (eq? (car o) 'default))
+                                          (and (pair? o) (memq (car o) '(min max)) (real? (cdr o)))))
                           (cddr f)))
-      (error 'define-action "a field is (name type option ...), with type string, number, integer, boolean, any or (one-of v ...)" f)))
+      (error 'define-action "a field is (name type option ...), with type string, number, integer, boolean, any or (one-of v ...), and options optional, (default . v), (min . n), (max . n)" f)))
 
   (define (field-opt f key) (let ([o (find (lambda (o) (and (pair? o) (eq? (car o) key))) (cddr f))]) (and o (cdr o))))
 
-  ;; raw: the value as sent (string from a form, any JSON value), or #f
-  ;; when missing. -> (values value error-message-or-#f)
-  (define (check-field f raw form?)
+  ;; p: (name . value as sent), or #f when missing (a JSON false is a
+  ;; value). -> (values value error-message-or-#f)
+  (define (check-field f p form?)
     (let* ([type (cadr f)]
-           [missing? (or (not raw) (eq? raw 'null) (and form? (equal? raw "") (not (eq? type 'boolean))))])
+           [raw (and p (cdr p))]
+           [missing? (or (not p) (eq? raw 'null) (and form? (equal? raw "") (not (eq? type 'boolean))))])
       (cond
         [(and missing? (eq? type 'boolean) form?) (values #f #f)]   ; an unticked checkbox
         [missing?
@@ -113,8 +115,9 @@
       [(any) (values raw #f)]
       [(string) (if (string? raw) (values raw #f) (values #f "must be text"))]
       [(number integer)
-       (let ([n (cond [(and (string? raw) form?) (let ([x (string->number (string-trim raw) 10)]) (and x (real? x) x))]
-                      [(real? raw) raw]
+       ;; JSON's grammar only: no #e, #x, ratios, nan or huge exponents
+       (let ([n (cond [(and (string? raw) form?) (json-number (string-trim raw))]
+                      [(and (real? raw) (or (exact? raw) (and (not (nan? raw)) (not (infinite? raw))))) raw]
                       [else #f])])
          (cond [(not n) (values #f "must be a number")]
                [(eq? type 'integer) (if (integer? n) (values (exact n) #f) (values #f "must be a whole number"))]
@@ -122,13 +125,17 @@
       [(boolean)
        (cond [(boolean? raw) (values raw #f)]
              [(and form? (member (string-downcase raw) '("on" "true" "1" "yes"))) (values #t #f)]
-             [(and form? (member (string-downcase raw) '("off" "false" "0" "no"))) (values #f #f)]
+             [(and form? (member (string-downcase raw) '("" "off" "false" "0" "no"))) (values #f #f)]
              [else (values #f "must be true or false")])]
       [(one-of)
        (let ([choices (cdr type)])
          (cond [(member raw choices) (values raw #f)]
-               ;; a form sends text: match a choice's printed form
-               [(and form? (string? raw) (find (lambda (c) (equal? (if (string? c) c (format "~a" c)) raw)) choices)) => (lambda (c) (values c #f))]
+               ;; text matches a symbol choice by name; a form's text matches any choice's printed form
+               [(and (string? raw) (find (lambda (c) (or (and (symbol? c) (string=? (symbol->string c) raw))
+                                                         (and form? (not (string? c)) (string=? (format "~a" c) raw))))
+                                         choices))
+                => (lambda (c) (values c #f))]
+               [(and (real? raw) (find (lambda (c) (and (real? c) (= c raw))) choices)) => (lambda (c) (values c #f))]
                [else (values #f (format "must be one of ~a" (string-join (map (lambda (c) (format "~a" c)) choices) ", ")))]))]))
 
   ;; -> (values input-alist fields-errors-alist)
@@ -140,7 +147,7 @@
               (values (reverse out) (reverse errs))
               (let* ([f (car fs)]
                      [p (find (lambda (e) (and (pair? e) (eq? (car e) (car f)))) input)])
-                (let-values ([(v err) (check-field f (and p (cdr p)) form?)])
+                (let-values ([(v err) (check-field f p form?)])
                   (if err
                       (loop (cdr fs) out (cons (cons (car f) err) errs))
                       (loop (cdr fs) (cons (cons (car f) v) out) errs))))))))
@@ -171,8 +178,8 @@
         (status . ,(cdr (assq code codes)))))
     (let ([entry (and table (hashtable-ref table name #f))])
       (cond
-        [(not entry) (fail 'not-found (format "no action named ~a" name) '())]
         [(not (same-origin?)) (fail 'forbidden "cross-site action requests are not allowed" '())]
+        [(not entry) (fail 'not-found (format "no action named ~a" name) '())]
         [else
          (guard (c [(action-error-condition? c)
                     (fail (action-error-code c) (condition-message c) (action-error-fields c))]
@@ -187,16 +194,34 @@
   ;; Browsers send Origin on cross-site POSTs; a mismatch with Host is a
   ;; forged request (CSRF). Requests without Origin (curl, old clients)
   ;; pass unless Sec-Fetch-Site says cross-site.
+  ;; The site's own hosts: Host, X-Forwarded-Host (behind a proxy that
+  ;; rewrites Host), and the host of (site . "https://...") in the config.
   (define (same-origin?)
-    (let ([origin (request-header "origin")] [host (request-header "host")] [site (request-header "sec-fetch-site")])
+    (let ([origin (request-header "origin")] [fetch-site (request-header "sec-fetch-site")])
       (cond
-        [(and site (string=? site "cross-site")) #f]
+        [(and fetch-site (string=? fetch-site "cross-site")) #f]
         [(not origin) #t]
-        [(not host) #f]
-        [else (let ([o (cond [(string-prefix? "https://" origin) (substring origin 8 (string-length origin))]
-                             [(string-prefix? "http://" origin) (substring origin 7 (string-length origin))]
-                             [else #f])])
-                (and o (string-ci=? o host)))])))
+        [else
+         (let ([o (url-host origin)]
+               [mine (filter (lambda (x) x)
+                             (list (request-header "host")
+                                   (let ([f (request-header "x-forwarded-host")])
+                                     (and f (string-trim (car (string-split f #\,)))))
+                                   (let ([site (config-ref 'site #f)]) (and (string? site) (url-host site)))))])
+           (and o (exists (lambda (h) (string-ci=? (strip-default-port o) (strip-default-port h))) mine)))])))
+
+  ;; "https://x.dev:8443/a" -> "x.dev:8443"; #f unless http(s)
+  (define (url-host url)
+    (let ([rest (cond [(string-prefix? "https://" url) (substring url 8 (string-length url))]
+                      [(string-prefix? "http://" url) (substring url 7 (string-length url))]
+                      [else #f])])
+      (and rest (let ([slash (string-index rest #\/)]) (if slash (substring rest 0 slash) rest)))))
+
+  ;; ":80" and ":443" are what a browser leaves out
+  (define (strip-default-port h)
+    (cond [(string-suffix? ":80" h) (substring h 0 (- (string-length h) 3))]
+          [(string-suffix? ":443" h) (substring h 0 (- (string-length h) 4))]
+          [else h]))
 
   ;; A result as an HTTP response for the JS endpoint. fields is always an
   ;; object, {} when empty.
