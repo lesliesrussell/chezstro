@@ -1382,6 +1382,9 @@
   (test-error "but another page may not"
         (build-site (site "resp-404b" "src/pages/missing.ss" "(response \"x\" 404)"))
         "status 404")
+  (test-error "error pages can't send headers either"
+        (build-site (site "resp-404h" "src/pages/404.ss" "(response \"x\" 404 (list (cons \"Cache-Control\" \"no-store\")))"))
+        "error pages are always files")
   (test "a bytevector body, and Content-Type in any case"
         (let ([root (site "resp-bv" "src/pages/b.bin.ss" "(response (bytevector 1 2 3) 200 (list (cons \"content-TYPE\" \"application/octet-stream\")))")])
           (build-site root)

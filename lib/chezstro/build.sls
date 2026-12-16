@@ -595,8 +595,11 @@ export const actions = new Proxy({}, {
             (fail "~a returns a response with status ~a, which a prerendered file can't send; render it on demand with (define prerender #f)"
                   (route-file route) (response-status value))]
            [(pair? extra)
-            (fail "~a returns a response with headers (~a) that a prerendered file can't send; render it on demand with (define prerender #f)"
-                  (route-file route) (string-join (map car extra) ", "))]
+            (fail "~a returns a response with headers (~a) that a prerendered file can't send; ~a"
+                  (route-file route) (string-join (map car extra) ", ")
+                  (if (member (route-file route) '("404.ss" "500.ss"))
+                      "error pages are always files, so return only the body"
+                      "render it on demand with (define prerender #f)"))]
            [else (response-body value)]))]
       [(string? value) value]
       [(bytevector? value) value]
