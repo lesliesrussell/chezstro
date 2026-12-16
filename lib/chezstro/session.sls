@@ -84,8 +84,13 @@
     (let ([d (opt 'dir ".sessions")])
       (unless (string? d) (error 'session "dir must be a string" d))
       ;; never somewhere the build would publish or the dev server watches
-      (let ([segs (path-split-segments d)])
-        (when (and (not (string-prefix? "/" d)) (pair? segs) (member (car segs) '("public" "src")))
+      ;; segments normalised (. and ..), compared case-insensitively
+      (let ([segs (fold-left (lambda (acc seg)
+                               (cond [(string=? seg ".") acc]
+                                     [(string=? seg "..") (if (pair? acc) (cdr acc) acc)]
+                                     [else (cons (string-downcase seg) acc)]))
+                             '() (path-split-segments d))])
+        (when (and (not (string-prefix? "/" d)) (pair? segs) (member (car (reverse segs)) '("public" "src")))
           (error 'session "dir must not be inside public/ or src/" d)))
       (if (string-prefix? "/" d) d (path-join (current-root) d))))
 

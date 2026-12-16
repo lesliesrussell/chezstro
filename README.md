@@ -392,7 +392,8 @@ Sessions work in middleware too, which is the place for a login check;
 middleware also runs for prerendered pages at build time, where there is no
 session, so guard it with `(on-demand?)`. A session expires `ttl` seconds
 after it was last saved, and is saved again when a request finds it more
-than half expired. The `fs` store is a private (0700) directory, and a
+than half expired. The `fs` store is a private (0700) directory when chezstro creates it (one
+you make yourself should be 0700 too: the file names are the ids), and a
 failed write or delete is a 500, so a logout never quietly fails. The
 memory driver hands back stored values themselves: change a list or vector
 you read only through `session-set!`.

@@ -1156,6 +1156,7 @@
       (chmod store #o700)))
   (test-error "secure must be boolean" ((runner (site "sess-sec" "(session . ((secure . \"false\")))")) "count.ss" #f) "secure must be #t or #f")
   (test-error "dir not in public" ((runner (site "sess-pub" "(session . ((driver . fs) (dir . \"public/s\")))")) "count.ss" #f) "inside public/")
+  (test-error "dir spelled another way" ((runner (site "sess-pub2" "(session . ((driver . fs) (dir . \"./x/../Src/s\")))")) "count.ss" #f) "inside public/")
   (test-error "bad driver" ((runner (site "sess-bad" "(session . ((driver . redis)))")) "count.ss" #f) "memory or fs")
   (test-error "build time" (build-site (make-project "sess-static" '(("src/pages/index.ss" . "(session-get 'x)")))) "only available in pages rendered on demand"))
 
