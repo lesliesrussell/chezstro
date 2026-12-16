@@ -1260,6 +1260,9 @@
     (test "default port" (status (call 'where #f "" '(("origin" . "http://a.example") ("host" . "a.example:80")))) 200)
     (test "origin checked before the name" (status (call 'nope #f "" '(("origin" . "https://evil.example") ("host" . "a.example")))) 403)
     (test "current-file in an action" (alist-ref (json-call 'where "{}") 'data) (path-join root "src/actions.ss")))
+  (test-error "reserved action name"
+    (build-site (make-project "act-then" '(("src/actions.ss" . "(define-action 'then #f car)") ("src/pages/index.ss" . "\"x\""))))
+    "an action name")
   (test-error "min must be a number"
     (build-site (make-project "act-min" '(("src/actions.ss" . "(define-action 'a '((x string (min . \"1\"))) car)") ("src/pages/index.ss" . "\"x\""))))
     "a field is")

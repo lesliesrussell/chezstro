@@ -38,12 +38,15 @@
   (define (valid-name? s)
     (and (symbol? s)
          (let ([cs (string->list (symbol->string s))])
-           (and (pair? cs) (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) cs)))))
+           ;; ASCII, and callable as actions.name from actions.js
+           (and (pair? cs)
+                (for-all (lambda (c) (or (char<=? #\a (char-downcase c) #\z) (char<=? #\0 c #\9) (memv c '(#\- #\_)))) cs)
+                (not (memq s '(then toJSON constructor toString valueOf inspect)))))))
 
   (define (define-action name schema handler)
     (let ([t (current-actions)])
       (unless t (error 'define-action "actions are defined in src/actions.ss"))
-      (unless (valid-name? name) (error 'define-action "an action name is a symbol of letters, digits, - and _" name))
+      (unless (valid-name? name) (error 'define-action "an action name is a symbol of ASCII letters, digits, - and _ (and not then, toJSON, constructor, toString, valueOf or inspect)" name))
       (unless (procedure? handler) (error 'define-action "the handler is a procedure of one argument, the input" handler))
       (when schema (for-each check-field-spec schema))
       (when (hashtable-contains? t name) (error 'define-action "action defined twice" name))
