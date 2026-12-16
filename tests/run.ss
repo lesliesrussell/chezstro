@@ -1356,6 +1356,32 @@
   (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
         '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
 
+;; chezstro-pfu.7.4
+(group "compiled pages"
+  (let* ([root (make-project "compiled"
+                 '(("chezstro.config.ss" . "((output . server))")
+                   ("src/pages/mixed.ss" . "(define a 1)\n(set! a (+ a 1))\n(define b (* a 10))\n(define-component (Tag) `(b ,(number->string b)))\n`(p (Tag) ,url ,(format \"~s\" params))")
+                   ("src/pages/ends-in-define.ss" . "(define x 1)")
+                   ("src/pages/macro-def.ss" . "(define-syntax def (syntax-rules () [(_ n v) (define n v)]))\n(display \"\")\n(def z 5)\n(number->string z)")
+                   ("src/pages/counter.ss" . "(define n 0)\n(set! n (+ n 1))\n(number->string n)")
+                   ("src/pages/static/[id].ss" . "(define prerender #t)\n(define (get-static-paths) (list (static-path '((id . \"a\"))) (static-path '((id . \"b\")))))\n(define label (string-upcase (param 'id)))\nlabel")))]
+         [r (build-site root)]
+         [p (build-result-project r)])
+    (define (go file)
+      (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))])
+        (response-body (render-on-demand p route '((k . "v")) (make-request "GET" "/x/" "/x/" '() (make-bytevector 0))))))
+    (test "expressions before definitions" (contains? (go "mixed.ss") "<p><b>20</b>/x/((k . \"v\"))</p>") #t)
+    (test "a page ending in a definition" (go "ends-in-define.ss") "")
+    (test "macro definitions fall back" (go "macro-def.ss") "5")
+    (test "nothing carries over between requests" (list (go "counter.ss") (go "counter.ss")) '("1" "1"))
+    (test "static paths use one compiled page" (map (lambda (id) (read-file-string (path-join root "dist/static" id "index.html"))) '("a" "b"))
+          '("A" "B"))
+    (test "no slowdown over many renders"
+          (let ([t (real-time)])
+            (do ([i 0 (+ i 1)]) ((= i 600)) (go "counter.ss"))
+            (< (- (real-time) t) 3000))
+          #t)))
+
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"
   (let* ([base (path-join tmp "links")]

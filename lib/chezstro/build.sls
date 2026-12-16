@@ -79,7 +79,8 @@
     (fields root config dev? out-dir integrations base-env evaluator md-transforms highlight? on-demand
             middleware   ; chezstro-pfu.1: procedure or #f
             actions      ; chezstro-pfu.2: action table or #f
-            components)) ; chezstro-pfu.7.1: the component registry the build filled
+            components   ; chezstro-pfu.7.1: the component registry the build filled
+            runners))    ; chezstro-pfu.7.4: route file -> compiled page procedure
 
   (define (with-project p thunk)
     (parameterize ([current-root (project-root p)] [current-config (project-config p)]
@@ -212,7 +213,7 @@
   (define (render-route p route params req)
     (let* ([file (path-join (src-path "pages") (route-file route))]
            [url (request-path* req)]
-           [env (copy-environment (project-base-env p) #t)]
+           [run (route-runner p route file)]   ; chezstro-pfu.7.4
            [islands (make-hashtable string-hash string=?)]
            [styles (make-style-collector)]
            [state (make-response-state)]
@@ -224,12 +225,9 @@
           (parameterize ([current-page (make-page-info file url params '())]
                          [page-islands islands] [page-styles styles]
                          [current-request req] [current-response-state state])
-            (eval `(define params ',params) env)
-            (eval `(define props '()) env)
-            (eval `(define url ,url) env)
             (with-component-scope
               (lambda ()
-                (let* ([value (eval-forms (read-forms file) env)]
+                (let* ([value (run params '() url)]
                        [res (if (response? value)
                                 ;; chezstro-hxn: keep cookies/headers set before returning
                                 (apply-state value #f (response-state-headers state) #f)
@@ -351,6 +349,48 @@ export const actions = new Proxy({}, {
                 (fail "middleware answered ~a with status ~a, but this page is prerendered: add (define prerender #f) to render it per request, or check (on-demand?) in the middleware"
                       url (response-status res)))
               (response-body res))))))
+
+  ;; chezstro-pfu.7.4
+  ;; A page compiled once into (lambda (params props url) ...), instead of
+  ;; evaluating its forms in a fresh copy of the project environment each
+  ;; time: in Chez every copy-environment gets slower the more copies were
+  ;; made before, so per-request copies made a server slower with every
+  ;; request. Pages mix definitions and expressions freely, which a body
+  ;; doesn't allow, so an expression before a later definition becomes
+  ;; (define <gensym> (begin expr (void))). A page this can't express (a
+  ;; macro that expands to a definition, say) keeps the old way.
+  (define definition-heads
+    '(define define-syntax define-record-type define-values define-component
+      define-enumeration define-condition-type define-property define-ftype))
+
+  (define (definition-form? f) (and (pair? f) (memq (car f) definition-heads) #t))
+
+  (define (page-lambda forms)
+    (let* ([rev (reverse forms)]
+           [last (car rev)]
+           [init (reverse (cdr rev))])
+      `(lambda (params props url)
+         ,@(map (lambda (f) (if (definition-form? f) f `(define ,(gensym) (begin ,f (void))))) init)
+         ,@(if (definition-form? last) (list last '(void)) (list last)))))
+
+  ;; -> (lambda (params props url) value)
+  (define (page-runner base-env forms)
+    (let ([compiled (and (pair? forms) (guard (c [#t #f]) (eval (page-lambda forms) base-env)))])
+      (or compiled
+          (lambda (params props url)
+            (let ([env (copy-environment base-env #t)])
+              (eval `(define params ',params) env)
+              (eval `(define props ',props) env)
+              (eval `(define url ,url) env)
+              (eval-forms forms env))))))
+
+  ;; An on-demand route's runner, compiled on first use and kept by the project.
+  (define runners-lock (make-mutex))
+  (define (route-runner p route file)
+    (or (with-mutex runners-lock (hashtable-ref (project-runners p) (route-file route) #f))
+        (let ([run (page-runner (project-base-env p) (read-forms file))])
+          (with-mutex runners-lock (hashtable-set! (project-runners p) (route-file route) run))
+          run)))
 
   (define (scan-on-demand-routes pages-dir env)
     (sort-routes-for-matching
@@ -757,7 +797,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                            (scan-on-demand-routes pages-dir base-env)
                                            (load-middleware base-env)   ; chezstro-pfu.1
                                            (load-actions base-env)   ; chezstro-pfu.2
-                                           (component-registry)))   ; chezstro-pfu.7.1
+                                           (component-registry)   ; chezstro-pfu.7.1
+                                           (make-hashtable string-hash string=?)))   ; chezstro-pfu.7.4
                (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)
@@ -823,17 +864,14 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                 (when (null? forms) (fail "page is empty"))
                                 ;; chezstro-px0: on-demand routes render per request
                                 (unless (exists (lambda (r) (string=? (route-file r) (route-file route))) (project-on-demand project))
+                                (let ([run (page-runner base-env forms)])   ; chezstro-pfu.7.4: compiled once for every path
                                 (for-each
                                   (lambda (sp)
                                     (let* ([params (alist-ref sp 'params)]
                                            [props (alist-ref sp 'props)]
                                            [url (route-url route params fmt)]
-                                           [env (copy-environment base-env #t)]
                                            [islands (make-hashtable string-hash string=?)]
                                            [styles (make-style-collector)])
-                                      (eval `(define params ',params) env)
-                                      (eval `(define props ',props) env)
-                                      (eval `(define url ,url) env)
                                       ;; chezstro-pfu.1: through the middleware
                                       (let ([out (prerender-with-middleware project file url params props
                                                    (lambda ()
@@ -842,7 +880,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                                                                [page-styles styles])
                                                                   ;; components a page defines stay local to it
                                                                   (with-component-scope
-                                                                    (lambda () (render-page-value (eval-forms forms env) route))))])
+                                                                    (lambda () (render-page-value (run params props url) route))))])
                                                        (if (and (string? out)
                                                                 (or (not (eq? (route-kind route) 'endpoint))
                                                                     (string-suffix? ".html.ss" (route-file route))
@@ -851,7 +889,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                                            out))))])
                                         (vector-for-each (lambda (k) (hashtable-set! islands-used k file)) (hashtable-keys islands))
                                         (emit! route url (route-output-path route params fmt) out))))
-                                  (route-static-paths route forms base-env))))])))))
+                                  (route-static-paths route forms base-env)))))])))))
                    (discover-routes pages-dir)))
                ;; chezstro-9ms: redirects -> meta-refresh pages
                (let ([base (config-ref 'base "/")] [site (config-ref 'site #f)] [built (reverse pages)])
