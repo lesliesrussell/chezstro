@@ -53,8 +53,9 @@ browser, `r` rebuilds, `q` quits and `h` lists them.
 
 ## The dev toolbar
 
-Pages served by `dev` get a small toolbar at the bottom of the window (never
-in builds):
+HTML pages that `dev` renders (built or on demand, not endpoints, error
+fallbacks or streamed responses) get a small toolbar at the bottom of the
+window; builds never do:
 
 - **Islands** outlines every client island (with its `client` directive)
   and every server island still loading, and lists them.
@@ -63,8 +64,9 @@ in builds):
   `lang` or `<title>`, skipped heading levels and more than one `h1`. Click
   an entry to scroll to it. These checks are a start, not a full
   accessibility review.
-- **Info** shows the page's source file and whether it was rendered at
-  build time or on demand.
+- **Info** shows the page's source file (for a route generated from a
+  collection, its `[slug]` file) and whether it was rendered at build time
+  or on demand.
 
 `×` hides it in this browser; `chezstroToolbar()` in the console brings it
 back. `(dev-toolbar . #f)` in the config turns it off.

@@ -246,7 +246,6 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
 (() => {
   if (window.__chzToolbar) return;
   window.__chzToolbar = true;
-  const info = window.__chezstroDev || {};
   const KEY = 'chezstro-toolbar-hidden';
   const host = document.createElement('chezstro-dev-toolbar');
   const root = host.attachShadow({ mode: 'open' });
@@ -274,12 +273,12 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
     .hidden { display: none; }
   </style>
   <div class=\"bar\" role=\"toolbar\" aria-label=\"chezstro dev toolbar\">
-    <button data-tab=\"islands\" aria-pressed=\"false\">Islands<span class=\"count\" data-n=\"islands\">0</span></button>
-    <button data-tab=\"audit\" aria-pressed=\"false\">Audit<span class=\"count\" data-n=\"audit\">0</span></button>
+    <button data-tab=\"islands\" aria-pressed=\"false\">Islands<span class=\"count\" data-n=\"islands\" aria-hidden=\"true\">0</span></button>
+    <button data-tab=\"audit\" aria-pressed=\"false\">Audit<span class=\"count\" data-n=\"audit\" aria-hidden=\"true\">0</span></button>
     <button data-tab=\"info\" aria-pressed=\"false\">Info</button>
-    <button data-hide title=\"Hide (bring it back from Info in the console: chezstroToolbar())\">×</button>
+    <button data-hide aria-label=\"Hide the toolbar\" title=\"Hide the toolbar (chezstroToolbar() in the console brings it back)\">×</button>
   </div>
-  <div class=\"panel hidden\" role=\"region\" aria-live=\"polite\"></div>`;
+  <div class=\"panel hidden\" role=\"region\" aria-label=\"chezstro dev toolbar panel\" tabindex=\"-1\"></div>`;
   const bar = root.querySelector('.bar');
   const panel = root.querySelector('.panel');
   let open = null;
@@ -299,20 +298,23 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
 
   function audit() {
     const out = [];
-    const add = (el, msg) => out.push({ el, msg });
+    const add = (el, msg) => { if (el === document.documentElement || el.getClientRects().length) out.push({ el, msg }); };
+    // a name from text, aria-label(ledby), title, or an image or svg inside
+    const named = (el) => (el.textContent || '').trim() || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')
+      || el.getAttribute('title') || el.querySelector('img[alt]:not([alt=\"\"]), [aria-label], svg title');
     document.querySelectorAll('img').forEach((img) => {
       if (!img.hasAttribute('alt')) add(img, 'image without alt text (use alt=\"\" if it is decorative)');
     });
     document.querySelectorAll('a').forEach((a) => {
-      const label = (a.textContent || '').trim() || a.getAttribute('aria-label') || a.querySelector('img[alt]:not([alt=\"\"])');
-      if (!label) add(a, 'link with no text or label');
+      if (!named(a)) add(a, 'link with no text or label');
       if (!a.hasAttribute('href')) add(a, 'link without href');
     });
     document.querySelectorAll('button').forEach((b) => {
-      if (!(b.textContent || '').trim() && !b.getAttribute('aria-label') && !b.getAttribute('title')) add(b, 'button with no text or label');
+      if (!named(b)) add(b, 'button with no text or label');
     });
     document.querySelectorAll('input, select, textarea').forEach((f) => {
-      if (f.type === 'hidden' || f.type === 'submit' || f.type === 'button') return;
+      if (['hidden', 'submit', 'button', 'reset'].includes(f.type)) return;
+      if (f.type === 'image') { if (!f.getAttribute('alt')) add(f, 'image button without alt text'); return; }
       const labelled = (f.id && document.querySelector('label[for=\"' + CSS.escape(f.id) + '\"]')) || f.closest('label')
         || f.getAttribute('aria-label') || f.getAttribute('aria-labelledby');
       if (!labelled) add(f, 'form field without a label');
@@ -384,6 +386,7 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
         : '<p>Nothing found. These checks are a start, not a full accessibility review.</p>');
       panel.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => goTo(found[Number(b.dataset.i)].el)));
     } else {
+      const info = window.__chezstroDev || {};
       panel.innerHTML = `<h2>This page</h2><dl>
         <dt>Source</dt><dd><code>${esc(info.file || 'unknown')}</code></dd>
         <dt>Rendered</dt><dd>${info.onDemand ? 'on demand, per request' : 'at build time'}</dd>
@@ -393,6 +396,9 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
     }
   }
 
+  // server islands load after the count: count again when the page changes
+  new MutationObserver(() => { clearTimeout(counts.t); counts.t = setTimeout(counts, 300); })
+    .observe(document.documentElement, { childList: true, subtree: true });
   function counts() {
     root.querySelector('[data-n=islands]').textContent = islands().length;
     root.querySelector('[data-n=audit]').textContent = audit().length;
@@ -404,6 +410,7 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
     if (b.hasAttribute('data-hide')) { localStorage.setItem(KEY, '1'); open = null; render(); host.remove(); return; }
     open = open === b.dataset.tab ? null : b.dataset.tab;
     render();
+    if (open) panel.focus();
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open = null; render(); } });
   addEventListener('resize', () => { if (open === 'islands') render(); });
@@ -416,7 +423,7 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
   const start = () => { if (!localStorage.getItem(KEY)) mount(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   // the client router swaps the body: put the toolbar back
-  document.addEventListener('chezstro:page-load', () => { open = null; start(); });
+  document.addEventListener('chezstro:page-load', () => { open = null; render(); start(); });
 })();
 ")
   )
