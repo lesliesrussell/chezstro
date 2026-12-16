@@ -2,7 +2,7 @@
 title: Environment variables
 description: Typed settings and secrets, checked before anything is built.
 section: Guides
-order: 14
+order: 15
 ---
 Declare the variables a site needs in `chezstro.config.ss`. chezstro checks
 them when a build or a server starts, reports every problem at once, and

@@ -2,7 +2,7 @@
 title: Islands
 description: Interactive JavaScript only where a page asks for it.
 section: Guides
-order: 9
+order: 10
 ---
 An island is a piece of interactive JavaScript in an otherwise static page. Only pages that contain one load the island runtime.
 

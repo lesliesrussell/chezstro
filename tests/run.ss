@@ -1352,6 +1352,62 @@
             (list (contains? html "/a\\u003c/script") (contains? html "/a</script>b/"))))
         '(#t #f)))
 
+;; chezstro-2tg.6
+(group "markdoc"
+  (define (mdoc text . opts)
+    (parameterize ([markdoc-enabled? #t]
+                   [markdoc-tags (if (pair? opts) (car opts) '((callout . Callout)))]
+                   [markdoc-variables '((version . "1.2") (site . ((name . "S"))))]
+                   [markdown-frontmatter '((title . "Doc") (draft . #f) (n . 3))])
+      (markdown->sxml text)))
+  (test "block tag with markdown inside, attributes, classes"
+        (mdoc "{% callout type=\"tip\" .a .b #x %}\nSome **bold**.\n{% /callout %}")
+        '((Callout (@ (class "a b") (type "tip") (id "x")) (p "Some " (strong "bold") "."))))
+  (test "self-closing, capitalized component, values"
+        (mdoc "{% Badge level=2 on=true off=false gone=null list=[1, 2] /%}")
+        '((Badge (@ (level "2") (on "true") (off "false") (list (1 2))))))
+  (test "variables: frontmatter, config, nested, missing"
+        (mdoc "{% $frontmatter.title %} {% $version %} {% $site.name %} [{% $nope %}]")
+        '((p "Doc" " " "1.2" " " "S" " [" "]")))
+  (test "if/else as blocks, nested ifs, functions"
+        (mdoc "{% if $frontmatter.draft %}\ndraft\n{% else /%}\n{% if equals($frontmatter.n, 3) %}\nthree\n{% /if %}\n{% /if %}\n\n{% if and(not($frontmatter.draft), default($nope, true)) %}\nyes\n{% /if %}")
+        '((p "three") (p "yes")))
+  (test "inline tags and inline if"
+        (mdoc "Press {% kbd %}C{% /kbd %}, {% if $frontmatter.draft %}draft{% else /%}live{% /if %}." '((kbd . kbd)))
+        '((p "Press " (kbd "C") ", " "live" ".")))
+  (test "annotations on headings and paragraphs"
+        (mdoc "# Title {% #top .big %}\n\nText {% .lead %}")
+        '((h1 (@ (class "big") (id "top")) "Title") (p (@ (class "lead")) "Text")))
+  (test "tags in code stay text"
+        (mdoc "`{% x %}`")
+        '((p (code "{% x %}"))))
+  (test "a nested tag of the same name"
+        (mdoc "{% callout %}\n{% callout %}\nin\n{% /callout %}\n{% /callout %}")
+        '((Callout (Callout (p "in")))))
+  (test-error "unknown lowercase tag" (mdoc "{% calout /%}") "map it to a component")
+  (test-error "unclosed tag" (mdoc "{% callout %}\nx") "never closed")
+  (test-error "stray close" (mdoc "{% /callout %}") "closes nothing")
+  (test-error "bare word value" (mdoc "{% callout type=tip /%}") "write strings in quotes")
+  (test-error "unknown function" (mdoc "{% if nope(1) %}\nx\n{% /if %}") "unknown function")
+  (test "plain markdown ignores {% %}"
+        (markdown->sxml "a {% b %}")
+        '((p "a {% b %}")))
+  (test ".mdoc pages and entries render with the config's tags and variables"
+        (let ([root (make-project "mdoc-site"
+                      '(("chezstro.config.ss" . "((markdoc . ((tags . ((callout . Callout))) (variables . ((v . \"2\"))))))")
+                        ("src/components/Callout.ss" . "(define-component (Callout [type \"note\"]) `(aside (@ (class ,type)) (slot)))")
+                        ("src/pages/intro.mdoc" . "---\ntitle: Hi\n---\n# {% $frontmatter.title %} v{% $v %}\n\n{% callout type=\"tip\" %}\nx\n{% /callout %}\n")
+                        ("src/content/g/one.mdoc" . "---\ntitle: G\n---\n{% callout %}\ny\n{% /callout %}\n")
+                        ("src/pages/index.ss" . "`(html (body ,@(render-entry (get-entry 'g \"one\"))))")))])
+          (build-site root)
+          (list (contains? (read-file-string (path-join root "dist/intro/index.html")) "<h1 id=\"hi-v2\">Hi v2</h1><aside class=\"tip\"><p>x</p></aside>")
+                (contains? (read-file-string (path-join root "dist/index.html")) "<aside class=\"note\"><p>y</p></aside>")))
+        '(#t #t))
+  (test-error "a bad tags table is an error"
+        (let ([root (make-project "mdoc-bad" '(("chezstro.config.ss" . "((markdoc . ((tags . ((callout . \"Callout\"))))))") ("src/pages/a.mdoc" . "x")))])
+          (build-site root))
+        "maps to a component name"))
+
 ;; chezstro-2tg.5
 (group "fonts"
   (define google-css "/* cyrillic */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/c.woff2) format('woff2');\n  unicode-range: U+0400-045F;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 400;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n/* latin */\n@font-face {\n  font-family: 'Inter';\n  font-style: normal;\n  font-weight: 700;\n  font-display: swap;\n  src: url(https://fonts.gstatic.com/l.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n")

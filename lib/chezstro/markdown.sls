@@ -8,7 +8,8 @@
 (library (chezstro markdown)
   (export markdown->sxml markdown-headings sxml-text
           mdx-enabled? markdown-evaluator markdown-frontmatter
-          markdown-transforms)  ; chezstro-x8u
+          markdown-transforms  ; chezstro-x8u
+          markdoc-enabled? markdoc-tags markdoc-variables)  ; chezstro-2tg.6
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro highlight))
 
   ;; ============================================================ helpers
@@ -193,6 +194,316 @@
 
   (define (container-close? line) (string=? (string-trim line) ":::"))
 
+  ;; ============================================================ Markdoc
+  ;; chezstro-2tg.6
+  ;; In .mdoc documents (markdoc-enabled? #t):
+  ;;   {% callout type="tip" %} ... {% /callout %}   a tag around markdown
+  ;;   {% youtube id="x" /%}                          a tag without content
+  ;;   {% $frontmatter.title %}  {% $version %}       variables
+  ;;   {% if $x %} ... {% else /%} ... {% /if %}      conditionals
+  ;;   # Heading {% #custom-id .big %}                 annotations
+  ;; Tags render as the components (markdoc (tags ...)) maps them to; a tag
+  ;; written with a capital (Card) is that component.
+
+  (define markdoc-enabled? (make-thread-parameter #f))
+  ;; ((callout . Callout) ...)
+  (define markdoc-tags (make-thread-parameter '()))
+  ;; ((version . "1.2") ...): $version
+  (define markdoc-variables (make-thread-parameter '()))
+
+  (define (markdoc-fail fmt . args)
+    (raise (condition (make-error) (make-who-condition 'markdoc) (make-message-condition (apply format fmt args)))))
+
+  ;; A parsed {% ... %}: kind is open, self (closes itself), close, var, annotation.
+  (define-record-type mdoc-tag (fields kind name attrs value))
+
+  ;; s[i..] starts with "{%". -> (values tag end) with end past "%}", or (values #f #f)
+  (define (read-mdoc-tag s i)
+    (let ([n (string-length s)])
+      (define (ws j) (if (and (< j n) (char-whitespace? (string-ref s j))) (ws (+ j 1)) j))
+      (define (name-char? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_))))
+      (define (read-name j) (let loop ([k j]) (if (and (< k n) (name-char? (string-ref s k))) (loop (+ k 1)) (values (substring s j k) k))))
+      ;; -> (values value-expression end)
+      (define (read-value j)
+        (let ([j (ws j)])
+          (when (>= j n) (markdoc-fail "unfinished tag: ~a" (substring s i n)))
+          (let ([c (string-ref s j)])
+            (cond
+              [(char=? c #\")
+               (let loop ([k (+ j 1)] [acc '()])
+                 (cond [(>= k n) (markdoc-fail "unclosed string in ~a" (substring s i n))]
+                       [(char=? (string-ref s k) #\") (values (list->string (reverse acc)) (+ k 1))]
+                       [(and (char=? (string-ref s k) #\\) (< (+ k 1) n))
+                        (let ([e (string-ref s (+ k 1))])
+                          (loop (+ k 2) (cons (case e [(#\n) #\newline] [(#\t) #\tab] [else e]) acc)))]
+                       [else (loop (+ k 1) (cons (string-ref s k) acc))]))]
+              [(char=? c #\$)
+               (let loop ([k (+ j 1)] [path '()])
+                 (let-values ([(nm e) (read-name k)])
+                   (when (string=? nm "") (markdoc-fail "bad variable in ~a" (substring s i n)))
+                   (let ([path (cons (string->symbol nm) path)])
+                     (if (and (< e n) (char=? (string-ref s e) #\.))
+                         (loop (+ e 1) path)
+                         (values (cons '$ (reverse path)) e)))))]
+              [(char=? c #\[)
+               (let loop ([k (+ j 1)] [items '()])
+                 (let ([k (ws k)])
+                   (cond [(and (< k n) (char=? (string-ref s k) #\])) (values (cons 'array (reverse items)) (+ k 1))]
+                         [else (let-values ([(v e) (read-value k)])
+                                 (let ([e (ws e)])
+                                   (loop (if (and (< e n) (char=? (string-ref s e) #\,)) (+ e 1) e) (cons v items))))])))]
+              [(or (char-numeric? c) (char=? c #\-))
+               (let loop ([k (+ j 1)])
+                 (if (and (< k n) (or (char-numeric? (string-ref s k)) (char=? (string-ref s k) #\.)))
+                     (loop (+ k 1))
+                     (let ([num (string->number (substring s j k))])
+                       (unless num (markdoc-fail "bad number in ~a" (substring s i n)))
+                       (values num k))))]
+              [(char-alphabetic? c)
+               (let-values ([(nm e) (read-name j)])
+                 (cond
+                   [(string=? nm "true") (values #t e)]
+                   [(string=? nm "false") (values #f e)]
+                   [(string=? nm "null") (values 'null e)]
+                   [(and (< e n) (char=? (string-ref s e) #\())
+                    (let loop ([k (+ e 1)] [args '()])
+                      (let ([k (ws k)])
+                        (cond [(and (< k n) (char=? (string-ref s k) #\))) (values (cons* 'call (string->symbol nm) (reverse args)) (+ k 1))]
+                              [else (let-values ([(v e2) (read-value k)])
+                                      (let ([e2 (ws e2)])
+                                        (loop (if (and (< e2 n) (char=? (string-ref s e2) #\,)) (+ e2 1) e2) (cons v args))))])))]
+                   [else (markdoc-fail "~a: write strings in quotes (in ~a)" nm (substring s i n))]))]
+              [else (markdoc-fail "unexpected ~a in ~a" c (substring s i n))]))))
+      (define (closing j) (let ([j (ws j)]) (and (< (+ j 1) n) (char=? (string-ref s j) #\%) (char=? (string-ref s (+ j 1)) #\}) (+ j 2))))
+      (if (not (and (< (+ i 1) n) (char=? (string-ref s i) #\{) (char=? (string-ref s (+ i 1)) #\%)))
+          (values #f #f)
+          (let ([j (ws (+ i 2))])
+            (cond
+              [(>= j n) (values #f #f)]
+              ;; {% /name %}
+              [(char=? (string-ref s j) #\/)
+               (let-values ([(nm e) (read-name (+ j 1))])
+                 (let ([end (closing e)])
+                   (if (and end (not (string=? nm "")))
+                       (values (make-mdoc-tag 'close (string->symbol nm) '() #f) end)
+                       (markdoc-fail "bad closing tag: ~a" (substring s i (min n (+ j 40)))))))]
+              ;; {% $var %}
+              [(char=? (string-ref s j) #\$)
+               (let-values ([(v e) (read-value j)])
+                 (let ([end (closing e)])
+                   (unless end (markdoc-fail "a variable tag holds just the variable: ~a" (substring s i (min n (+ e 20)))))
+                   (values (make-mdoc-tag 'var #f '() v) end)))]
+              [else
+               ;; name (or annotation) then attributes
+               (let-values ([(nm e) (if (memv (string-ref s j) '(#\. #\#)) (values "" j) (read-name j))])
+                 (let loop ([k e] [attrs '()] [primary #f])
+                   (let ([k (ws k)])
+                     (cond
+                       [(>= k n) (markdoc-fail "tag never closed with %}: ~a" (substring s i (min n (+ i 60))))]
+                       [(closing k)
+                        => (lambda (end)
+                             (values (make-mdoc-tag (if (string=? nm "") 'annotation 'open) (and (not (string=? nm "")) (string->symbol nm)) (reverse attrs) primary) end))]
+                       [(and (char=? (string-ref s k) #\/) (closing (+ k 1)))
+                        => (lambda (end)
+                             (when (string=? nm "") (markdoc-fail "an annotation can't close itself: ~a" (substring s i end)))
+                             (values (make-mdoc-tag 'self (string->symbol nm) (reverse attrs) primary) end))]
+                       [(memv (string-ref s k) '(#\. #\#))
+                        (let-values ([(v e2) (read-name (+ k 1))])
+                          (when (string=? v "") (markdoc-fail "empty class or id in ~a" (substring s i (min n (+ k 20)))))
+                          (loop e2 (cons (cons (if (char=? (string-ref s k) #\.) 'class 'id) v) attrs) primary))]
+                       [(char-alphabetic? (string-ref s k))
+                        (let-values ([(key e2) (read-name k)])
+                          (let ([e3 (ws e2)])
+                            (if (and (< e3 n) (char=? (string-ref s e3) #\=))
+                                (let-values ([(v e4) (read-value (+ e3 1))])
+                                  (loop e4 (cons (cons (string->symbol key) v) attrs) primary))
+                                ;; a bare value: the primary one (if's condition)
+                                (let-values ([(v e4) (read-value k)])
+                                  (when primary (markdoc-fail "only one value without a name: ~a" (substring s i e4)))
+                                  (loop e4 attrs (list v))))))]
+                       [else
+                        (let-values ([(v e2) (read-value k)])
+                          (when primary (markdoc-fail "only one value without a name: ~a" (substring s i e2)))
+                          (loop e2 attrs (list v)))]))))])))))
+
+  ;; value expression -> Scheme value
+  (define (markdoc-eval v)
+    (cond
+      [(and (pair? v) (eq? (car v) '$))
+       (let* ([path (cdr v)]
+              [start (if (eq? (car path) 'frontmatter)
+                         (markdown-frontmatter)
+                         (let ([p (assq (car path) (markdoc-variables))]) (if p (cdr p) 'null)))])
+         (let walk ([x start] [rest (cdr path)])
+           (cond [(null? rest) x]
+                 [(and (list? x) (andmap pair? x) (assq (car rest) x)) => (lambda (p) (walk (cdr p) (cdr rest)))]
+                 [else 'null])))]
+      [(and (pair? v) (eq? (car v) 'array)) (map markdoc-eval (cdr v))]
+      [(and (pair? v) (eq? (car v) 'call))
+       (let ([args (map markdoc-eval (cddr v))])
+         (case (cadr v)
+           [(equals) (and (pair? args) (andmap (lambda (a) (equal? a (car args))) (cdr args)))]
+           [(not) (not (markdoc-true? (if (pair? args) (car args) 'null)))]
+           [(and) (andmap markdoc-true? args)]
+           [(or) (and (exists markdoc-true? args) #t)]
+           [(default) (let loop ([as args]) (cond [(null? as) 'null] [(markdoc-true? (car as)) (car as)] [(null? (cdr as)) (car as)] [else (loop (cdr as))]))]
+           [else (markdoc-fail "unknown function ~a (there are equals, not, and, or, default)" (cadr v))]))]
+      [else v]))
+
+  (define (markdoc-true? v) (not (or (not v) (eq? v 'null) (equal? v 0) (equal? v "") (null? v))))
+
+  ;; value -> SXML nodes
+  (define (markdoc-nodes v)
+    (cond [(or (eq? v 'null) (not v) (null? v)) '()]
+          [(string? v) (list v)]
+          [(eq? v #t) (list "true")]
+          [else (list (format "~a" v))]))
+
+  (define (markdoc-element tag children)
+    (let* ([name (mdoc-tag-name tag)]
+           [mapped (assq name (markdoc-tags))]
+           [sym (cond [mapped (cdr mapped)]
+                      [(char-upper-case? (string-ref (symbol->string name) 0)) name]
+                      [else (markdoc-fail "unknown tag {% ~a %}: map it to a component in (markdoc (tags (~a . Component)))" name name)])]
+           [attrs (markdoc-attrs (mdoc-tag-attrs tag))])
+      (when (mdoc-tag-value tag) (markdoc-fail "{% ~a %} has a value without a name; write key=value" name))
+      `(,sym ,@(if (null? attrs) '() `((@ ,@attrs))) ,@children)))
+
+  ;; ((k . expr) ...) -> SXML attributes; classes join, null drops
+  (define (markdoc-attrs attrs)
+    (let* ([classes (map cdr (filter (lambda (a) (eq? (car a) 'class)) attrs))]
+           [others (filter (lambda (a) (not (eq? (car a) 'class))) attrs)])
+      (append
+        (if (null? classes) '() `((class ,(string-join classes " "))))
+        (fold-right (lambda (a acc)
+                      (let ([v (markdoc-eval (cdr a))])
+                        (cond [(eq? v 'null) acc]
+                              [(eq? v #t) (cons (list (car a) "true") acc)]
+                              [(not v) (cons (list (car a) "false") acc)]
+                              [(number? v) (cons (list (car a) (number->string v)) acc)]
+                              [else (cons (list (car a) v) acc)])))
+                    '() others))))
+
+  ;; A line that is exactly one tag. -> mdoc-tag or #f
+  (define (markdoc-line-tag line)
+    (and (markdoc-enabled?) (< (leading-spaces line) 4)
+         (let ([t (string-trim line)])
+           (and (string-prefix? "{%" t)
+                (let-values ([(tag end) (read-mdoc-tag t 0)])
+                  (and tag (= end (string-length t)) (memq (mdoc-tag-kind tag) '(open self close)) tag))))))
+
+  ;; "text {% #id .c %}" -> (values "text" attrs), attrs '() without one
+  (define (strip-annotation text)
+    (if (not (markdoc-enabled?))
+        (values text '())
+        (let* ([t (string-trim-right text)] [n (string-length t)])
+          (let loop ([i (- n 2)])
+            (cond
+              [(< i 0) (values text '())]
+              [(and (char=? (string-ref t i) #\{) (char=? (string-ref t (+ i 1)) #\%))
+               (let-values ([(tag end) (guard (c [#t (values #f #f)]) (read-mdoc-tag t i))])
+                 (if (and tag (= end n) (eq? (mdoc-tag-kind tag) 'annotation))
+                     (values (string-trim-right (substring t 0 i)) (markdoc-attrs (mdoc-tag-attrs tag)))
+                     (values text '())))]
+              [else (loop (- i 1))])))))
+
+  ;; adds annotation attributes to an element (an id replaces the slug)
+  (define (annotate node attrs)
+    (if (null? attrs)
+        node
+        (let* ([has@ (and (pair? (cdr node)) (pair? (cadr node)) (eq? (car (cadr node)) '@))]
+               [old (if has@ (cdr (cadr node)) '())]
+               [kept (filter (lambda (a) (not (assq (car a) attrs))) old)])
+          `(,(car node) (@ ,@kept ,@attrs) ,@(if has@ (cddr node) (cdr node))))))
+
+  ;; Splits if-children at a top-level {% else /%}.
+  (define (split-else items else? depth-of)
+    (let loop ([xs items] [depth 0] [before '()])
+      (cond [(null? xs) (values (reverse before) #f)]
+            [(and (= depth 0) (else? (car xs))) (values (reverse before) (cdr xs))]
+            [else (loop (cdr xs) (+ depth (depth-of (car xs))) (cons (car xs) before))])))
+
+  ;; A block tag starting at lines. -> (values nodes rest)
+  (define (markdoc-block tag lines)
+    (case (mdoc-tag-kind tag)
+      [(close) (markdoc-fail "{% /~a %} closes nothing" (mdoc-tag-name tag))]
+      [(self)
+       (if (eq? (mdoc-tag-name tag) 'else)
+           (markdoc-fail "{% else /%} outside {% if %}")
+           (values (list (markdoc-element tag '())) (cdr lines)))]
+      [else
+       (let ([name (mdoc-tag-name tag)])
+         (let collect ([ls (cdr lines)] [body '()] [depth 0] [fence #f])
+           (cond
+             [(null? ls) (markdoc-fail "{% ~a %} is never closed with {% /~a %}" name name)]
+             [fence (collect (cdr ls) (cons (car ls) body) depth (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence))]
+             [(fence-start (car ls)) => (lambda (f) (collect (cdr ls) (cons (car ls) body) depth (cons (cadr f) (caddr f))))]
+             [(markdoc-line-tag (car ls))
+              => (lambda (t)
+                   (cond
+                     [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name) (= depth 0))
+                      (let ([body (reverse body)])
+                        (values
+                          (if (eq? name 'if)
+                              (let-values ([(yes no) (split-else body
+                                                        (lambda (l) (let ([t (markdoc-line-tag l)]) (and t (eq? (mdoc-tag-kind t) 'self) (eq? (mdoc-tag-name t) 'else))))
+                                                        (lambda (l) (let ([t (markdoc-line-tag l)])
+                                                                      (cond [(and t (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) 'if)) 1]
+                                                                            [(and t (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) 'if)) -1]
+                                                                            [else 0]))))])
+                                (parse-blocks (if (markdoc-true? (markdoc-eval (markdoc-condition tag))) yes (or no '()))))
+                              (list (markdoc-element tag (parse-blocks body))))
+                          (cdr ls)))]
+                     [else
+                      (collect (cdr ls) (cons (car ls) body)
+                               (cond [(and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) name)) (+ depth 1)]
+                                     [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name)) (- depth 1)]
+                                     [else depth])
+                               #f)]))]
+             [else (collect (cdr ls) (cons (car ls) body) depth #f)])))]))
+
+  (define (markdoc-condition tag)
+    (let ([v (mdoc-tag-value tag)])
+      (unless v (markdoc-fail "{% if %} needs a condition: {% if $flag %}"))
+      (car v)))
+
+  ;; An inline tag at s[i]. -> (values nodes end) or (values #f #f)
+  (define (markdoc-inline s i parse)
+    (let-values ([(tag end) (read-mdoc-tag s i)])
+      (if (not tag)
+          (values #f #f)
+          (case (mdoc-tag-kind tag)
+            [(var) (values (markdoc-nodes (markdoc-eval (mdoc-tag-value tag))) end)]
+            [(self)
+             (when (eq? (mdoc-tag-name tag) 'else) (markdoc-fail "{% else /%} outside {% if %}"))
+             (values (list (markdoc-element tag '())) end)]
+            [(close) (markdoc-fail "{% /~a %} closes nothing" (mdoc-tag-name tag))]
+            [(annotation) (values '() end)]   ; mid-line: ignored
+            [else
+             ;; find the matching close in the rest of s, splitting at a top-level else
+             (let ([name (mdoc-tag-name tag)] [n (string-length s)])
+               (let scan ([k end] [depth 0] [else-at #f])
+                 (cond
+                   [(>= k n) (markdoc-fail "{% ~a %} is never closed with {% /~a %}" name name)]
+                   [(and (char=? (string-ref s k) #\{) (< (+ k 1) n) (char=? (string-ref s (+ k 1)) #\%))
+                    (let-values ([(t e) (read-mdoc-tag s k)])
+                      (cond
+                        [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name) (= depth 0))
+                         (let ([inner (lambda (a b) (parse (substring s a b)))])
+                           (values
+                             (if (eq? name 'if)
+                                 (if (markdoc-true? (markdoc-eval (markdoc-condition tag)))
+                                     (inner end (if else-at (car else-at) k))
+                                     (if else-at (inner (cdr else-at) k) '()))
+                                 (list (markdoc-element tag (inner end k))))
+                             e))]
+                        [(and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) name)) (scan e (+ depth 1) else-at)]
+                        [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name)) (scan e (- depth 1) else-at)]
+                        [(and (eq? name 'if) (= depth 0) (eq? (mdoc-tag-kind t) 'self) (eq? (mdoc-tag-name t) 'else))
+                         (scan e depth (cons k e))]
+                        [else (scan e depth else-at)]))]
+                   [else (scan (+ k 1) depth else-at)])))]))))
+
   ;; ============================================================ blocks
 
   ;; chezstro-x8u: procedures nodes -> nodes run on every result (integrations)
@@ -363,6 +674,7 @@
   (define (interrupts-paragraph? line)
     (or (atx-heading line)
         (mdx-block-start? line)
+        (markdoc-line-tag line)   ; chezstro-2tg.6
         (thematic-break? line)
         (fence-start line)
         (blockquote-line? line)
@@ -376,6 +688,11 @@
       (cond
         [(null? lines) (reverse acc)]
         [(blank? (car lines)) (loop (cdr lines) acc)]
+        ;; chezstro-2tg.6: Markdoc block tags
+        [(markdoc-line-tag (car lines))
+         => (lambda (tag)
+              (let-values ([(nodes rest) (markdoc-block tag lines)])
+                (loop rest (append (reverse nodes) acc))))]
         ;; chezstro-kzs: MDX containers and block expressions
         [(container-start? (car lines))
          (let* ([t (string-trim (car lines))]
@@ -417,9 +734,10 @@
         [(atx-heading (car lines))
          => (lambda (h)
               (let* ([tag (string->symbol (string-append "h" (number->string (car h))))]
-                     [inl (parse-inline (cdr h))]
-                     [id (unique-id (slugify (sxml-text inl)))])
-                (loop (cdr lines) (cons `(,tag (@ (id ,id)) ,@inl) acc))))]
+                     [ann '()]   ; chezstro-2tg.6: {% #id .class %} at the end
+                     [inl (let-values ([(text attrs) (strip-annotation (cdr h))]) (set! ann attrs) (parse-inline text))]
+                     [id (if (assq 'id ann) (cadr (assq 'id ann)) (unique-id (slugify (sxml-text inl))))])
+                (loop (cdr lines) (cons (annotate `(,tag (@ (id ,id)) ,@inl) ann) acc))))]
         [(thematic-break? (car lines)) (loop (cdr lines) (cons '(hr) acc))]
         [(blockquote-line? (car lines))
          (let collect ([ls lines] [body '()])
@@ -488,8 +806,8 @@
              [(and (pair? ls) (not (blank? (car ls))) (not (interrupts-paragraph? (car ls))))
               (collect (cdr ls) (cons (car ls) body))]
              [else
-              (let ([text (string-join (map string-trim-left (reverse body)) "\n")])
-                (loop ls (cons `(p ,@(parse-inline (string-trim-right text))) acc)))]))])))
+              (let-values ([(text ann) (strip-annotation (string-join (map string-trim-left (reverse body)) "\n"))])   ; chezstro-2tg.6
+                (loop ls (cons (annotate `(p ,@(parse-inline (string-trim-right text))) ann) acc)))]))])))
 
   (define (same-list-type? m1 m2)
     (and (eq? (car m1) (car m2)) (char=? (cadddr m1) (cadddr m2))))
@@ -667,6 +985,12 @@
             (reverse (flush))
             (let ([c (string-ref s i)])
               (cond
+                ;; chezstro-2tg.6: inline Markdoc tags and variables
+                [(and (char=? c #\{) (markdoc-enabled?) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\%))
+                 (let-values ([(nodes end) (markdoc-inline s i parse-inline)])
+                   (if nodes
+                       (loop end '() (append (reverse nodes) (flush)))
+                       (loop (+ i 1) (cons c buf) acc)))]
                 ;; chezstro-kzs: inline MDX expressions
                 [(and (char=? c #\{) (mdx-enabled?)
                       (let-values ([(datum end) (read-mdx-expr s i)]) (and datum (cons datum end))))

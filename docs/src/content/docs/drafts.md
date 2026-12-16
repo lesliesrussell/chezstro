@@ -2,7 +2,7 @@
 title: Drafts
 description: Entries that only appear in dev.
 section: Guides
-order: 6
+order: 7
 ---
 An entry whose frontmatter has `draft: true` is left out of `get-collection`
 (and `get-entry`) in `chezstro build` and `preview`, and kept in `chezstro dev`.

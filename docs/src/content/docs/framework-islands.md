@@ -2,7 +2,7 @@
 title: Framework islands
 description: React, Preact, Vue, Svelte and Solid components as islands.
 section: Guides
-order: 10
+order: 11
 ---
 You can mount React, Preact, Vue, Svelte or Solid components as islands. They
 are rendered on the client only: chezstro has no JavaScript runtime, so it

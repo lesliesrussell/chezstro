@@ -754,9 +754,7 @@ export const actions = new Proxy({}, {
 
   (define (render-markdown-page file url)
     (let-values ([(fm body) (split-frontmatter (read-file-string file))])
-      (let* ([content (parameterize ([mdx-enabled? (string-suffix? ".mdx" file)]  ; chezstro-kzs
-                                     [markdown-frontmatter fm])
-                        (markdown->sxml body))]
+      (let* ([content (call-with-markdown-mode file fm (lambda () (markdown->sxml body)))]   ; chezstro-kzs, chezstro-2tg.6
              [headings (markdown-headings content)]
              [layout (alist-ref fm 'layout)]
              [props (append fm `((frontmatter . ,fm) (headings . ,headings) (url . ,url)))])

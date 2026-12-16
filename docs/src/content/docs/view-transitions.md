@@ -2,7 +2,7 @@
 title: View transitions
 description: Animated page changes, with or without a client router.
 section: Guides
-order: 11
+order: 12
 ---
 Add `ViewTransitions` to a layout's `<head>` to animate between pages.
 

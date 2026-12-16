@@ -2,7 +2,7 @@
 title: Integrations
 description: Hooks into the config, the build and the dev server.
 section: Guides
-order: 13
+order: 14
 ---
 An integration is a Scheme file that hooks into the config, the Markdown and HTML of every page, the build and the dev server.
 

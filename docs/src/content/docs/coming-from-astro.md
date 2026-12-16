@@ -9,6 +9,7 @@ Most Astro features have a direct counterpart. Each row names the Astro feature 
 | Astro | chezstro |
 |---|---|
 | `src/pages/about.astro` | `src/pages/about.ss`: forms evaluated top to bottom; the **last value** is the page (SXML) |
+| Markdoc (`.mdoc`) | `.mdoc` pages and entries: tags mapped to components with `(markdoc (tags (callout . Callout)))`, `{% $variables %}`, `if`/`else`, annotations; see [Markdoc](../markdoc/) |
 | MDX (`.mdx`) | `.mdx` pages and collection entries: `{(Card (@ (title "x")))}` (SXML), `{,(expr)}` (evaluated, `frontmatter` in scope), and `:::(Callout (@ (type "tip")))` ... `:::` containers whose Markdown body becomes the children |
 | `about.md` with `layout:` | same: frontmatter `layout: Post` names a component; it receives frontmatter, `headings` and `url` as props |
 | `[slug].astro` + `getStaticPaths` | `[slug].ss` + `(define (get-static-paths) (list (static-path '((slug . "a")) '((k . v))) ...))` |

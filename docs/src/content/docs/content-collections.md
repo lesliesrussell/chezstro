@@ -2,10 +2,10 @@
 title: Content collections
 description: Typed collections of Markdown entries.
 section: Guides
-order: 5
+order: 6
 ---
 A collection is a directory under `src/content/<name>/` holding Markdown
-(`.md`, `.mdx`) files with frontmatter, or `.ss` files that each hold one
+(`.md`, `.mdx`, `.mdoc`) files with frontmatter, or `.ss` files that each hold one
 alist.
 
 ## Schemas
@@ -77,7 +77,7 @@ A collection doesn't have to live in `src/content/`. Give it a loader:
   (title string))
 ```
 
-- **`glob`** loads `.md`, `.mdx`, `.ss` and `.json` files. Patterns use `*`,
+- **`glob`** loads `.md`, `.mdx`, `.mdoc`, `.ss` and `.json` files. Patterns use `*`,
   `**`, `?` and `{a,b}`. An entry's id is its path below the pattern's
   fixed directories (`data/posts/`), without the extension.
 - **`file`** takes one `.json` or `.ss` file.

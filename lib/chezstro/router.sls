@@ -36,6 +36,7 @@
                          [(string-suffix? ".md" base) (values 'markdown (strip-ext base ".md"))]
                          ;; chezstro-kzs
                          [(string-suffix? ".mdx" base) (values 'markdown (strip-ext base ".mdx"))]
+                         [(string-suffix? ".mdoc" base) (values 'markdown (strip-ext base ".mdoc"))]   ; chezstro-2tg.6
                          [(string-suffix? ".html" base) (values 'html (strip-ext base ".html"))]
                          [(string-suffix? ".ss" base)
                           ;; rss.xml.ss is an endpoint; [...rest].ss is not

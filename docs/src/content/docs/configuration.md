@@ -28,6 +28,7 @@ order: 1
 | `i18n` | none | locales, the default locale and fallbacks; see [Internationalization](../i18n/) |
 | `dev-toolbar` | `#t` | the [dev toolbar](../cli/#the-dev-toolbar) in `chezstro dev` |
 | `fonts` | none | self-hosted [fonts](../fonts/) for the `Font` element |
+| `markdoc` | none | `((tags . ((callout . Callout))) (variables . ((v . "1"))))` for [Markdoc](../markdoc/) files |
 | `env` | none | typed [environment variables](../environment-variables/), checked at build and server start |
 
 ## Rendering

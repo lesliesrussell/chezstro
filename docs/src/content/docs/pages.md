@@ -14,7 +14,7 @@ evaluated top to bottom; the **last value** is the page.
 | `src/pages/blog/[slug].ss` | `/blog/hello/`, one page per static path |
 | `src/pages/docs/[...path].ss` | any depth; `""` maps to `/docs/` |
 | `src/pages/rss.xml.ss` | `/rss.xml`, an endpoint |
-| `src/pages/post.md`, `post.mdx` | `/post/`, a [Markdown page](../markdown/) |
+| `src/pages/post.md`, `post.mdx`, `post.mdoc` | `/post/`, a [Markdown page](../markdown/) ([MDX](../mdx/), [Markdoc](../markdoc/)) |
 | `src/pages/old.html` | `/old/`, served as written (plus hoisted styles, islands and live reload) |
 | `src/pages/404.ss`, `500.ss` | `404.html` and `500.html`, the error pages |
 

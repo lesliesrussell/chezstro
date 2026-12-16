@@ -2,7 +2,7 @@
 title: Images
 description: Resized, converted images with Image and Picture.
 section: Guides
-order: 7
+order: 8
 ---
 Put images in `src/assets/` and use `Image` or `Picture`: chezstro resizes them, converts them to modern formats and sets their size.
 

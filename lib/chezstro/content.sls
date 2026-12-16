@@ -27,6 +27,7 @@
           glob file register-loader! fetch-text fetch-json loader-watch-paths loader-walk loader-files   ; chezstro-pfu.6, chezstro-pfu.8
           reference? reference-collection reference-id get-entries
           get-collection get-entry
+          call-with-markdown-mode markdoc-file?  ; chezstro-2tg.6
           entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
           entry-ref render-entry entry-headings
           entry-draft?)  ; chezstro-gl3
@@ -134,8 +135,31 @@
                      (loop (cdr spec) (map (lambda (p) (if (eq? (car p) field) (cons field (string->symbol (cdr p))) p)) data))]
                     [else (loop (cdr spec) data)])))))))
 
+;; chezstro-2tg.6
+  (define (markdoc-file? f) (and (string? f) (string-suffix? ".mdoc" f)))
+  ;; Runs thunk with the markdown flavour of file (.mdx, .mdoc or plain),
+  ;; Markdoc's tags and variables from (markdoc (tags ...) (variables ...)).
+  (define (call-with-markdown-mode file fm thunk)
+    (let ([cfg (let ([c (config-ref 'markdoc '())]) (if (list? c) c '()))])
+      (define (table key)
+        (let ([t (alist-ref cfg key '())])
+          (unless (and (list? t) (for-all (lambda (e) (and (pair? e) (symbol? (car e)))) t))
+            (error 'config (format "(markdoc (~a ...)) takes (name . value) pairs: ~s" key t)))
+          t))
+      (parameterize ([mdx-enabled? (and (string? file) (string-suffix? ".mdx" file))]
+                     [markdoc-enabled? (markdoc-file? file)]
+                     [markdoc-tags (if (markdoc-file? file)
+                                       (map (lambda (e) (if (symbol? (cdr e)) e
+                                                            (error 'config (format "(markdoc (tags (~a . ~s))): a tag maps to a component name" (car e) (cdr e)))))
+                                            (table 'tags))
+                                       '())]
+                     [markdoc-variables (if (markdoc-file? file) (table 'variables) '())]
+                     [markdown-frontmatter fm])
+        (thunk))))
+
   (define (strip-ext rel)
     (cond [(string-suffix? ".md" rel) (substring rel 0 (- (string-length rel) 3))]
+          [(string-suffix? ".mdoc" rel) (substring rel 0 (- (string-length rel) 5))]  ; chezstro-2tg.6
           [(string-suffix? ".mdx" rel) (substring rel 0 (- (string-length rel) 4))]  ; chezstro-kzs
           [(string-suffix? ".ss" rel) (substring rel 0 (- (string-length rel) 3))]
           [else #f]))
@@ -146,7 +170,7 @@
       (and id
            (not (exists (lambda (s) (string-prefix? "_" s)) (path-split-segments rel)))
            (let-values ([(data body)
-                         (if (or (string-suffix? ".md" rel) (string-suffix? ".mdx" rel))
+                         (if (or (string-suffix? ".md" rel) (string-suffix? ".mdx" rel) (markdoc-file? rel))   ; chezstro-2tg.6
                              (split-frontmatter (read-file-string file))
                              (values (call-with-input-file file read) ""))])
              (let* ([data (validate collection file (if (list? data) data '()))]
@@ -315,7 +339,7 @@
                             (if (string-suffix? ".json" rel)
                                 (json-file-entry name dir rel)
                                 (or (load-entry name dir rel)
-                                    (error 'glob (format "collection ~a: can't load ~a (use .md, .mdx, .ss or .json)" name (path-join base rel)))))))
+                                    (error 'glob (format "collection ~a: can't load ~a (use .md, .mdx, .mdoc, .ss or .json)" name (path-join base rel)))))))
                      (sort string<? (loader-walk dir)))))))
 
   (define (json-file-entry name dir rel)
@@ -468,9 +492,8 @@
   ;; Rendered markdown body as a list of SXML nodes (cached).
   (define (render-entry e)
     (or (entry-rendered e)
-        (let ([sx (parameterize ([mdx-enabled? (mdx-entry? e)]  ; chezstro-kzs
-                                 [markdown-frontmatter (entry-data e)])
-                    (markdown->sxml (entry-body e)))])
+        (let ([sx (call-with-markdown-mode (entry-file e) (entry-data e)   ; chezstro-kzs, chezstro-2tg.6
+                    (lambda () (markdown->sxml (entry-body e))))])
           ;; chezstro-czf: .mdx output can depend on the page rendering it
           ;; ({,(current-url)}), so only plain markdown is cached
           (unless (mdx-entry? e) (entry-rendered-set! e sx))
