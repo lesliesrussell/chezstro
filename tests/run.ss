@@ -1340,7 +1340,8 @@
     (write-file-string (path-join fake-bin "curl")
     (string-append "#!/bin/sh\nout=''; url=''\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=\"$2\"; shift;; -A) shift;; --) url=\"$2\"; shift;; esac; shift; done\n"
                    "echo \"$url\" >> " (path-join tmp "curl.log") "\n"
-                   "case \"$url\" in *css2*) cp " (path-join tmp "google.css") " \"$out\";; *) printf 'font:%s' \"$url\" > \"$out\";; esac\n"))
+                   "case \"$url\" in *css2*) cp " (path-join tmp "google.css") " \"$out\";; *) printf 'wOF2:%s' \"$url\" > \"$out\";; esac\n"
+                   "[ -n \"$FAKE_BAD\" ] && echo '<html>login</html>' > \"$out\"\nexit 0\n"))
     (chmod (path-join fake-bin "curl") #o755)))
   (define (with-fake-curl thunk)
     (let ([old (getenv "PATH")])
@@ -1395,6 +1396,43 @@
           (build-site root)
           (contains? (read-file-string (path-join root "dist" "index.html")) "<meta name=\"mine\">"))
         #t)
+  (test "the preload follows the configured subsets, not Google's order"
+        (with-fake-curl
+          (lambda ()
+            (let ([root (font-site "fonts-order" "((name . \"Inter\") (css-variable . \"--font-inter\") (provider . google) (subsets latin cyrillic))" head-page)])
+              (build-site root)
+              (let* ([html (read-file-string (path-join root "dist" "index.html"))]
+                     [links (cdr (string-split-on html "rel=\"preload\""))])
+                (list (length links) (contains? html "U+0400"))))))
+        '(1 #t))
+  (test "ttf preloads say font/ttf"
+        (let ([root (font-site "fonts-ttf" "((name . \"B\") (css-variable . \"--b\") (provider . local) (src \"src/fonts/b.ttf\"))"
+                      "`(html (head (Font (@ (css-variable \"--b\") (preload #t)))) (body))" '("src/fonts/b.ttf" . "x"))])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist" "index.html")) "type=\"font/ttf\""))
+        #t)
+  (test "a page instead of a font isn't cached"
+        (let ([root (font-site "fonts-bad" inter head-page)])
+          (list (with-fake-curl
+                  (lambda ()
+                    (putenv "FAKE_BAD" "1")
+                    (dynamic-wind void
+                      (lambda () (guard (c [#t (and (contains? (condition-message c) "didn't answer with a font") 'refused)]) (build-site root)))
+                      (lambda () (putenv "FAKE_BAD" "")))))
+                (let ([d (path-join root ".chezstro-cache" "fonts")]) (if (file-directory? d) (length (directory-list d)) 0))))
+        '(refused 0))
+  (test "on demand, fonts come from the build, not a download"
+        (with-fake-curl
+          (lambda ()
+            (let* ([root (make-project "fonts-od" `(("chezstro.config.ss" . ,(string-append "((output . server) (fonts . (" inter ")))"))
+                                                    ("src/pages/index.ss" . ,head-page)))]
+                   [log (path-join tmp "curl.log")]
+                   [p (build-result-project (build-site root))]
+                   [assets (length (directory-list (path-join root "dist" "_assets")))])
+              (when (file-exists? log) (delete-file log))
+              (let ([res (render-on-demand p (car (project-on-demand p)) '() (make-request "GET" "/" "/" '() (make-bytevector 0)))])
+                (list assets (contains? (response-body res) "@font-face") (file-exists? log))))))
+        '(1 #t #f))
   (test-error "an unknown css-variable" (build-site (font-site "fonts-unknown" inter "`(Font (@ (css-variable \"--font-x\")))"))
         "no font with css-variable \"--font-x\"")
   (test-error "a missing local file"

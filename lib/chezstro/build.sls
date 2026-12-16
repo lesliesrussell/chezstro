@@ -41,7 +41,7 @@
           (chezstro env)  ; chezstro-pfu.5
           (chezstro server-islands)  ; chezstro-pfu.4
           (only (chezstro sodium) aead-random-nonce?)
-          (only (chezstro fonts) reset-fonts!))   ; chezstro-2tg.5
+          (only (chezstro fonts) reset-fonts! prepare-fonts! font-source-files font-cache-dir))   ; chezstro-2tg.5
 
   (define default-config
     '((site . #f)
@@ -881,6 +881,16 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                 (filter (lambda (rel) (not (string-prefix? "src/" rel)))
                         (guard (c [#t (fail "(adapter . standalone): a content loader's files can't be taken into the server: ~a" (condition->string c))])
                           (loader-files))))
+      ;; chezstro-2tg.5: fonts, so the server never downloads them
+      (let ([cache (font-cache-dir)])
+        (when (file-directory? cache)
+          (for-each (lambda (f) (unless (string-suffix? ".tmp" f)
+                                  (copy-file (path-join cache f) (path-join bundle "project" ".chezstro-cache" "fonts" f))))
+                    (directory-list cache))))
+      (for-each (lambda (rel)
+                  (unless (or (string-prefix? "/" rel) (member ".." (path-split-segments rel)) (string-prefix? "src/" rel))
+                    (when (file-regular? (path-join root rel)) (copy-file (path-join root rel) (path-join bundle "project" rel)))))
+                (font-source-files))
       ;; chezstro-pfu.4: pages were encrypted with this key; the server needs it
       (let ([key (islands-key-file root)])
         (when (and (file-exists? key) (not (islands-env-key root)))   ; an env key is the server's to set
@@ -977,7 +987,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                  ;; chezstro-r4d.9: _assets/ is only ever chezstro's hashed images,
                  ;; which is what lets servers and hosts cache it forever
                  (when (file-exists? (path-join public "_assets"))
-                   (fail "public/_assets/ is reserved for chezstro's processed images; move those files to another folder"))
+                   (fail "public/_assets/ is reserved for chezstro's processed images and fonts; move those files to another folder"))
                  (for-each (lambda (rel)
                              (copy-file (path-join public rel) (path-join out-dir rel))
                              (hashtable-set! written rel "public/"))
@@ -1174,6 +1184,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                ;; chezstro-x8u: build-done hooks (the sitemap is one)
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))
+               ;; chezstro-2tg.5: every configured font, so no server downloads one
+               (prepare-fonts!)
                ;; chezstro-pfu.5: a secret must not end up in a file anyone can download
                (check-secret-leaks! out-dir (env-secret-values (current-env)))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server
