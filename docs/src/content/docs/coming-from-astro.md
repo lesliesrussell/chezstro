@@ -43,4 +43,6 @@ Most Astro features have a direct counterpart. Each row names the Astro feature 
 | TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](../framework-islands/#typescript-and-jsx) |
 | `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](../stylesheets/#scripts) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
+| `@astrojs/rss` | `(rss-feed '((title . ...) (description . ...) (items . ...)))` in an endpoint |
+| `astro-robots-txt`, analytics integrations (`@astrojs/partytown` aside) | `"robots"` and `"analytics"` (Plausible, Google, Umami, Fathom) in `integrations` |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |

@@ -41,8 +41,10 @@ order: 1
 | `node-timeout` | `60` | seconds one Node render or asset build may take before it's stopped; `#f` for no limit |
 | `jsx-import-source` | React's, or Preact's with only Preact in `import-map` | the JSX runtime for [TypeScript and JSX](../framework-islands/#typescript-and-jsx) islands and scripts |
 | `minify` | `#t` | in builds (never in `dev`): stylesheets and scoped styles lose whitespace and comments; compiled islands and bundled scripts are minified by esbuild, and so is plain JavaScript when the project has esbuild installed. `#f` keeps everything as written |
-| `integrations` | none | paths to [integration](../integrations/) files, or `"sitemap"` (already on when `site` is set) |
+| `integrations` | none | paths to [integration](../integrations/) files, or the built-ins `"sitemap"` (already on when `site` is set), `"robots"` and `"analytics"` |
 | `sitemap` | `#t` | `#f` skips `sitemap.xml` even with `site` set |
+| `robots` | none | the `"robots"` integration's policies ([integrations](../integrations/#robots)) |
+| `analytics` | none | the `"analytics"` integration's provider ([integrations](../integrations/#analytics)) |
 | `prefetch` | `#f` | `#t`, or `((prefetch-all . #t) (default-strategy . "viewport"))`: [prefetch](../prefetch/) pages before links are clicked |
 | `csp` | `#f` | `#t`, or options: a [Content Security Policy](../content-security-policy/) meta on built pages, with hashes of their inline scripts and styles |
 

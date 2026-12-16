@@ -21,7 +21,8 @@
           known-hooks integration-procs builtin-integration
           active-integrations set-active-integrations!
           sitemap-integration
-          dev-toolbar-apps)   ; chezstro-ui2.9
+          dev-toolbar-apps   ; chezstro-ui2.9
+          robots-integration analytics-integration)   ; chezstro-ui2.10
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro context) (chezstro i18n))
 
   (define-record-type (integration-rec make-integration integration?)
@@ -141,5 +142,115 @@
 
   (define (builtin-integration name)
     (cond [(string=? name "sitemap") sitemap-integration]
+          [(string=? name "robots") robots-integration]   ; chezstro-ui2.10
+          [(string=? name "analytics") analytics-integration]
           [else #f]))
+
+;; chezstro-ui2.10
+  ;; robots.txt, unless public/ has one:
+  ;;   (robots . ((policies . (((user-agent . "*") (allow . ("/")) (disallow . ("/admin/")))))
+  ;;              (sitemap . #t)))
+  ;; With no policies, every crawler may read everything. The sitemap line
+  ;; needs `site`, and the sitemap on.
+  (define robots-integration
+    (integration "robots"
+      'build-done
+      (lambda (out-dir pages)
+        (let ([dest (path-join out-dir "robots.txt")])
+          (unless (file-exists? dest)
+            (let* ([cfg (let ([c (config-ref 'robots '())]) (if (list? c) c (error 'robots "(robots . (...)) takes an alist" c)))]
+                   [policies (alist-ref cfg 'policies '(((user-agent . "*") (allow . ("/")))))]
+                   [strings (lambda (v k) (cond [(string? v) (list v)]
+                                                [(and (list? v) (for-all string? v)) v]
+                                                [else (error 'robots (format "~a takes a path or a list of paths" k) v)]))]
+                   [line (lambda (k v) (when (string-index v #\newline) (error 'robots "no newlines in a value" v)) (string-append k ": " v "\n"))]
+                   [site (config-ref 'site #f)]
+                   [sitemap? (and (alist-ref cfg 'sitemap #t) site (config-ref 'sitemap #t))])
+              (unless (and (list? policies) (pair? policies) (for-all list? policies))
+                (error 'robots "policies is a list of alists, each with a user-agent" policies))
+              (write-file-string dest
+                (string-append
+                  (apply string-append
+                    (map (lambda (p)
+                           (for-each (lambda (e) (unless (memq (car e) '(user-agent allow disallow crawl-delay))
+                                                   (error 'robots (format "unknown key ~a (known: user-agent allow disallow crawl-delay)" (car e)))))
+                                     p)
+                           (string-append
+                             (apply string-append (map (lambda (a) (line "User-agent" a)) (strings (alist-ref p 'user-agent "*") 'user-agent)))
+                             (apply string-append (map (lambda (a) (line "Allow" a)) (strings (alist-ref p 'allow '()) 'allow)))
+                             (apply string-append (map (lambda (a) (line "Disallow" a)) (strings (alist-ref p 'disallow '()) 'disallow)))
+                             (let ([d (alist-ref p 'crawl-delay #f)])
+                               (cond [(not d) ""]
+                                     [(and (number? d) (>= d 0)) (line "Crawl-delay" (number->string d))]
+                                     [else (error 'robots "crawl-delay is a number of seconds" d)]))
+                             "\n"))
+                         policies))
+                  (if sitemap?
+                      (line "Sitemap" (string-append (strip-slash site) (strip-slash (config-ref 'base "/")) "/sitemap.xml"))
+                      "")))))))))
+
+  ;; Analytics, in built pages only (not `chezstro dev`), with no inline
+  ;; script, so a Content Security Policy needs only the provider's site:
+  ;;   (analytics . ((plausible . "example.com")))
+  ;;   (analytics . ((google . "G-XXXXXXX")))
+  ;;   (analytics . ((umami . ((website-id . "...") (src . "https://cloud.umami.is/script.js")))))
+  ;;   (analytics . ((fathom . "ABCDEFG")))
+  (define (analytics-config)
+    (let ([c (config-ref 'analytics '())])
+      (unless (and (list? c) (for-all pair? c)) (error 'analytics "(analytics . ((provider . id))) takes an alist" c))
+      (for-each (lambda (e) (unless (memq (car e) '(plausible google umami fathom))
+                              (error 'analytics (format "unknown provider ~a (known: plausible google umami fathom)" (car e)))))
+                c)
+      c))
+  (define (safe-id who v)
+    (unless (and (string? v) (> (string-length v) 0)
+                 (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))) (string->list v)))
+      (error 'analytics (format "~a: expected an id or domain of letters, digits, - _ and ." who) v))
+    v)
+  (define (analytics-tags)
+    (apply string-append
+      (map (lambda (e)
+             (case (car e)
+               [(plausible) (format "<script defer data-domain=\"~a\" src=\"https://plausible.io/js/script.js\"></script>" (safe-id 'plausible (cdr e)))]
+               [(fathom) (format "<script defer data-site=\"~a\" src=\"https://cdn.usefathom.com/script.js\"></script>" (safe-id 'fathom (cdr e)))]
+               [(google)
+                (let ([id (safe-id 'google (cdr e))])
+                  (format "<script async src=\"https://www.googletagmanager.com/gtag/js?id=~a\"></script><script src=\"~a\"></script>"
+                          id (string-append (strip-slash (config-ref 'base "/")) "/_chezstro/gtag.js")))]
+               [(umami)
+                (let* ([o (cdr e)]
+                       [id (safe-id 'umami (alist-ref o 'website-id #f))]
+                       [src (alist-ref o 'src "https://cloud.umami.is/script.js")])
+                  (unless (and (string? src) (string-prefix? "https://" src)
+                               (not (exists (lambda (c) (memv c '(#\" #\< #\> #\space))) (string->list src))))
+                    (error 'analytics "umami: src is an https URL" src))
+                  (format "<script defer data-website-id=\"~a\" src=\"~a\"></script>" id src))]))
+           (analytics-config))))
+  (define analytics-integration
+    (integration "analytics"
+      'transform-html
+      (lambda (html url)
+        (if (current-dev?)
+            html
+            (let ([tags (analytics-tags)])
+              (if (string=? tags "")
+                  html
+                  (let ([i (ci-index html "</head>")])
+                    (if i
+                        (string-append (substring html 0 i) tags (substring html i (string-length html)))
+                        html))))))
+      ;; Google's setup, as a file of its own
+      'build-done
+      (lambda (out-dir pages)
+        (let ([g (assq 'google (analytics-config))])
+          (when g
+            (write-file-string (path-join out-dir "_chezstro" "gtag.js")
+              (format "window.dataLayer = window.dataLayer || [];\nfunction gtag() { dataLayer.push(arguments); }\ngtag('js', new Date());\ngtag('config', '~a');\n"
+                      (safe-id 'google (cdr g)))))))))
+  (define (ci-index s sub)
+    (let ([n (string-length s)] [m (string-length sub)])
+      (let loop ([i 0])
+        (cond [(> (+ i m) n) #f]
+              [(string-ci=? (substring s i (+ i m)) sub) i]
+              [else (loop (+ i 1))]))))
   )

@@ -11,6 +11,7 @@
     entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
     entry-ref render-entry entry-headings entry-draft?
     glob file fetch-text fetch-json reference? reference-collection reference-id get-entries  ; chezstro-pfu.6
+    rss-feed  ; chezstro-ui2.10
     ;; page context
     param prop current-url current-file static-path config-ref dev-mode? paginate
     href site-url
@@ -145,6 +146,57 @@
       [(path)
        (let ([site (config-ref 'site #f)])
          (if site (string-append (string-trim-trailing-slash site) (href path)) (href path)))]))
+
+;; chezstro-ui2.10
+  ;; An RSS 2.0 feed, as @astrojs/rss makes, for an endpoint (rss.xml.ss):
+  ;;   (rss-feed `((title . "Blog") (description . "Notes")
+  ;;               (items . ,(map (lambda (p) `((title . ,(entry-ref p 'title)) (link . ,(string-append "/blog/" (entry-slug p) "/"))
+  ;;                                             (pub-date . ,(entry-ref p 'date)))) posts))))
+  ;; Item keys: title, link, pub-date ("YYYY-MM-DD"), description, content
+  ;; (HTML string or SXML), categories, author. Links are made absolute with `site`.
+  (define (rss-feed opts)
+    (define (bad fmt . args) (error 'rss-feed (apply format fmt args)))
+    (unless (and (list? opts) (for-all pair? opts)) (bad "takes an alist: ((title . ...) (description . ...) (items . ...))"))
+    (for-each (lambda (o) (unless (memq (car o) '(title description link language items custom-data))
+                            (bad "unknown key ~a (known: title description link language items custom-data)" (car o))))
+              opts)
+    (unless (config-ref 'site #f) (bad "set (site . \"https://your.domain\") in the config: a feed's links are absolute"))
+    (let* ([get (lambda (k d) (let ([p (assq k opts)]) (if p (cdr p) d)))]
+           [title (get 'title #f)] [description (get 'description #f)]
+           [abs (lambda (u) (if (or (string-prefix? "http://" u) (string-prefix? "https://" u)) u (site-url u)))]
+           [items (get 'items '())]
+           [content? (exists (lambda (i) (and (list? i) (assq 'content i))) items)])
+      (unless (string? title) (bad "needs a title"))
+      (unless (string? description) (bad "needs a description"))
+      (unless (list? items) (bad "items is a list of alists"))
+      `(rss (@ (version "2.0") ,@(if content? '((xmlns:content "http://purl.org/rss/1.0/modules/content/")) '()))
+         (channel
+           (title ,title)
+           (link ,(abs (get 'link "/")))
+           (description ,description)
+           ,@(let ([l (get 'language #f)]) (if l `((language ,l)) '()))
+           ,@(get 'custom-data '())
+           ,@(map (lambda (i)
+                    (unless (and (list? i) (for-all pair? i)) (bad "an item is an alist: ~s" i))
+                    (for-each (lambda (o) (unless (memq (car o) '(title link pub-date description content categories author))
+                                            (bad "unknown item key ~a (known: title link pub-date description content categories author)" (car o))))
+                              i)
+                    (let ([g (lambda (k) (let ([p (assq k i)]) (and p (cdr p))))])
+                      (unless (or (g 'title) (g 'description)) (bad "an item needs a title or a description: ~s" i))
+                      (unless (string? (g 'link)) (bad "an item needs a link: ~s" i))
+                      `(item
+                         ,@(if (g 'title) `((title ,(g 'title))) '())
+                         (link ,(abs (g 'link)))
+                         (guid (@ (isPermaLink "true")) ,(abs (g 'link)))
+                         ,@(if (g 'description) `((description ,(g 'description))) '())
+                         ,@(if (g 'pub-date) `((pubDate ,(format-date (g 'pub-date) 'rfc822))) '())
+                         ,@(map (lambda (c) `(category ,c)) (or (g 'categories) '()))
+                         ,@(if (g 'author) `((author ,(g 'author))) '())
+                         ,@(let ([c (g 'content)])
+                             (cond [(not c) '()]
+                                   [(string? c) `((content:encoded ,c))]
+                                   [else `((content:encoded ,(sxml->html (expand-sxml c))))])))))
+                  items)))))
 
   (define (string-trim-trailing-slash s)
     (if (string-suffix? "/" s) (substring s 0 (- (string-length s) 1)) s))

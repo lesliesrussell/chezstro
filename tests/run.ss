@@ -2510,6 +2510,44 @@
         "props must be plain data"))
 
 ;; chezstro-pfu.6
+;; chezstro-ui2.10
+(group "ready-made integrations"
+  (define (site name config files)
+    (let ([root (make-project name (cons (cons "chezstro.config.ss" config)
+                                         (cons '("src/pages/index.ss" . "`(html (head (title \"x\")) (body))") files)))])
+      (build-site root)
+      root))
+  (define (out root f) (let ([p (path-join root "dist" f)]) (and (file-exists? p) (read-file-string p))))
+  (test "robots: every crawler by default, the sitemap when there's a site"
+        (list (out (site "rb1" "((site . \"https://ex.com\") (integrations . (\"robots\")))" '()) "robots.txt")
+              (out (site "rb2" "((integrations . (\"robots\")))" '()) "robots.txt"))
+        '("User-agent: *\nAllow: /\n\nSitemap: https://ex.com/sitemap.xml\n" "User-agent: *\nAllow: /\n\n"))
+  (test "robots: policies; public/robots.txt wins"
+        (list (out (site "rb3" "((integrations . (\"robots\")) (robots . ((policies . (((user-agent . (\"A\" \"B\")) (disallow . \"/x/\") (crawl-delay . 5))))))))" '()) "robots.txt")
+              (out (site "rb4" "((integrations . (\"robots\")))" '(("public/robots.txt" . "mine"))) "robots.txt"))
+        '("User-agent: A\nUser-agent: B\nDisallow: /x/\nCrawl-delay: 5\n\n" "mine"))
+  (test-error "robots: unknown keys" (site "rb5" "((integrations . (\"robots\")) (robots . ((policies . (((agent . \"A\")))))))" '()) "unknown key agent")
+  (test "analytics: scripts in the head of built pages, Google's setup in a file"
+        (let ([root (site "an1" "((integrations . (\"analytics\")) (analytics . ((plausible . \"ex.com\") (google . \"G-1\"))))" '())])
+          (list (contains? (out root "index.html") "<script defer data-domain=\"ex.com\" src=\"https://plausible.io/js/script.js\"></script><script async src=\"https://www.googletagmanager.com/gtag/js?id=G-1\"></script><script src=\"/_chezstro/gtag.js\"></script></head>")
+                (contains? (out root "_chezstro/gtag.js") "gtag('config', 'G-1');")))
+        '(#t #t))
+  (test "analytics: not in chezstro dev"
+        (let ([root (make-project "an2" '(("chezstro.config.ss" . "((integrations . (\"analytics\")) (analytics . ((fathom . \"ABC\"))))")
+                                          ("src/pages/index.ss" . "`(html (head (title \"x\")) (body))")))])
+          (build-site root #t)
+          (contains? (out root "index.html") "usefathom"))
+        #f)
+  (test-error "analytics: ids are checked" (site "an3" "((integrations . (\"analytics\")) (analytics . ((plausible . \"a\\\"b\"))))" '()) "expected an id or domain")
+  (test "rss-feed: absolute links, dates, categories, escaped content"
+        (out (site "rss1" "((site . \"https://ex.com\"))"
+                   '(("src/pages/rss.xml.ss" . "(rss-feed `((title . \"F\") (description . \"D\") (items . (((title . \"A&B\") (link . \"/a/\") (pub-date . \"2026-03-07\") (categories . (\"x\")) (content . \"<p>c</p>\"))))))")))
+             "rss.xml")
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\"><channel><title>F</title><link>https://ex.com/</link><description>D</description><item><title>A&amp;B</title><link>https://ex.com/a/</link><guid isPermaLink=\"true\">https://ex.com/a/</guid><pubDate>Sat, 07 Mar 2026 00:00:00 GMT</pubDate><category>x</category><content:encoded>&lt;p&gt;c&lt;/p&gt;</content:encoded></item></channel></rss>")
+  (test-error "rss-feed needs a site"
+              (site "rss2" "()" '(("src/pages/rss.xml.ss" . "(rss-feed '((title . \"F\") (description . \"D\")))")))
+              "set (site . \"https://your.domain\")"))
+
 (group "content loaders"
   (define (loader-site name config files page)
     (make-project name (append `(("chezstro.config.ss" . "()")

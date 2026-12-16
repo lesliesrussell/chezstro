@@ -117,6 +117,7 @@ understood, and it checks that the change took before writing.
 | Name | Adds |
 |---|---|
 | `sitemap` | `"sitemap"` to `integrations` (it needs `site` to be set) |
+| `robots`, `analytics` | `"robots"` or `"analytics"` to `integrations` (see [Ready-made integrations](#ready-made-integrations)) |
 | `react`, `preact`, `vue`, `svelte`, `solid` | the framework's packages to `import-map`, served from esm.sh, for [framework islands](#framework-islands) |
 | `tailwind` | `src/styles/global.css` with `@import "tailwindcss";` (or that line first in an existing one); no config change. See [Stylesheets and Tailwind](#stylesheets-scripts-and-tailwind) |
 | `src/integrations/x.ss` | a local integration file to `integrations` |
@@ -179,6 +180,8 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
 | `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](#stylesheets-scripts-and-tailwind) |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
+| `@astrojs/rss` | `(rss-feed '((title . ...) (description . ...) (items . ...)))` in an endpoint |
+| `astro-robots-txt`, analytics integrations (`@astrojs/partytown` aside) | `"robots"` and `"analytics"` (Plausible, Google, Umami, Fathom) in `integrations` |
 | `<Image />`, `<Picture />` (`astro:assets`) | `(Image (@ (src "hero.jpg") (alt "...") (width 800) (widths (400 800))))`, `(Picture ...)`, plus `image-url` and `image-size` |
 
 ### Pages
@@ -606,6 +609,65 @@ sitemap is the built-in `"sitemap"` integration. It's added automatically
 unless you list it yourself or set `(sitemap . #f)`. An error inside a hook is
 reported with the integration's name. Keep integration files under `src/` so
 `chezstro dev` reloads them. `dev-request` gets no request body.
+
+### Ready-made integrations
+
+Besides `"sitemap"`, list these by name in `integrations`
+(`chezstro add robots analytics` does it for you).
+
+#### robots
+
+`"robots"` writes `robots.txt`, unless `public/` has one. With no settings
+every crawler may read everything, and with `site` set (and the sitemap on)
+it points at `sitemap.xml`:
+
+```scheme
+(robots . ((policies . (((user-agent . "*") (allow . "/") (disallow . ("/admin/" "/drafts/")))
+                        ((user-agent . "GPTBot") (disallow . "/") (crawl-delay . 10))))
+           (sitemap . #t)))
+```
+
+Each policy takes `user-agent`, `allow` and `disallow` (a path or a list),
+and `crawl-delay` in seconds. Crawlers read `robots.txt` at the root of a
+domain only: with a `base`, publish the file there yourself.
+
+#### analytics
+
+`"analytics"` adds a provider's script to the `<head>` of every built page
+(not in `chezstro dev`):
+
+```scheme
+(analytics . ((plausible . "example.com")))
+(analytics . ((google . "G-XXXXXXX")))
+(analytics . ((umami . ((website-id . "94db1cb1-...") (src . "https://cloud.umami.is/script.js")))))
+(analytics . ((fathom . "ABCDEFG")))
+```
+
+No script is inline (Google's setup is `/_chezstro/gtag.js`), so under a
+[Content Security Policy](#content-security-policy) add the provider's
+site to `script-resources`, and its collector to a `connect-src` directive.
+
+#### RSS
+
+`rss-feed`, for an endpoint, makes an RSS 2.0 feed as `@astrojs/rss` does.
+It needs `site`; links are made absolute with it.
+
+```scheme title="src/pages/rss.xml.ss"
+(rss-feed
+  `((title . "My blog")
+    (description . "Notes and news")
+    (items . ,(map (lambda (p)
+                     `((title . ,(entry-ref p 'title))
+                       (link . ,(string-append "/blog/" (entry-slug p) "/"))
+                       (pub-date . ,(entry-ref p 'date))
+                       (description . ,(entry-ref p 'description))))
+                   (get-collection "blog")))))
+```
+
+The feed takes `title`, `description`, `link` (`/` by default), `language`,
+`items` and `custom-data` (SXML for the channel). An item takes `title` or
+`description`, `link`, and optionally `pub-date` (`"YYYY-MM-DD"`), `content`
+(an HTML string or SXML, as `content:encoded`), `categories` and `author`.
 
 ### Dev toolbar apps
 
