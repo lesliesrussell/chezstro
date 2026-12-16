@@ -1731,6 +1731,18 @@
               (let-values ([(d2 k2 a2) (add-integration root "tailwind")])
                 (list k1 text a2)))))
         '(file-edit "@charset \"utf-8\";\n@import \"tailwindcss\";\nb{}\n" ()))
+  ;; chezstro-ui2.4
+  (test "an islands-only change: edits to islands that were and are there"
+        (let ([d "/p/src/islands"]
+              [base '(("/p/src/islands/A.tsx" . 1) ("/p/src/islands/lib/f.ts" . 1) ("/p/src/pages/index.ss" . 1))])
+          (list (islands-only-change? base '(("/p/src/islands/A.tsx" . 2) ("/p/src/islands/lib/f.ts" . 1) ("/p/src/pages/index.ss" . 1)) d)
+                (islands-only-change? base '(("/p/src/islands/A.tsx" . 1) ("/p/src/islands/lib/f.ts" . 2) ("/p/src/pages/index.ss" . 1)) d)
+                (islands-only-change? base '(("/p/src/islands/A.tsx" . 2) ("/p/src/islands/lib/f.ts" . 1) ("/p/src/pages/index.ss" . 2)) d)
+                (islands-only-change? base (cons '("/p/src/islands/B.tsx" . 1) base) d)
+                (islands-only-change? (cons '("/p/src/islands/P.js" . 1) base)
+                                      '(("/p/src/islands/P.js" . 1) ("/p/src/islands/A.tsx" . 1) ("/p/src/islands/lib/f.ts" . 2) ("/p/src/pages/index.ss" . 1)) d)
+                (islands-only-change? base base d)))
+        '(#t #t #f #f #f #f))
   (test "a Sass change is a CSS-only change"
         (css-only-change? '(("src/styles/a.scss" . 1)) '(("src/styles/a.scss" . 2)) "/p/src/islands")
         #t)

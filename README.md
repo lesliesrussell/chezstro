@@ -41,6 +41,10 @@ terminal's foreground job, so `chezstro dev &` followed by `fg` works too;
 `--no-hotkeys` turns them off. `dev --open` opens the browser when the
 server starts.
 
+A save that changes only CSS swaps the page's styles, and one that changes
+only islands remounts them from their new code; either way the page isn't
+reloaded. Anything else reloads it.
+
 `check` builds into a scratch directory, which it then deletes, and leaves
 `dist/` alone. Schema and page errors fail it, just as they fail a build. It
 then reports:
