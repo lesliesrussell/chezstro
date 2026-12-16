@@ -60,8 +60,11 @@ server-sent events.
 
 - **Context.** The producer runs after the page and the middleware have
   returned, but with the same request, locals, config and session (to read)
-  around it. SXML is expanded like a page, components included; their
-  scoped styles come inline, since the `<head>` may be gone already.
+  around it. SXML is expanded like a page, with the project's components
+  (from `src/components/` and layouts; not ones the page file defines
+  itself); their scoped styles come inline, since the `<head>` may be gone
+  already. A `send` called from another thread runs without this context:
+  send strings from there.
 - **What's sealed.** The headers went out before the producer runs, so set
   the status, headers and cookies before returning the response:
   `set-header!`, `set-cookie!` and changing the session are errors inside it.
@@ -73,7 +76,8 @@ server-sent events.
   writing. Other threads may call it while the stream is open, one chunk at
   a time: a list of subscribers' `send`s works for server-sent events.
 - **Limits.** At most 32 streams are open at once; more get a `503` with
-  `Retry-After`, so long streams can't take every connection. A producer
+  `Retry-After`, so long streams can't take every connection. The limit
+  counts every open stream, short ones too. A producer
   that waits for events only notices a client that left when it next sends:
   send a comment line (`": ping\n\n"`) every 15 s or so.
 - Middleware sees the response but not its contents (`response-body` is a
