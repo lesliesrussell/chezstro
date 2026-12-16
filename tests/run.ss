@@ -1557,7 +1557,7 @@
                                                      ("chezstro.config.ss" . "((node-timeout . 0.5))")
                                                      ("src/pages/index.ss" . "`(p (island (@ (component \"Slow\") (framework \"react\"))))")))]
                     [slow (path-join tmp "slow-node")])
-                (write-file-string slow "#!/bin/sh\nwhile IFS= read -r line; do sleep 30; done\n")
+                (write-file-string slow "#!/bin/sh\nwhile IFS= read -r line; do sh -c 'sleep 30; true'; done\n")   ; a grandchild
                 (chmod slow #o755)
                 (dynamic-wind (lambda () (putenv "CHEZSTRO_NODE" slow))
                               (lambda () (build-site root))
