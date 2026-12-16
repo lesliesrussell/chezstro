@@ -155,7 +155,7 @@
                       files)]
            [extra (append
                     (if (member ".gitignore" files) '()
-                        (list (list ".gitignore" 'write "dist/\n.chezstro-cache/\n.env\n")))   ; chezstro-pfu.5: .env
+                        (list (list ".gitignore" 'write "dist/\n.chezstro-cache/\n.env\nnode_modules/\n")))   ; chezstro-pfu.5: .env, chezstro-2tg.1: node_modules
                     (if (member "README.md" files) '()
                         (list (list "README.md" 'write (readme-text title (alist-ref options 'template "basics")))))
                     (if (or (alist-ref options 'no-ai #f) (member "AGENTS.md" files)) '()

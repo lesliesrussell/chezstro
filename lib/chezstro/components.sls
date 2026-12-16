@@ -269,8 +269,9 @@
                                                    (sxml-attrs node))))
          ,@(cond
              [server-html `((*raw* ,server-html))]   ; chezstro-2tg.1
-             [(string=? client "only") '()]
+             ;; chezstro-2tg.1: children are what shows until the component mounts
              [(pair? (sxml-children node)) (expand-children (sxml-children node))]
+             [(string=? client "only") '()]
              [ssr (list (call-component name ssr `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) island-props)))))]
              [else '()])))))))
 

@@ -1478,10 +1478,12 @@
     (begin
       (write-file-string fake-node
         (string-append "#!/bin/sh\necho started >&2\nwhile IFS= read -r line; do\n"
-                       "  case \"$line\" in *Boom*) printf '{\"error\":\"Error: kaboom\"}\\n';; *)\n"
+                       "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
+                       "  case \"$line\" in *Boom*) printf '\\001chz {\"id\":%s,\"error\":\"Error: kaboom\"}\\n' \"$id\";; *)\n"
                        "  fw=$(printf '%s' \"$line\" | sed 's/.*\"framework\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "  props=$(printf '%s' \"$line\" | sed 's/.*\"props\":\\(.*\\)}$/\\1/' | sed 's/\"/\\\\\"/g')\n"
-                       "  printf '{\"html\":\"<b>%s:%s</b>\"}\\n' \"$fw\" \"$props\";; esac\ndone\n"))
+                       "  echo 'stray output'\n"
+                       "  printf '\\001chz {\"id\":%s,\"html\":\"<b>%s:%s</b>\"}\\n' \"$id\" \"$fw\" \"$props\";; esac\ndone\n"))
       (chmod fake-node #o755)
       (putenv "CHEZSTRO_NODE" fake-node)
       #t))
@@ -1499,6 +1501,9 @@
         (let ([html (site "ssr-static" "`(html (head (title \"t\")) (body (island (@ (component \"C\") (framework \"react\")))))")])
           (list (contains? html "<b>react:{}</b>") (contains? html "chez-island") (contains? html "islands.js")))
         '(#t #f #f))
+  (test "client only shows its children until it mounts"
+        (contains? (site "ssr-only-kids" "`(p (island (@ (component \"C\") (framework \"react\") (client \"only\")) (i \"loading\")))") "<i>loading</i></chez-island>")
+        #t)
   (test "client only: no server render"
         (let ([html (site "ssr-only" "`(p (island (@ (component \"C\") (framework \"react\") (client \"only\"))))")])
           (list (contains? html "<b>") (contains? html "ssr=")))

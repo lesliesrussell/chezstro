@@ -6,7 +6,8 @@
 ;; into the page, and the browser hydrates it.
 (library (chezstro island-ssr)
   (export render-framework-island reset-island-ssr! ssr-frameworks island-ssr-script)
-  (import (chezscheme) (chezstro util) (chezstro json) (chezstro context))
+  (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
+          (only (chezstro request) current-request))
 
   (define ssr-frameworks '("react" "preact" "vue"))
 
@@ -17,8 +18,10 @@ import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { statSync } from 'node:fs';
 
-// stdout is the protocol: what components log goes to stderr
-for (const k of ['log', 'info', 'debug', 'warn']) console[k] = (...a) => console.error(...a);
+// stdout is the protocol: anything else written there (console.log, dir,
+// table, process.stdout.write from a component or a library) goes to stderr
+const answer = process.stdout.write.bind(process.stdout);
+process.stdout.write = (...a) => process.stderr.write(...a);
 
 const load = async (name) => {
   try { return await import(name); }
@@ -66,8 +69,11 @@ function explain(e) {
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of rl) {
   let out;
+  let id = null;
   try {
-    const { file, framework, props } = JSON.parse(line);
+    const req = JSON.parse(line);
+    id = req.id;
+    const { file, framework, props } = req;
     const render = servers[framework];
     if (!render) throw new Error(`no server renderer for ${framework}`);
     // a changed file is imported afresh
@@ -77,15 +83,37 @@ for await (const line of rl) {
   } catch (e) {
     out = { error: explain(e) };
   }
-  process.stdout.write(JSON.stringify(out) + '\\n');
+  // tagged with the request's id: chezstro skips anything else
+  answer('\\u0001chz ' + JSON.stringify({ id, ...out }) + '\\n');
 }
+// stdin closed: chezstro is done, even if a component left a timer running
+process.exit(0);
 ")
 
   (define lock (make-mutex))
   ;; #(root to-port from-port log-file) or #f
   (define state #f)
-  ;; framework, file, mtime, props -> html, for this renderer's life
+  ;; framework, file, mtime, props -> html, for this renderer's life (a
+  ;; build); pages rendered per request aren't cached
   (define cache (make-hashtable string-hash string=?))
+  (define next-id 0)
+  (define tag (string #\x1 #\c #\h #\z #\space))
+
+  ;; the answer to request id: lines that aren't one (a stray write) or
+  ;; answer an earlier request are skipped. -> alist, #f, or eof
+  (define (read-answer from id)
+    (let loop ()
+      (let ([line (get-line from)])
+        (cond
+          [(eof-object? line) line]
+          [(not (string-prefix? tag line)) (loop)]
+          [else
+           (let* ([r (guard (c [#t #f]) (string->json (substring line (string-length tag) (string-length line))))]
+                  [rid (and (list? r) (assq 'id r))])
+             (cond [(not rid) #f]
+                   [(eqv? (cdr rid) id) r]
+                   [(and (number? (cdr rid)) (< (cdr rid) id)) (loop)]
+                   [else #f]))]))))
 
   (define (shell-quote s) (string-append "'" (string-replace-all s "'" "'\\''") "'"))
   (define (node-command) (let ([n (getenv "CHEZSTRO_NODE")]) (if (and n (not (string=? n ""))) n "node")))
@@ -149,20 +177,23 @@ for await (const line of rl) {
         (or (hashtable-ref cache key #f)
             (let ([root (current-root)])
               (unless (and state (equal? (vector-ref state 0) (absolute root))) (stop!) (start! root))
-              (let* ([to (vector-ref state 1)] [from (vector-ref state 2)] [log (vector-ref state 3)]
-                     [line (guard (c [(i/o-error? c) (eof-object)])
-                             (put-string to (string-append "{\"file\":" (json->string file) ",\"framework\":" (json->string framework)
-                                                           ",\"props\":" props-json "}\n"))
-                             (flush-output-port to)
-                             (get-line from))])
-                (when (eof-object? line) (node-died log))
-                (let* ([r (guard (c [#t #f]) (string->json line))]
-                       [html (and (list? r) (assq 'html r))]
-                       [err (and (list? r) (assq 'error r))])
+              (set! next-id (+ next-id 1))
+              (let* ([id next-id]
+                     [to (vector-ref state 1)] [from (vector-ref state 2)] [log (vector-ref state 3)]
+                     [r (guard (c [(i/o-error? c) (eof-object)])
+                          (put-string to (string-append "{\"id\":" (number->string id) ",\"file\":" (json->string file)
+                                                        ",\"framework\":" (json->string framework) ",\"props\":" props-json "}\n"))
+                          (flush-output-port to)
+                          (read-answer from id))])
+                (when (eof-object? r) (node-died log))
+                ;; an answer that makes no sense: this renderer can't be trusted
+                (unless r (stop!) (fail "island ~a: the renderer's answer was garbled; it's restarted for the next render" name))
+                (let* ([html (assq 'html r)]
+                       [err (assq 'error r)])
                   (cond
                     [(and html (string? (cdr html)))
-                     (hashtable-set! cache key (cdr html))
+                     (unless (current-request) (hashtable-set! cache key (cdr html)))
                      (cdr html)]
                     [err (fail "island ~a (~a) failed to render on the server:\n  ~a" name framework
                                (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
-                    [else (fail "island ~a: the renderer answered ~s" name line)])))))))))
+                    [else (stop!) (fail "island ~a: the renderer's answer had no HTML; it's restarted for the next render" name)])))))))))

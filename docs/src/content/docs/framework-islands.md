@@ -53,7 +53,13 @@ your framework's tooling into an ES module in `src/islands/`.
 - Svelte and Solid compile components differently for the server, so for
   now they need `(client "only")`.
 - `(client "only")` islands don't need Node at all; their children show
-  until the component mounts.
+  until the component mounts. A server-rendered island doesn't use its
+  children: its HTML is the component's.
+- Renders run one at a time, so a component that waits on something slow
+  (a fetch at render time) holds up the others; one that never finishes
+  holds up the build.
+- Pages rendered per request render their islands every time; prerendered
+  ones reuse a render with the same props within a build.
 - A standalone server (`(adapter . standalone)`) rendering on-demand pages
   with framework islands needs Node and the packages where it runs:
   prerendered pages already hold their HTML.
