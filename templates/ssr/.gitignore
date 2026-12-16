@@ -1,3 +1,5 @@
 # chezstro-r4d.1
 dist/
 .chezstro-cache/
+# chezstro-pfu.3: (session . ((driver . fs))) stores sessions here
+.sessions/

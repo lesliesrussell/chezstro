@@ -32,7 +32,8 @@
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro deploy)  ; chezstro-r4d.5
           (chezstro i18n) (chezstro integrations)
-          (chezstro request) (chezstro json))  ; chezstro-apz: json
+          (chezstro request) (chezstro json)  ; chezstro-apz: json
+          (chezstro session))  ; chezstro-pfu.3
 
   (define default-config
     '((site . #f)
@@ -135,6 +136,7 @@
                                       (set! snap (cons (response-state-status state) (response-state-headers state)))
                                       (response-state-status-set! state #f)))])
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
+                            [current-session (make-session-slot)]   ; chezstro-pfu.3
                             [current-page (make-page-info (path-join (src-path "pages") (route-file route)) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
                                           (lambda () (snap!) (render-route p route params req))
@@ -157,13 +159,14 @@
                                                                                      (request-headers* req) (request-body-bytes req)))))))))])
                  (let* ([final (response-state-headers state)]
                         [status (response-state-status state)])
+                   (session-finish   ; chezstro-pfu.3
                    (if (not snap)
                        (apply-state res status final #t)
                        ;; set-header! keeps untouched pairs, so eq? tells before from after
                        (let* ([before (filter (lambda (h) (memq h (cdr snap))) final)]
                               [after (filter (lambda (h) (not (memq h (cdr snap)))) final)]
                               [res (apply-state res (and (car snap) (= (response-status res) 200) (car snap)) before #f)])
-                         (apply-state res status after #t)))))))))]))
+                         (apply-state res status after #t))))))))))]))
 
   ;; res with headers set (and status, unless #f). Set-Cookie always adds;
   ;; another header replaces res's (over? #t) or fills a gap (#f).

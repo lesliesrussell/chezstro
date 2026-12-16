@@ -1087,6 +1087,57 @@
                                                (read-file-string (path-join root "dist/index.html")))
         "d"))
 
+;; chezstro-pfu.3
+(group "sessions"
+  (define (site name config)
+    (make-project name
+      `(("chezstro.config.ss" . ,(string-append "((output . server) " config ")"))
+        ("src/pages/count.ss" . "(session-set! 'n (+ 1 (session-get 'n 0))) (number->string (session-get 'n))")
+        ("src/pages/peek.ss" . "(format \"~s ~s\" (session-get 'n) (session-id))")
+        ("src/pages/login.ss" . "(session-regenerate!) \"ok\"")
+        ("src/pages/logout.ss" . "(session-destroy!) \"bye\"")
+        ("src/pages/proc.ss" . "(session-set! 'f car) \"x\"")
+        ("src/pages/drop.ss" . "(session-delete! 'n) (format \"~s\" (session-keys))"))))
+  (define (runner root)
+    (let ([p (build-result-project (build-site root))])
+      (lambda (file cookie)
+        (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))])
+          (render-on-demand p route '() (make-request "GET" "/" "/" (if cookie (list (cons "cookie" cookie)) '()) (make-bytevector 0)) #f)))))
+  (define (set-cookie res)
+    (let ([h (assoc "Set-Cookie" (response-headers res))]) (and h (cdr h))))
+  (define (cookie-of res)   ; "chezstro_session=<id>"
+    (let ([sc (set-cookie res)]) (and sc (substring sc 0 (string-index sc #\;)))))
+  (for-each
+    (lambda (driver)
+      (let* ([root (path-join tmp (string-append "sess-" driver))]
+             [go (runner (site (string-append "sess-" driver) (format "(session . ((driver . ~a) (dir . \"store\")))" driver)))]
+             [r1 (go "count.ss" #f)]
+             [c (cookie-of r1)])
+        (define (t name expr expected) (test (string-append driver ": " name) expr expected))
+        (t "first visit sets a cookie" (and (set-cookie r1) (contains? (set-cookie r1) "; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax")) #t)
+        (t "id is 64 hex" (string-length c) (+ 17 64))
+        (t "data survives requests" (response-body (go "count.ss" c)) "2")
+        (t "reading saves nothing" (set-cookie (go "peek.ss" c)) #f)
+        (t "no session, no cookie" (list (set-cookie (go "peek.ss" #f)) (response-body (go "peek.ss" #f))) '(#f "#f #f"))
+        (t "unknown ids start over" (response-body (go "count.ss" "chezstro_session=../../etc/passwd")) "1")
+        (let ([r (go "login.ss" c)])
+          (t "regenerate: new id" (equal? (cookie-of r) c) #f)
+          (t "regenerate: old id dead" (response-body (go "peek.ss" c)) "#f #f")
+          (t "regenerate: data moves" (substring (response-body (go "peek.ss" (cookie-of r))) 0 2) "2 ")
+          (let ([out (go "logout.ss" (cookie-of r))])
+            (t "destroy clears the cookie" (contains? (set-cookie out) "chezstro_session=; Path=/; Max-Age=0") #t)
+            (t "destroyed" (response-body (go "peek.ss" (cookie-of r))) "#f #f")))
+        (t "delete" (response-body (go "drop.ss" c)) "()")
+        (when (string=? driver "fs")
+          (t "files under dir" (> (length (filter (lambda (f) (= 64 (string-length f))) (directory-list (path-join root "store")))) 0) #t)
+          (test-error "fs: values must read back" (go "proc.ss" #f) "read back equal"))))
+    '("memory" "fs"))
+  (let ([go (runner (site "sess-opts" "(base . \"/app\") (session . ((cookie . \"sid\") (ttl . 60) (secure . #t)))"))])
+    (test "cookie options" (let ([sc (set-cookie (go "count.ss" #f))]) (substring sc (string-index sc #\;) (string-length sc)))
+          "; Path=/app; Max-Age=60; HttpOnly; SameSite=Lax; Secure"))
+  (test-error "bad driver" ((runner (site "sess-bad" "(session . ((driver . redis)))")) "count.ss" #f) "memory or fs")
+  (test-error "build time" (build-site (make-project "sess-static" '(("src/pages/index.ss" . "(session-get 'x)")))) "only available in pages rendered on demand"))
+
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"
   (let* ([base (path-join tmp "links")]

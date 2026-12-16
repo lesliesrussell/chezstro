@@ -155,6 +155,7 @@ src/middleware.ss      (define (on-request next) ...): runs around every page
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
+| Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
 | `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (client-rendered) | `(island (@ (component "Chart") (framework "react") (client "visible")))` with `(import-map . (("react" . "https://esm.sh/react@19") ...))` |
 | `@astrojs/sitemap` | built in: `sitemap.xml` is written when `site` is set |
@@ -355,6 +356,39 @@ none); `(define prerender #f)` makes it answer per request. `set-status!` and
 `set-header!` in middleware before `(next)` set defaults the page can
 change (a `Cache-Control` the page sets wins); after `(next)` they win. Static files served
 by `dev`, `preview` and `serve` don't pass through middleware.
+
+### Sessions
+
+Pages rendered on demand can keep data on the server between requests. The
+browser holds only a random 256-bit id in an http-only `SameSite=Lax`
+cookie. A session is loaded the first time a page uses it and saved, with
+its cookie, only when it changed, so visitors who never get one set no
+cookie.
+
+```scheme
+(session-set! 'cart (cons (param 'id) (session-get 'cart '())))
+```
+
+| | |
+|---|---|
+| `(session-get 'key [default])` | read a value |
+| `(session-set! 'key value)` / `(session-delete! 'key)` | change it |
+| `(session-keys)`, `(session-id)` | what's stored; the id, or `#f` before the first save |
+| `(session-regenerate!)` | a new id for the same data: do it on login, so a planted id is useless |
+| `(session-destroy!)` | delete the session and clear the cookie |
+
+```scheme
+(session . ((driver . memory)        ; default; forgotten on restart. fs: one file per session
+            (dir . ".sessions")      ; fs only; relative to the project
+            (ttl . 86400)            ; seconds after the last change
+            (cookie . "chezstro_session")
+            (secure . #f)))          ; #t behind HTTPS
+```
+
+The `fs` driver writes values with `write`, so they must read back `equal?`
+(no procedures or records). A standalone bundle's project directory is
+replaced on every build, so give `fs` an absolute `dir` in production.
+Sessions work in middleware too, which is the place for a login check.
 
 ### Integrations
 
@@ -592,6 +626,7 @@ and its intrinsic size.
 | `lib/chezstro/content.sls` | collections and schemas |
 | `lib/chezstro/router.sls` | file-based routing |
 | `lib/chezstro/build.sls` | the build pipeline; each page is evaluated in a fresh copy of the project environment; middleware |
+| `lib/chezstro/session.sls` | server-side sessions: memory and file stores |
 | `lib/chezstro/server.sls` | HTTP dev/preview server over libc sockets (FFI); polling rebuild and live reload |
 | `lib/chezstro/main.ss` | CLI |
 

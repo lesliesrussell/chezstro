@@ -16,8 +16,9 @@
          (set-cookie! "name" name '((max-age . 31536000) (path . "/") (http-only . #t) (same-site . "Lax")))
          (redirect (href "/") 303)]))
     (let* ([name (local-ref 'visitor)]   ; chezstro-pfu.1: set by src/middleware.ss
-           [visits (+ 1 (or (string->number (or (request-cookie "visits") "0")) 0))])
-      (set-cookie! "visits" (number->string visits) '((max-age . 31536000) (path . "/") (same-site . "Lax")))
+           ;; chezstro-pfu.3: kept on the server; the browser holds only an id
+           [visits (+ 1 (session-get 'visits 0))])
+      (session-set! 'visits visits)
       (set-header! "Cache-Control" "no-store")
       `(Layout (@ (title ,(config-ref 'title "chezstro")))
          (h1 ,(if name (string-append "Welcome back, " name ".") "Hello, stranger."))
@@ -26,7 +27,7 @@
            (dl (@ (class "facts"))
              (dt "Rendered at") (dd ,(date-and-time))
              (dt "Request") (dd (code ,(request-method) " " ,(request-path)))
-             (dt "Your visits") (dd ,(number->string visits) " (a cookie)")
+             (dt "Your visits") (dd ,(number->string visits) " (in a server-side session)")
              (dt "User agent") (dd ,(or (request-header "user-agent") "unknown"))))
          (form (@ (class "card") (method "post"))
            (label (@ (for "name")) "What should we call you?")

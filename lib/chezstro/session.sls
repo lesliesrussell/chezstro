@@ -1,0 +1,217 @@
+#!chezscheme
+;; chezstro-pfu.3
+;; Server-side sessions for pages rendered on demand, like Astro.session.
+;;
+;;   (session-get 'cart [default])   (session-set! 'cart '(1 2))
+;;   (session-delete! 'cart)         (session-keys)
+;;   (session-regenerate!)           ; new id, same data (do it after login)
+;;   (session-destroy!)              ; forget everything, clear the cookie
+;;
+;; The browser holds only a random 256-bit id in an http-only cookie; the
+;; data stays on the server. A session is loaded on first use and saved,
+;; with its cookie, only when it changed. Config (all optional):
+;;
+;;   (session . ((driver . memory)        ; or fs: one file per session
+;;               (dir . ".sessions")      ; fs only, relative to the project
+;;               (ttl . 86400)            ; seconds since the last change
+;;               (cookie . "chezstro_session")
+;;               (secure . #f)))          ; #t: Secure cookie (HTTPS only)
+;;
+;; The memory driver forgets everything when the server restarts; fs keeps
+;; it, and stores values with write, so they must read back equal.
+(library (chezstro session)
+  (export current-session make-session-slot session-finish
+          session-get session-set! session-delete! session-keys session-id
+          session-regenerate! session-destroy!)
+  (import (chezscheme) (chezstro util) (chezstro context) (chezstro request))
+
+  ;; ------------------------------------------------------------ settings
+
+  (define (settings)
+    (let ([s (config-ref 'session '())])
+      (unless (and (list? s) (for-all pair? s))
+        (error 'session "the session config must be an alist, e.g. ((driver . fs) (ttl . 3600))" s))
+      s))
+
+  (define (opt key default) (alist-ref (settings) key default))
+
+  (define (driver)
+    (let ([d (opt 'driver 'memory)])
+      (case (if (string? d) (string->symbol d) d)
+        [(memory) 'memory]
+        [(fs) 'fs]
+        [else (error 'session "driver must be memory or fs" d)])))
+
+  (define (ttl)
+    (let ([t (opt 'ttl 86400)])
+      (unless (and (fixnum? t) (> t 0)) (error 'session "ttl must be a positive number of seconds" t))
+      t))
+
+  (define (cookie-name)
+    (let ([n (opt 'cookie "chezstro_session")])
+      (unless (and (string? n) (> (string-length n) 0)
+                   (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-)))) (string->list n)))
+        (error 'session "cookie must be a name of letters, digits, _ and -" n))
+      n))
+
+  (define (now) (time-second (current-time)))
+
+  ;; ------------------------------------------------------------ ids
+
+  (define (random-id)
+    (let ([bv (call-with-port (open-file-input-port "/dev/urandom")
+                (lambda (p) (get-bytevector-n p 32)))])
+      (string-downcase (apply string-append (map (lambda (b) (format "~2,'0x" b)) (bytevector->u8-list bv))))))
+
+  ;; Only ids we could have made reach a store (and a file name).
+  (define (valid-id? s)
+    (and (string? s) (= (string-length s) 64)
+         (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list s))))
+
+  ;; ------------------------------------------------------------ stores
+  ;; Each holds id -> (expires . alist).
+
+  (define memory (make-hashtable string-hash string=?))
+  (define memory-lock (make-mutex))
+  (define writes 0)   ; expired entries are swept every 64 saves
+
+  (define (fs-dir)
+    (let ([d (opt 'dir ".sessions")])
+      (unless (string? d) (error 'session "dir must be a string" d))
+      (if (string-prefix? "/" d) d (path-join (current-root) d))))
+
+  (define (store-get id)
+    (let ([entry (case (driver)
+                   [(memory) (with-mutex memory-lock (hashtable-ref memory id #f))]
+                   [(fs) (let ([f (path-join (fs-dir) id)])
+                           (and (file-regular? f)
+                                (guard (c [#t #f]) (call-with-input-file f read))))])])
+      (and (pair? entry) (fixnum? (car entry)) (> (car entry) (now)) (list? (cdr entry))
+           (cdr entry))))
+
+  (define (store-put! id alist)
+    (let ([entry (cons (+ (now) (ttl)) alist)])
+      (set! writes (+ writes 1))
+      (when (= 0 (mod writes 64)) (sweep!))
+      (case (driver)
+        [(memory) (with-mutex memory-lock (hashtable-set! memory id entry))]
+        [(fs) (let* ([dir (fs-dir)] [f (path-join dir id)] [tmp (string-append f ".tmp")])
+                (mkdir-p dir)
+                (call-with-output-file tmp (lambda (p) (write entry p)) 'replace)
+                (rename-file tmp f))])))
+
+  (define (store-delete! id)
+    (case (driver)
+      [(memory) (with-mutex memory-lock (hashtable-delete! memory id))]
+      [(fs) (let ([f (path-join (fs-dir) id)]) (when (file-regular? f) (delete-file f)))]))
+
+  (define (sweep!)
+    (let ([t (now)])
+      (case (driver)
+        [(memory) (with-mutex memory-lock
+                    (vector-for-each (lambda (id) (unless (> (car (hashtable-ref memory id '(0))) t) (hashtable-delete! memory id)))
+                                     (hashtable-keys memory)))]
+        [(fs) (let ([dir (fs-dir)])
+                (when (file-directory? dir)
+                  (for-each (lambda (name)
+                              (when (valid-id? name)
+                                (let ([e (guard (c [#t #f]) (call-with-input-file (path-join dir name) read))])
+                                  (unless (and (pair? e) (fixnum? (car e)) (> (car e) t))
+                                    (guard (c [#t #f]) (delete-file (path-join dir name)))))))
+                            (directory-list dir))))])))
+
+  ;; ------------------------------------------------------------ per request
+
+  ;; state: unloaded | loaded | destroyed. old: the id the browser sent,
+  ;; if the store knew it.
+  (define-record-type slot
+    (fields (mutable state) (mutable id) (mutable old) (mutable data) (mutable dirty?)))
+
+  (define current-session (make-parameter #f))
+  (define (make-session-slot) (make-slot 'unloaded #f #f #f #f))
+
+  (define (the-slot who)
+    (let ([s (current-session)])
+      (unless s
+        (error who "sessions are only available in pages rendered on demand: add (define prerender #f) to the page, or set (output . server)"))
+      (when (eq? (slot-state s) 'destroyed)
+        (slot-state-set! s 'unloaded)
+        (slot-old-set! s #f))
+      (when (eq? (slot-state s) 'unloaded)
+        (let* ([sent (request-cookie (cookie-name))]
+               [alist (and (valid-id? sent) (store-get sent))])
+          (slot-data-set! s (let ([t (make-hashtable equal-hash equal?)])
+                              (for-each (lambda (p) (hashtable-set! t (car p) (cdr p))) (or alist '()))
+                              t))
+          (slot-id-set! s (if alist sent (random-id)))
+          (when alist (slot-old-set! s sent))
+          (slot-state-set! s 'loaded)))
+      s))
+
+  (define session-get
+    (case-lambda
+      [(key) (session-get key #f)]
+      [(key default) (hashtable-ref (slot-data (the-slot 'session-get)) key default)]))
+
+  (define (storable? v)
+    (guard (c [#t #f])
+      (equal? (read (open-string-input-port (format "~s" v))) v)))
+
+  (define (session-set! key value)
+    (let ([s (the-slot 'session-set!)])
+      (when (and (eq? (driver) 'fs) (not (and (storable? key) (storable? value))))
+        (error 'session-set! "the fs driver stores values with write; this one would not read back equal" value))
+      (hashtable-set! (slot-data s) key value)
+      (slot-dirty?-set! s #t)))
+
+  (define (session-delete! key)
+    (let ([s (the-slot 'session-delete!)])
+      (when (hashtable-contains? (slot-data s) key)
+        (hashtable-delete! (slot-data s) key)
+        (slot-dirty?-set! s #t))))
+
+  (define (session-keys)
+    (vector->list (hashtable-keys (slot-data (the-slot 'session-keys)))))
+
+  ;; The id, or #f for a session that was never saved.
+  (define (session-id)
+    (let ([s (the-slot 'session-id)])
+      (and (or (slot-old s) (slot-dirty? s)) (slot-id s))))
+
+  ;; A new id for the same data; the old one stops working.
+  (define (session-regenerate!)
+    (let ([s (the-slot 'session-regenerate!)])
+      (slot-id-set! s (random-id))
+      (slot-dirty?-set! s #t)))
+
+  (define (session-destroy!)
+    (let ([s (current-session)])
+      (unless s (the-slot 'session-destroy!))
+      (let ([sent (request-cookie (cookie-name))])
+        (when (valid-id? sent) (store-delete! sent))
+        (when (and (slot-id s) (not (equal? (slot-id s) sent))) (store-delete! (slot-id s)))
+        (slot-state-set! s 'destroyed)
+        (slot-old-set! s sent)
+        (slot-dirty?-set! s #f))))
+
+  (define (cookie-line value max-age)
+    (string-append (cookie-name) "=" value
+                   "; Path=" (let ([b (config-ref 'base "/")]) (if (and (string? b) (valid-header-value? b) (not (string-index b #\;))) b "/"))
+                   (format "; Max-Age=~a" max-age)
+                   "; HttpOnly; SameSite=Lax"
+                   (if (opt 'secure #f) "; Secure" "")))
+
+  ;; Save a changed session and add its cookie to res.
+  (define (session-finish res)
+    (let ([s (current-session)])
+      (cond
+        [(or (not s) (eq? (slot-state s) 'unloaded)) res]
+        [(eq? (slot-state s) 'destroyed)
+         (if (slot-old s) (response-with-header res "Set-Cookie" (cookie-line "" 0)) res)]
+        [(slot-dirty? s)
+         (let-values ([(ks vs) (hashtable-entries (slot-data s))])
+           (when (and (slot-old s) (not (equal? (slot-old s) (slot-id s)))) (store-delete! (slot-old s)))
+           (store-put! (slot-id s) (map cons (vector->list ks) (vector->list vs)))
+           (response-with-header res "Set-Cookie" (cookie-line (slot-id s) (ttl))))]
+        [else res])))
+  )
