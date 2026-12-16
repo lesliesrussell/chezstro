@@ -22,6 +22,7 @@
   (export make-request request? request-method* request-path* request-raw-path request-headers* request-body-bytes
           current-request current-response-state make-response-state
           response-state-status response-state-headers
+          response-state-status-set!  ; chezstro-pfu.1
           response response? response-status response-body response-headers
           redirect on-demand?
           request-method request-path request-url request-query request-header request-cookie

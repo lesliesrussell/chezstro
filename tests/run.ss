@@ -1059,7 +1059,14 @@
     (test "defaults fill gaps" (map (lambda (r) (list (response-status r) (hdr r "Cache-Control") (hdr r "X-Default"))) (list (go "plain.ss")))
           '((203 "public, max-age=60" "mw")))
     (test "page redirect keeps its status" (response-status (go "go.ss")) 302)
-    (test "empty page is still html" (hdr (go "empty.ss") "Content-Type") "text/html; charset=utf-8"))
+    (test "empty page is still html" (hdr (go "empty.ss") "Content-Type") "text/html; charset=utf-8")
+    (test "same status again after next still wins"
+          (let* ([root (make-project "mw-status" '(("chezstro.config.ss" . "((output . server))")
+                                                   ("src/middleware.ss" . "(define (on-request next) (set-status! 404) (let ([r (next)]) (set-status! 404) r))")
+                                                   ("src/pages/go.ss" . "(redirect \"/x/\")")))]
+                 [p (build-result-project (build-site root))])
+            (response-status (render-on-demand p (car (project-on-demand p)) '() (make-request "GET" "/go/" "/go/" '() (make-bytevector 0)) #f)))
+          404))
   (test "rewrite outside base is a 404"
         (response-status ((rewrite-matcher (build-result-project (build-site "tests/.tmp/mw-rw2")) "tests/.tmp/mw-rw2/dist" "/docs/") "/about/"))
         404)

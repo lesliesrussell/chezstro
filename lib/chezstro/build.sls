@@ -118,7 +118,7 @@
   ;; the page set one.
   ;; chezstro-pfu.1: the project's middleware runs around the page; rematch
   ;; (path -> (route params path) or a response) makes (next "/path") work.
-;; The page and the middleware each have their own response state: what
+  ;; The page and the middleware each have their own response state: what
   ;; the page sets is in the response (next) returns. What the middleware
   ;; sets before (next) is a default the page can change; what it sets
   ;; after (or without ever calling next) wins.
@@ -130,7 +130,10 @@
          (lambda ()
            (let* ([state (make-response-state)]
                   [snap #f]   ; (status . headers) when next was first called
-                  [snap! (lambda () (unless snap (set! snap (cons (response-state-status state) (response-state-headers state)))))])
+                  ;; status is cleared at the snapshot, so any set-status! after counts
+                  [snap! (lambda () (unless snap
+                                      (set! snap (cons (response-state-status state) (response-state-headers state)))
+                                      (response-state-status-set! state #f)))])
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
                             [current-page (make-page-info (path-join (src-path "pages") (route-file route)) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
@@ -160,7 +163,7 @@
                        (let* ([before (filter (lambda (h) (memq h (cdr snap))) final)]
                               [after (filter (lambda (h) (not (memq h (cdr snap)))) final)]
                               [res (apply-state res (and (car snap) (= (response-status res) 200) (car snap)) before #f)])
-                         (apply-state res (and (not (eqv? status (car snap))) status) after #t)))))))))]))
+                         (apply-state res status after #t)))))))))]))
 
   ;; res with headers set (and status, unless #f). Set-Cookie always adds;
   ;; another header replaces res's (over? #t) or fills a gap (#f).
