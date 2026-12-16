@@ -270,7 +270,38 @@ process.exit(0);
                               (shell-quote script) (shell-quote log))
                       (buffer-mode block) (make-transcoder (utf-8-codec)))])
         (close-port err)
-        (set! state (vector root to from log)))))
+        ;; chezstro-ui2.7: pid, the request's deadline, whether it ran out
+        (set! state (vector root to from log pid (box #f) (box #f)))
+        (watch! state))))
+
+  ;; chezstro-ui2.7
+  ;; (node-timeout . 60): seconds one request may take; #f for no limit.
+  (define (node-timeout)
+    (let ([t (config-ref 'node-timeout 60)])
+      (cond [(not t) #f]
+            [(and (real? t) (finite? t) (> t 0)) t]
+            [else (fail-as 'config "node-timeout must be a positive number of seconds, or #f (no limit), not ~s" t)])))
+  (define (seconds n) (format "~a second~a" n (if (eqv? n 1) "" "s")))
+  ;; the deadline and the ran-out flag change together, under this lock
+  (define watch-lock (make-mutex))
+  (define (now-ms) (let ([t (current-time 'time-monotonic)]) (+ (* (time-second t) 1000) (quotient (time-nanosecond t) 1000000))))
+  ;; A thread per Node process: past a request's deadline it kills Node,
+  ;; which ends the wait for its answer. It stops with its process.
+  (define (watch! st)
+    (fork-thread
+      (lambda ()
+        (let loop ()
+          (sleep (make-time 'time-duration 100000000 0))
+          (when (eq? state st)
+            (if (with-mutex watch-lock
+                  (let ([d (unbox (vector-ref st 5))])
+                    (and d (> (now-ms) d) (not (unbox (vector-ref st 6)))
+                         (begin (set-box! (vector-ref st 6) #t) #t))))
+                ;; Node and everything under it, listed before any is killed:
+                ;; one left over would hold the pipe open
+                (system (format "t() { for c in $(pgrep -P $1 2>/dev/null); do echo $c; t $c; done; }; kill -9 ~a $(t ~a) 2>/dev/null"
+                                (vector-ref st 4) (vector-ref st 4)))
+                (loop)))))))
 
   (define (log-tail log)
     (let ([s (let ([s (guard (c [#t ""]) (read-file-string log))]) (if (string? s) s ""))])
@@ -295,11 +326,22 @@ process.exit(0);
         (unless (and state (equal? (vector-ref state 0) (absolute root))) (stop!) (start! root))
         (set! next-id (+ next-id 1))
         (let* ([id next-id]
-               [to (vector-ref state 1)] [from (vector-ref state 2)] [log (vector-ref state 3)]
-               [r (guard (c [(i/o-error? c) (eof-object)])
-                    (put-string to (string-append "{\"id\":" (number->string id) "," fields "}\n"))
-                    (flush-output-port to)
-                    (read-answer from id))])
+               [st state]
+               [to (vector-ref st 1)] [from (vector-ref st 2)] [log (vector-ref st 3)]
+               [limit (node-timeout)]
+               [r (dynamic-wind
+                    (lambda () (with-mutex watch-lock (set-box! (vector-ref st 5) (and limit (+ (now-ms) (exact (round (* limit 1000))))))))
+                    (lambda ()
+                      (guard (c [(i/o-error? c) (eof-object)])
+                        (put-string to (string-append "{\"id\":" (number->string id) "," fields "}\n"))
+                        (flush-output-port to)
+                        (read-answer from id)))
+                    (lambda () (with-mutex watch-lock (set-box! (vector-ref st 5) #f))))])
+          ;; chezstro-ui2.7: ran out, even if an answer got through as Node died
+          (when (with-mutex watch-lock (unbox (vector-ref st 6)))
+            (stop!)
+            (fail-as (car why) "~a took longer than ~a in Node, so it was stopped. If it needs longer, raise (node-timeout . ~a) in the config"
+                     who (seconds limit) (* 2 limit)))
           (when (eof-object? r) (node-died log why))
           ;; an answer that makes no sense: this process can't be trusted
           (unless r (stop!) (fail-as (car why) "~a: Node's answer was garbled; it's restarted for the next request" who))
