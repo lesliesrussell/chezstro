@@ -213,7 +213,6 @@
   (define (render-route p route params req)
     (let* ([file (path-join (src-path "pages") (route-file route))]
            [url (request-path* req)]
-           [run (route-runner p route file)]   ; chezstro-pfu.7.4
            [islands (make-hashtable string-hash string=?)]
            [styles (make-style-collector)]
            [state (make-response-state)]
@@ -227,7 +226,7 @@
                          [current-request req] [current-response-state state])
             (with-component-scope
               (lambda ()
-                (let* ([value (run params '() url)]
+                (let* ([value ((route-runner p route file) params '() url)]   ; chezstro-pfu.7.4
                        [res (if (response? value)
                                 ;; chezstro-hxn: keep cookies/headers set before returning
                                 (apply-state value #f (response-state-headers state) #f)
@@ -357,8 +356,12 @@ export const actions = new Proxy({}, {
   ;; made before, so per-request copies made a server slower with every
   ;; request. Pages mix definitions and expressions freely, which a body
   ;; doesn't allow, so an expression before a later definition becomes
-  ;; (define <gensym> (begin expr (void))). A page this can't express (a
-  ;; macro that expands to a definition, say) keeps the old way.
+  ;; (define <gensym> (begin expr (void))). A page keeps the old way when
+  ;; the body can't express it (a macro that expands to a definition), when
+  ;; it defines a name that is already bound (params, props, url or a
+  ;; component: on the top level `(define url (f url))` reads the old url,
+  ;; in a body the new, still unset one), or when it set!s a variable of the
+  ;; project's environment (each render had its own copy of it).
   (define definition-heads
     '(define define-syntax define-record-type define-values define-component
       define-enumeration define-condition-type define-property define-ftype))
@@ -374,8 +377,34 @@ export const actions = new Proxy({}, {
          ,@(if (definition-form? last) (list last '(void)) (list last)))))
 
   ;; -> (lambda (params props url) value)
+  (define (defined-names f)
+    (if (pair? f)
+        (case (car f)
+          [(define define-syntax define-component)
+           (if (pair? (cdr f))
+               (let ([h (cadr f)]) (let loop ([h h]) (cond [(symbol? h) (list h)] [(pair? h) (loop (car h))] [else '()])))
+               '())]
+          [(define-values) (if (pair? (cdr f)) (let loop ([v (cadr f)]) (cond [(symbol? v) (list v)] [(pair? v) (append (loop (car v)) (loop (cdr v)))] [else '()])) '())]
+          [(define-record-type) (if (pair? (cdr f)) (let ([h (cadr f)]) (if (pair? h) (filter symbol? h) (list h))) '())]
+          [else '()])
+        '()))
+
+  (define (tree-has? x sym)
+    (cond [(eq? x sym) #t]
+          [(pair? x) (or (tree-has? (car x) sym) (tree-has? (cdr x) sym))]
+          [(vector? x) (exists (lambda (e) (tree-has? e sym)) (vector->list x))]
+          [else #f]))
+
+  (define (compilable? base-env forms lam)
+    (and (not (exists (lambda (n) (or (memq n '(params props url)) (top-level-bound? n base-env)))
+                      (apply append (map defined-names forms))))
+         (not (tree-has? (expand lam base-env) '$set-top-level-value!))))
+
   (define (page-runner base-env forms)
-    (let ([compiled (and (pair? forms) (guard (c [#t #f]) (eval (page-lambda forms) base-env)))])
+    (let ([compiled (and (pair? forms)
+                         (guard (c [#t #f])
+                           (let ([lam (page-lambda forms)])
+                             (and (compilable? base-env forms lam) (eval lam base-env)))))])
       (or compiled
           (lambda (params props url)
             (let ([env (copy-environment base-env #t)])

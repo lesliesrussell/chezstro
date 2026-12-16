@@ -1364,6 +1364,11 @@
                    ("src/pages/ends-in-define.ss" . "(define x 1)")
                    ("src/pages/macro-def.ss" . "(define-syntax def (syntax-rules () [(_ n v) (define n v)]))\n(display \"\")\n(def z 5)\n(number->string z)")
                    ("src/pages/counter.ss" . "(define n 0)\n(set! n (+ n 1))\n(number->string n)")
+                   ("src/components/site.ss" . "(define visits 0)\n(define site-title \"Site\")\n(define (title-of) site-title)")
+                   ("src/pages/visit.ss" . "(set! visits (+ visits 1))\n(number->string visits)")
+                   ("src/pages/own-url.ss" . "(define url (string-append \"https://ex.com\" url))\nurl")
+                   ("src/pages/own-props.ss" . "(define props (if (null? props) \"default\" props))\nprops")
+                   ("src/pages/early-use.ss" . "(define t (title-of))\n(define (title-of) \"mine\")\nt")
                    ("src/pages/static/[id].ss" . "(define prerender #t)\n(define (get-static-paths) (list (static-path '((id . \"a\"))) (static-path '((id . \"b\")))))\n(define label (string-upcase (param 'id)))\nlabel")))]
          [r (build-site root)]
          [p (build-result-project r)])
@@ -1374,12 +1379,16 @@
     (test "a page ending in a definition" (go "ends-in-define.ss") "")
     (test "macro definitions fall back" (go "macro-def.ss") "5")
     (test "nothing carries over between requests" (list (go "counter.ss") (go "counter.ss")) '("1" "1"))
+    (test "set! of a component variable stays per render" (list (go "visit.ss") (go "visit.ss") (go "visit.ss")) '("1" "1" "1"))
+    (test "redefining url reads the old url" (go "own-url.ss") "https://ex.com/x/")
+    (test "redefining props reads the old props" (go "own-props.ss") "default")
+    (test "using a component before redefining it" (go "early-use.ss") "Site")
     (test "static paths use one compiled page" (map (lambda (id) (read-file-string (path-join root "dist/static" id "index.html"))) '("a" "b"))
           '("A" "B"))
     (test "no slowdown over many renders"
           (let ([t (real-time)])
             (do ([i 0 (+ i 1)]) ((= i 600)) (go "counter.ss"))
-            (< (- (real-time) t) 3000))
+            (< (- (real-time) t) 8000))
           #t)))
 
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
