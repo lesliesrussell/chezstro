@@ -2,7 +2,8 @@
 ;; chezstro-jvb
 ;; String, path and filesystem helpers shared by every chezstro module.
 (library (chezstro util)
-  (export string-prefix? string-suffix? string-index string-index-from
+  (export mime-type  ; chezstro-pfu.1
+          string-prefix? string-suffix? string-index string-index-from
           string-contains string-split string-join string-trim string-trim-left
           string-trim-right string-replace-all string-blank? string-downcase*
           path-join path-split-segments mkdir-p directory-walk
@@ -224,4 +225,21 @@
           [(and (char=? (string-ref s i) #\%) (< (+ i 2) n) (hex (string-ref s (+ i 1))) (hex (string-ref s (+ i 2))))
            (loop (+ i 3) (cons (+ (* 16 (hex (string-ref s (+ i 1)))) (hex (string-ref s (+ i 2)))) bytes))]
           [else (loop (+ i 1) (append (reverse (bytevector->u8-list (string->utf8 (string (string-ref s i))))) bytes))]))))
+    ;; chezstro-pfu.1: moved from server.sls
+  (define mime-types
+    '(("html" . "text/html; charset=utf-8") ("htm" . "text/html; charset=utf-8")
+      ("css" . "text/css; charset=utf-8") ("js" . "text/javascript; charset=utf-8")
+      ("mjs" . "text/javascript; charset=utf-8") ("json" . "application/json")
+      ("xml" . "application/xml; charset=utf-8") ("rss" . "application/rss+xml")
+      ("txt" . "text/plain; charset=utf-8") ("md" . "text/plain; charset=utf-8")
+      ("svg" . "image/svg+xml") ("png" . "image/png") ("jpg" . "image/jpeg")
+      ("jpeg" . "image/jpeg") ("gif" . "image/gif") ("webp" . "image/webp")
+      ("avif" . "image/avif") ("ico" . "image/x-icon") ("woff" . "font/woff")
+      ("woff2" . "font/woff2") ("ttf" . "font/ttf") ("otf" . "font/otf")
+      ("pdf" . "application/pdf") ("wasm" . "application/wasm")
+      ("mp4" . "video/mp4") ("webm" . "video/webm") ("mp3" . "audio/mpeg")))
+
+  (define (mime-type path)
+    (alist-ref mime-types (string-downcase (path-extension path)) "application/octet-stream"))
+
   )

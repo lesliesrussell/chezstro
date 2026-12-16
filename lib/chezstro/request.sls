@@ -40,7 +40,8 @@
 
   (define-record-type response-state
     (fields (mutable status) (mutable headers))       ; headers: list of (name . value), in order
-    (protocol (lambda (new) (lambda () (new 200 '())))))
+    ;; chezstro-pfu.1: status #f until set-status! is called
+    (protocol (lambda (new) (lambda () (new #f '())))))
 
   (define-record-type (response-rec make-response response?)
     (fields (immutable status response-status)

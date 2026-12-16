@@ -313,21 +313,7 @@
 
   ;; ------------------------------------------------------------ HTTP
 
-  (define mime-types
-    '(("html" . "text/html; charset=utf-8") ("htm" . "text/html; charset=utf-8")
-      ("css" . "text/css; charset=utf-8") ("js" . "text/javascript; charset=utf-8")
-      ("mjs" . "text/javascript; charset=utf-8") ("json" . "application/json")
-      ("xml" . "application/xml; charset=utf-8") ("rss" . "application/rss+xml")
-      ("txt" . "text/plain; charset=utf-8") ("md" . "text/plain; charset=utf-8")
-      ("svg" . "image/svg+xml") ("png" . "image/png") ("jpg" . "image/jpeg")
-      ("jpeg" . "image/jpeg") ("gif" . "image/gif") ("webp" . "image/webp")
-      ("avif" . "image/avif") ("ico" . "image/x-icon") ("woff" . "font/woff")
-      ("woff2" . "font/woff2") ("ttf" . "font/ttf") ("otf" . "font/otf")
-      ("pdf" . "application/pdf") ("wasm" . "application/wasm")
-      ("mp4" . "video/mp4") ("webm" . "video/webm") ("mp3" . "audio/mpeg")))
-
-  (define (mime-type path)
-    (alist-ref mime-types (string-downcase (path-extension path)) "application/octet-stream"))
+  ;; chezstro-pfu.1: mime-type lives in util (the renderer needs it too)
 
   (define (hex-digit c)
     (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
@@ -615,15 +601,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     (if params (list (car routes) params p) (loop (cdr routes)))))))))
 
   ;; chezstro-pfu.1
-  ;; For middleware rewrites, (next "/path"): an on-demand route ->
-  ;; (route params path); else a built file, or the 404 page, as a response.
+  ;; For middleware rewrites, (next "/path"): target is a URL path including
+  ;; base, like a redirect. An on-demand route -> (route params path); else a
+  ;; built file, or the 404 page, as a response.
   (define (rewrite-matcher project out-dir base)
     (lambda (target)
-      (let* ([p (decode-url-path target)]
-             [full (if (string=? base "/") p (string-append (string-trim-right* base) p))])
+      (let ([full (decode-url-path target)])
         (cond
           [(on-demand-match project full base) => (lambda (m) m)]
-          [(let ([r (resolve-request-path out-dir full base)]) (and (eq? (car r) 'file) (cdr r)))
+          [(let ([r (resolve-request-path out-dir full base)])
+             (case (car r)
+               [(file) (cdr r)]
+               ;; a directory page without its slash: follow it
+               [(redirect) (let ([r2 (resolve-request-path out-dir (decode-url-path (cdr r)) base)])
+                             (and (eq? (car r2) 'file) (cdr r2)))]
+               [else #f]))
            => (lambda (file) (response (read-file-bytes file) 200 (list (cons "Content-Type" (mime-type file)))))]
           [else
            (let ([nf (path-join out-dir "404.html")])

@@ -994,6 +994,50 @@
     (let ([res (go "/api.json" "api.json.ss")])
       (test "endpoint response through middleware" (list (response-status res) (hdr res "Content-Type") (hdr res "X-Frame-Options"))
             '(201 "application/json" "DENY"))))
+  ;; review findings: rewrites get a fresh page state, the target's own
+  ;; content type, slash-less targets, base-prefixed targets
+  (let* ([root (make-project "mw-rw2"
+                 '(("chezstro.config.ss" . "((output . server) (base . \"/docs\"))")
+                   ("src/middleware.ss" . "
+(define (on-request next)
+  (if (on-demand?) (dynamic next) (next)))
+(define (dynamic next)
+  (set-header! \"X-Mw\" \"1\")
+  (let ([r (next)])
+    (cond
+      [(= (response-status r) 404) (next \"/docs/ok/\")]
+      [(string=? (request-path) \"/c/\") (next \"/docs/api.json\")]
+      [(string=? (request-path) \"/s/\") (next \"/docs/about\")]
+      [(string=? (request-path) \"/t/\") (set-status! 418) (set-header! \"Content-Type\" \"text/plain\") r]
+      [(string=? (request-path) \"/peek/\") (response (format \"~s\" (response-headers r)))]
+      [else r])))")
+                   ("src/pages/missing.ss" . "(set-status! 404) (set-cookie! \"leak\" \"1\") \"nope\"")
+                   ("src/pages/ok.ss" . "`(p ,(request-path) \" \" ,(request-url))")
+                   ("src/pages/c.ss" . "\"c\"")
+                   ("src/pages/api.json.ss" . "\"{}\"")
+                   ("src/pages/s.ss" . "\"s\"")
+                   ("src/pages/t.ss" . "\"t\"")
+                   ("src/pages/peek.ss" . "(set-cookie! \"p\" \"1\") \"x\"")
+                   ("src/pages/about.ss" . "(define prerender #t) \"about page\"")))]
+         [r (build-site root)]
+         [p (build-result-project r)]
+         [out (build-result-out-dir r)])
+    (define (go raw file)
+      (let ([route (find (lambda (rt) (string=? (route-file rt) file)) (project-on-demand p))])
+        (render-on-demand p route '() (make-request "GET" (substring (decode-url-path raw) 5 (string-length (decode-url-path raw))) raw '() (make-bytevector 0))
+                          (rewrite-matcher p out "/docs/"))))
+    (define (hdr res name) (let ([h (assoc name (response-headers res))]) (and h (cdr h))))
+    (let ([res (go "/docs/missing/?q=1" "missing.ss")])
+      (test "rewrite drops the first render's status and cookies" (list (response-status res) (hdr res "Set-Cookie") (hdr res "X-Mw"))
+            '(200 #f "1"))
+      (test "rewrite under base, query kept" (contains? (response-body res) "<p>/ok/ /docs/ok/?q=1</p>") #t))
+    (test "rewritten endpoint typed by its own url" (hdr (go "/docs/c/" "c.ss") "Content-Type") "application/json")
+    (test "slash-less rewrite to a built page" (list (response-status (go "/docs/s/" "s.ss"))
+                                                     (contains? (utf8->string (response-body (go "/docs/s/" "s.ss"))) "about page"))
+          '(200 #t))
+    (let ([res (go "/docs/t/" "t.ss")])
+      (test "status and type set after next win" (list (response-status res) (hdr res "Content-Type")) '(418 "text/plain")))
+    (test "next shows the page's headers" (contains? (response-body (go "/docs/peek/" "peek.ss")) "p=1; Path=/") #t))
   (test-error "on-request must be defined"
     (build-site (make-project "mw-none" '(("src/middleware.ss" . "(define x 1)") ("src/pages/index.ss" . "\"x\""))))
     "define on-request")

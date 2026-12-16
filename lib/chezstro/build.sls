@@ -113,11 +113,14 @@
                (unless (boolean? v) (fail "prerender must be #t or #f, got ~s" v))
                (not v))))]))
 
-  ;; Render an on-demand route for a request. -> response record. The
-  ;; Content-Type header is set for pages; for endpoints the server picks one
-  ;; from the URL unless the page set it.
+  ;; Render an on-demand route for a request. -> response record, with a
+  ;; Content-Type: text/html for pages, from the URL for endpoints, unless
+  ;; the page set one.
   ;; chezstro-pfu.1: the project's middleware runs around the page; rematch
   ;; (path -> (route params path) or a response) makes (next "/path") work.
+  ;; The page and the middleware each have their own response state: what
+  ;; the page sets is in the response (next) returns; what the middleware
+  ;; sets is applied over the final response.
   (define render-on-demand
     (case-lambda
       [(p route params req) (render-on-demand p route params req #f)]
@@ -128,7 +131,7 @@
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
                             [current-page (make-page-info (path-join (src-path "pages") (route-file route)) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
-                                          (lambda () (render-route p route params req state))
+                                          (lambda () (render-route p route params req))
                                           (and rematch
                                                (lambda (target)
                                                  (unless (string-prefix? "/" target)
@@ -136,27 +139,38 @@
                                                  (let ([m (rematch target)])
                                                    (if (response? m)
                                                        m
-                                                       (let ([req2 (make-request (request-method* req) (caddr m) target
-                                                                                 (request-headers* req) (request-body-bytes req))])
-                                                         (parameterize ([current-request req2])
-                                                           (render-route p (car m) (cadr m) req2 state))))))))])
-                 ;; headers and cookies set with set-header!/set-cookie! are
-                 ;; kept unless the response carries its own of that name
-                 (let ([own (response-headers res)])
-                   (response (response-body res) (response-status res)
-                             (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie")
-                                                             (not (exists (lambda (o) (string-ci=? (car o) (car h))) own))))
-                                             (response-state-headers state))
-                                     own))))))))]))
+                                                       (let* ([raw (request-raw-path req)]
+                                                              [q (string-index raw #\?)]
+                                                              ;; the original query stays unless the target has one
+                                                              [raw2 (if (or (string-index target #\?) (not q))
+                                                                        target
+                                                                        (string-append target (substring raw q (string-length raw))))])
+                                                         (render-route p (car m) (cadr m)
+                                                                       (make-request (request-method* req) (caddr m) raw2
+                                                                                     (request-headers* req) (request-body-bytes req)))))))))])
+                 (apply-state res state #t))))))]))
 
-  ;; One route rendered for req: the page's own response, or its output
-  ;; with the status from set-status! (headers stay in state).
-  (define (render-route p route params req state)
+  ;; res with the headers and status set through state. Set-Cookie always
+  ;; adds; another header replaces res's (over? #t) or fills a gap (#f).
+  (define (apply-state res state over?)
+    (let* ([own (response-headers res)]
+           [set (response-state-headers state)]
+           [has? (lambda (hs name) (exists (lambda (h) (string-ci=? (car h) name)) hs))])
+      (response (response-body res)
+                (or (and over? (response-state-status state)) (response-status res))
+                (if over?
+                    (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie") (not (has? set (car h))))) own) set)
+                    (append (filter (lambda (h) (or (string-ci=? (car h) "set-cookie") (not (has? own (car h))))) set) own)))))
+
+  ;; One route rendered for req, in its own response state. -> response
+  ;; carrying everything the page set, with a Content-Type.
+  (define (render-route p route params req)
     (let* ([file (path-join (src-path "pages") (route-file route))]
            [url (request-path* req)]
            [env (copy-environment (project-base-env p) #t)]
            [islands (make-hashtable string-hash string=?)]
            [styles (make-style-collector)]
+           [state (make-response-state)]
            [html? (or (not (eq? (route-kind route) 'endpoint))
                       (string-suffix? ".html.ss" (route-file route))
                       (string-suffix? ".htm.ss" (route-file route)))])
@@ -164,28 +178,36 @@
         (lambda ()
           (parameterize ([current-page (make-page-info file url params '())]
                          [page-islands islands] [page-styles styles]
-                         [current-request req])
+                         [current-request req] [current-response-state state])
             (eval `(define params ',params) env)
             (eval `(define props '()) env)
             (eval `(define url ,url) env)
             (with-component-scope
               (lambda ()
-                (let ([value (eval-forms (read-forms file) env)])
-                  (if (response? value)
-                      value
-                      (let* ([out (render-page-value value route)]
-                             [out (if (and html? (string? out))
-                                      (fold-left (lambda (html np)
-                                                   (let ([r (run-hook np html url)])
-                                                     (unless (string? r) (fail "integration ~a: transform-html must return a string" (car np)))
-                                                     r))
-                                                 (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
-                                                 (integration-procs (project-integrations p) 'transform-html))
-                                      out)])
-                        (response out (response-state-status state)
-                                  (if (and html? (not (exists (lambda (h) (string-ci=? (car h) "content-type")) (response-state-headers state))))
-                                      '(("Content-Type" . "text/html; charset=utf-8"))
-                                      '()))))))))))))
+                (let* ([value (eval-forms (read-forms file) env)]
+                       [res (if (response? value)
+                                ;; chezstro-hxn: keep cookies/headers set before returning
+                                (apply-state value state #f)
+                                (let* ([out (render-page-value value route)]
+                                       [out (if (and html? (string? out))
+                                                (fold-left (lambda (html np)
+                                                             (let ([r (run-hook np html url)])
+                                                               (unless (string? r) (fail "integration ~a: transform-html must return a string" (car np)))
+                                                               r))
+                                                           (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
+                                                           (integration-procs (project-integrations p) 'transform-html))
+                                                out)])
+                                  (response out (or (response-state-status state) 200) (response-state-headers state))))])
+                  ;; an empty body (a redirect) gets text/plain from the server
+                  (if (or (exists (lambda (h) (string-ci=? (car h) "content-type")) (response-headers res))
+                          (equal? (response-body res) ""))
+                      res
+                      (response (response-body res) (response-status res)
+                                (cons (cons "Content-Type"
+                                            (cond [(eq? (route-kind route) 'page) "text/html; charset=utf-8"]
+                                                  [html? "text/html; charset=utf-8"]
+                                                  [else (mime-type url)]))
+                                      (response-headers res))))))))))))
 
   ;; chezstro-pfu.1
   ;; src/middleware.ss, evaluated once in its own copy of the project
