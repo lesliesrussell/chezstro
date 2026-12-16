@@ -37,6 +37,7 @@
           (chezstro router) (chezstro runtime) (chezstro images) (chezstro highlight) (chezstro redirects)
           (chezstro deploy)  ; chezstro-r4d.5
           (only (chezstro css) minify-css)  ; chezstro-ui2.3
+          (only (chezstro csp) csp-meta csp-setting)  ; chezstro-ui2.8
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
@@ -896,8 +897,22 @@ export const actions = new Proxy({}, {
                      (inject-before-head-close html (string-append "<script>" livereload-js "</script>"
                                                                    (dev-toolbar-snippet)))   ; chezstro-2tg.4
                      html)]
-           [html (let ([im (import-map-script)]) (if im (inject-after-head-open html im) html))])  ; chezstro-apz
+           [html (let ([im (import-map-script)]) (if im (inject-after-head-open html im) html))]  ; chezstro-apz
+           ;; chezstro-ui2.8: last, and first in <head>, so it covers everything
+           [html (let ([c (and (not (current-dev?)) (csp-setting (config-ref 'csp #f)))])
+                   (if c (inject-after-head-open html (csp-meta c html (import-map-origins))) html))])
       html))
+
+  ;; chezstro-ui2.8: https://esm.sh and the like, which islands load from
+  (define (import-map-origins)
+    (let ([m (config-ref 'import-map '())])
+      (let loop ([ps (if (list? m) m '())] [acc '()])
+        (if (null? ps)
+            (reverse acc)
+            (let* ([u (and (pair? (car ps)) (string? (cdar ps)) (cdar ps))]
+                   [o (and u (or (string-prefix? "https://" u) (string-prefix? "http://" u))
+                           (let ([e (string-contains u "/" (+ (string-contains u "//") 2))]) (if e (substring u 0 e) u)))])
+              (loop (cdr ps) (if (and o (not (member o acc))) (cons o acc) acc)))))))
 
   (define (render-page-value value route)
     (cond
