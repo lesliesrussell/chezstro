@@ -1319,7 +1319,9 @@
                                   bad
                                   (cons (cons i (vector-ref results i)) bad)))))
           '())
-    (test "the project's components are untouched" (and (lookup-component 'Me) #t) #f)))
+    (test "the project's components are untouched"
+          (list (hashtable-contains? (project-components p) 'Box) (hashtable-contains? (project-components p) 'Me))
+          '(#t #f))))
 
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"

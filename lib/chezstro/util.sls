@@ -253,9 +253,10 @@
 
   ;; A string no other thread or process gets: for temp file names.
   (define suffix-count 0)
+  (define suffix-lock (make-mutex))
   (define (unique-suffix)
-    (with-mutex output-lock (set! suffix-count (+ suffix-count 1)))
-    (format "~a-~a-~a" (get-process-id) (get-thread-id) suffix-count))
+    (let ([n (with-mutex suffix-lock (set! suffix-count (+ suffix-count 1)) suffix-count)])
+      (format "~a-~a-~a" (get-process-id) (get-thread-id) n)))
   (define (log-line port fmt . args)
     (with-mutex output-lock
       (put-string port (apply format fmt args))

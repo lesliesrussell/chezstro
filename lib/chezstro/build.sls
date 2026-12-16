@@ -26,6 +26,7 @@
           build-result-project build-result-on-demand
           open-project project? project-out-dir project-config project-dev? project-on-demand with-project render-on-demand
           project-actions render-action  ; chezstro-pfu.2
+          project-components  ; chezstro-pfu.7.1
           on-demand-page?)
   (import (chezscheme)
           (chezstro util) (chezstro html) (chezstro markdown) (chezstro frontmatter)
