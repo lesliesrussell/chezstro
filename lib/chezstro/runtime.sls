@@ -397,7 +397,7 @@ export default (el, Component, props) => { el.textContent = ''; render(() => cre
   }
 
   // server islands load after the count: count again when the page changes
-  new MutationObserver(() => { clearTimeout(counts.t); counts.t = setTimeout(counts, 300); })
+  new MutationObserver(() => { if (!host.isConnected) return; clearTimeout(counts.t); counts.t = setTimeout(counts, 300); })
     .observe(document.documentElement, { childList: true, subtree: true });
   function counts() {
     root.querySelector('[data-n=islands]').textContent = islands().length;
