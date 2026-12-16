@@ -184,13 +184,14 @@
                                  acc)))))])))))
 
   (define cache (make-hashtable string-hash string=?))
+  (define cache-lock (make-mutex))   ; chezstro-pfu.7.1
 
   ;; Scope css to elements carrying the attribute data-cs-<id>.
   (define (scope-css css id)
     (let ([key (string-append id "\x0;" css)])
-      (or (hashtable-ref cache key #f)
+      (or (with-mutex cache-lock (hashtable-ref cache key #f))
           (let ([out (scope-rules (strip-comments css)
                                   (string-append ":where([" (symbol->string (scope-attr-name id)) "])"))])
-            (hashtable-set! cache key out)
+            (with-mutex cache-lock (hashtable-set! cache key out))
             out))))
   )

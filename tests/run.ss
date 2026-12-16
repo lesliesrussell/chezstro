@@ -1279,6 +1279,48 @@
         (let ([root (make-project "act-none" '(("src/pages/index.ss" . "\"x\"")))]) (build-site root) (file-exists? (path-join root "dist/_chezstro/actions.js")))
         #f))
 
+;; chezstro-pfu.7.1
+(group "concurrency"
+  (let* ([root (make-project "conc"
+                 '(("chezstro.config.ss" . "((output . server))")
+                   ("src/middleware.ss" . "(define (on-request next) (local-set! 'who (request-query \"i\")) (next))")
+                   ("src/components/Box.ss" . "(define-component (Box) `(i \"box\"))")
+                   ("src/pages/mix.ss" . "
+(define me (request-query \"i\"))
+(define-component (Me) `(b ,me))
+(session-set! 'n me)
+(sleep (make-time 'time-duration (* 100000 (random 50)) 0))
+(let ([ok (and (equal? (local-ref 'who) me) (equal? (session-get 'n) me) (equal? (request-query \"i\") me)
+               (equal? (current-url) \"/mix/\"))])
+  `(p (Me) (Box) ,(if ok \"ok\" \"MIXED\")))")))]
+         [p (build-result-project (build-site root))]
+         [route (car (project-on-demand p))]
+         [n 40]
+         [results (make-vector n #f)]
+         [m (make-mutex)] [done (make-condition)] [finished 0])
+    (do ([i 0 (+ i 1)]) ((= i n))
+      (let ([i i])
+        (fork-thread
+          (lambda ()
+            (let ([r (guard (c [#t (condition->string c)])
+                       (response-body (render-on-demand p route '()
+                                        (make-request "GET" "/mix/" (format "/mix/?i=~a" i) '() (make-bytevector 0)))))])
+              (with-mutex m
+                (vector-set! results i r)
+                (set! finished (+ finished 1))
+                (condition-signal done)))))))
+    (with-mutex m (let loop () (when (< finished n) (condition-wait done m) (loop))))
+    (test "parallel renders keep their own state"
+          (let loop ([i 0] [bad '()])
+            (if (= i n)
+                (reverse bad)
+                (loop (+ i 1) (if (and (string? (vector-ref results i))
+                                       (contains? (vector-ref results i) (format "<p><b>~a</b><i>box</i>ok</p>" i)))
+                                  bad
+                                  (cons (cons i (vector-ref results i)) bad)))))
+          '())
+    (test "the project's components are untouched" (and (lookup-component 'Me) #t) #f)))
+
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"
   (let* ([base (path-join tmp "links")]

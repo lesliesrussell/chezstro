@@ -40,11 +40,11 @@
       [(pair? node) (apply string-append (map sxml-text node))]
       [else ""]))
 
-  (define heading-ids (make-parameter #f))
+  (define heading-ids (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   ;; chezstro-cda
   ;; Link reference definitions: normalized label -> (href . title)
-  (define link-refs (make-parameter #f))
+  (define link-refs (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (normalize-label s)
     (string-join (filter (lambda (w) (not (string=? w ""))) (string-split (string-downcase (string-trim s)) #\space)) " "))
@@ -130,11 +130,11 @@
   ;;   :::                                children
   ;; Both brace forms work inline and as a block (a line starting with `{`).
 
-  (define mdx-enabled? (make-parameter #f))
+  (define mdx-enabled? (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   ;; datum -> value; set by the builder to evaluate in the project environment
-  (define markdown-evaluator (make-parameter #f))
+  (define markdown-evaluator (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   ;; frontmatter alist visible to expressions as `frontmatter`
-  (define markdown-frontmatter (make-parameter '()))
+  (define markdown-frontmatter (make-thread-parameter '()))   ; chezstro-pfu.7.1: per thread
 
   (define (mdx-fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'mdx) (make-message-condition (apply format fmt args)))))
@@ -196,7 +196,7 @@
   ;; ============================================================ blocks
 
   ;; chezstro-x8u: procedures nodes -> nodes run on every result (integrations)
-  (define markdown-transforms (make-parameter '()))
+  (define markdown-transforms (make-thread-parameter '()))   ; chezstro-pfu.7.1: per thread
 
   (define (markdown->sxml text)
     (let ([nodes (parameterize ([heading-ids (make-hashtable string-hash string=?)]

@@ -31,7 +31,7 @@
   (import (chezscheme) (chezstro util) (chezstro context) (chezstro request) (chezstro json))
 
   ;; name (symbol) -> (schema . handler), filled while src/actions.ss loads
-  (define current-actions (make-parameter #f))
+  (define current-actions (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   (define (make-action-table) (make-eq-hashtable))
   (define (action-names t) (if t (sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) (vector->list (hashtable-keys t))) '()))
 
@@ -186,7 +186,7 @@
         [else
          (guard (c [(action-error-condition? c)
                     (fail (action-error-code c) (condition-message c) (action-error-fields c))]
-                   [#t (printf "  error in action ~a:\n  ~a\n" name (string-replace-all (condition->string c) "\n" "\n  "))
+                   [#t (log-line (current-output-port) "  error in action ~a:\n  ~a\n" name (string-replace-all (condition->string c) "\n" "\n  "))   ; chezstro-pfu.7.1
                        (fail 'internal-server-error (if dev? (condition->string c) "the action failed") '())])
            (let-values ([(input form?) (request-input)])
              (let-values ([(input errs) (validate (car entry) input form?)])
@@ -238,14 +238,14 @@
                         (json->string `((data . ,(alist-ref result 'data)))))))])
       (if body
           (response body (alist-ref result 'status 200) '(("Content-Type" . "application/json")))
-          (begin (printf "  action result can't be written as JSON: ~s\n" (alist-ref result 'data))
+          (begin (log-line (current-output-port) "  action result can't be written as JSON: ~s\n" (alist-ref result 'data))
                  (response "{\"error\":{\"code\":\"internal-server-error\",\"message\":\"the action's result can't be written as JSON\",\"fields\":{}}}"
                            500 '(("Content-Type" . "application/json")))))))
 
   ;; ------------------------------------------------------------ pages
 
   ;; A box holding (name . result) after a form action ran on this request.
-  (define current-action-result (make-parameter #f))
+  (define current-action-result (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   ;; The _action query value of a POST, as a symbol, or #f.
   (define (form-action-name)

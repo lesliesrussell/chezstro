@@ -211,11 +211,13 @@
   (define sources (make-hashtable string-hash string=?))
   (define emitted (make-hashtable string-hash string=?))
   (define warned (make-hashtable string-hash string=?))
+  (define memo-lock (make-mutex))   ; chezstro-pfu.7.1: on-demand pages use these from many threads
 
   (define (reset-images!)
-    (hashtable-clear! sources)
-    (hashtable-clear! emitted)
-    (hashtable-clear! warned))
+    (with-mutex memo-lock
+      (hashtable-clear! sources)
+      (hashtable-clear! emitted)
+      (hashtable-clear! warned)))
 
   (define-record-type source (fields path rel width height format hash orientation))
 
@@ -224,7 +226,7 @@
 
   (define (load-source rel)
     (let ([rel (if (string-prefix? "./" rel) (substring rel 2 (string-length rel)) rel)])
-      (or (hashtable-ref sources rel #f)
+      (or (with-mutex memo-lock (hashtable-ref sources rel #f))   ; chezstro-pfu.7.1
           (let ([path (src-path "assets" rel)])
             (when (exists (lambda (s) (string=? s "..")) (path-split-segments rel))
               (fail "image path ~s may not contain .." rel))
@@ -234,7 +236,7 @@
                    [dims (image-dimensions bv)])
               (unless dims (fail "src/assets/~a: unrecognized image format (png, jpeg, gif, webp and svg are supported)" rel))
               (let ([s (make-source path rel (car dims) (cadr dims) (caddr dims) (short-hash bv) (image-orientation bv))])
-                (hashtable-set! sources rel s)
+                (with-mutex memo-lock (hashtable-set! sources rel s))
                 s))))))
 
   ;; File-name stem safe for URLs and srcset: [A-Za-z0-9_-], others -> "-".
@@ -246,18 +248,19 @@
   (define (ext-of fmt) (if (string=? fmt "jpeg") "jpg" fmt))
 
   (define (warn-once key fmt . args)
-    (unless (hashtable-ref warned key #f)
-      (hashtable-set! warned key #t)
-      (let ([p (current-error-port)])
-        (display "  warning: " p) (display (apply format fmt args) p) (newline p))))
+    ;; chezstro-pfu.7.1
+    (when (with-mutex memo-lock
+            (and (not (hashtable-ref warned key #f)) (begin (hashtable-set! warned key #t) #t)))
+      (log-line (current-error-port) "  warning: ~a\n" (apply format fmt args))))
 
   (define (asset-url name) (path-join (config-ref 'base "/") "_assets" name))
 
   (define (emit-file! name from)
-    (unless (hashtable-ref emitted name #f)
-      (let ([out (current-out-dir)])
-        (when out (copy-file from (path-join out "_assets" name))))
-      (hashtable-set! emitted name #t))
+    (with-mutex memo-lock   ; chezstro-pfu.7.1: one copy, even from two threads
+      (unless (hashtable-ref emitted name #f)
+        (let ([out (current-out-dir)])
+          (when out (copy-file from (path-join out "_assets" name))))
+        (hashtable-set! emitted name #t)))
     (asset-url name))
 
   (define (normalize-format f src-fmt)

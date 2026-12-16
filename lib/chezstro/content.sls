@@ -24,10 +24,11 @@
 
   (define schemas (make-hashtable string-hash string=?))
   (define cache (make-hashtable string-hash string=?))
+  (define cache-lock (make-mutex))   ; chezstro-pfu.7.1: pages read it from many threads
 
   (define (reset-content!)
     (hashtable-clear! schemas)
-    (hashtable-clear! cache))
+    (with-mutex cache-lock (hashtable-clear! cache)))
 
   ;; spec: list of (field type has-default? default)
   (define (register-collection! name spec)
@@ -131,13 +132,13 @@
       [(name pred)
        (let* ([name (if (symbol? name) (symbol->string name) name)]
               [entries
-               (or (hashtable-ref cache name #f)
+               (or (with-mutex cache-lock (hashtable-ref cache name #f))   ; chezstro-pfu.7.1
                    (let ([dir (src-path "content" name)])
                      (unless (file-directory? dir)
                        (error 'get-collection (format "no collection directory src/content/~a" name)))
                      (let ([es (filter (lambda (x) x)
                                        (map (lambda (rel) (load-entry name dir rel)) (directory-walk dir)))])
-                       (hashtable-set! cache name es)
+                       (with-mutex cache-lock (hashtable-set! cache name es))
                        es)))])
          (let ([entries (if (drafts-visible?) entries (filter (lambda (e) (not (entry-draft? e))) entries))])  ; chezstro-gl3
            (if pred (filter pred entries) entries)))]))

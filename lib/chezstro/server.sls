@@ -422,17 +422,19 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   ;; ------------------------------------------------------------ servers
 
   (define (log-request method path code start)
-    (with-mutex log-lock   ; chezstro-8y4
-      (printf "  ~a ~a ~a ~ams\n" method path code (- (real-time) start))
-      (flush-output-port (current-output-port))))
+    (log-line (current-output-port) "  ~a ~a ~a ~ams\n" method path code (- (real-time) start)))   ; chezstro-pfu.7.1
 
   ;; chezstro-8y4
   ;; One thread per connection (at most max-connections at once), so a slow
-  ;; client cannot hold up others. Building and rendering touch global state
-  ;; and run under render-lock; static files are served concurrently.
+  ;; client cannot hold up others.
+  ;; chezstro-pfu.7.1: pages render concurrently too: their state is per
+  ;; thread. Only dev serializes them, because it rebuilds the project in
+  ;; whichever request notices a change.
   (define max-connections 64)
   (define render-lock (make-mutex))
-  (define log-lock (make-mutex))
+  (define serialize-renders? #f)
+  (define (with-render-lock thunk)
+    (if serialize-renders? (with-mutex render-lock (thunk)) (thunk)))
   (define slots-lock (make-mutex))
   (define slots-free (make-condition))
   (define active-connections 0)
@@ -468,7 +470,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   (define (handle-connection client handler)
             (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
             (c-setsockopt client SOL_SOCKET SO_SNDTIMEO (timeval-bytes 5) 16)   ; chezstro-hxn
-            (guard (c [#t (with-mutex log-lock (printf "  request error: ~a\n" (condition->string c)))])
+            (guard (c [#t (log-line (current-output-port) "  request error: ~a\n" (condition->string c))])
               (let ([req (read-request-head client)])
                 (cond
                   [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
@@ -630,10 +632,10 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   (define (serve-on-demand client method raw-path headers body project route params path start rematch)
     (let* ([req (make-request method path raw-path headers body)]
            [res (guard (c [#t (let ([msg (condition->string c)])
-                                (printf "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))
+                                (log-line (current-output-port) "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))   ; chezstro-pfu.7.1
                                 (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
                                           500 '(("Content-Type" . "text/html; charset=utf-8"))))])
-                  (with-mutex render-lock (render-on-demand project route params req rematch)))])   ; chezstro-8y4
+                  (with-render-lock (lambda () (render-on-demand project route params req rematch))))])   ; chezstro-pfu.7.1
       (send-rendered client method raw-path res start
                      (if (eq? (route-kind route) 'page) "text/html; charset=utf-8" (mime-type path)))))
 
@@ -669,9 +671,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   (define (serve-action client method raw-path headers body project m start)
     (let* ([req (make-request method (cdr m) raw-path headers body)]
            [res (if (string=? method "POST")
-                    (guard (c [#t (printf "  error in action ~a:\n  ~a\n" (car m) (string-replace-all (condition->string c) "\n" "\n  "))
+                    (guard (c [#t (log-line (current-output-port) "  error in action ~a:\n  ~a\n" (car m) (string-replace-all (condition->string c) "\n" "\n  "))
                                   (json-error "internal-server-error" 500 "the action failed")])
-                      (with-mutex render-lock (render-action project (car m) req)))
+                      (with-render-lock (lambda () (render-action project (car m) req))))
                     (response-with-header (json-error "method-not-allowed" 405 "actions are called with POST") "Allow" "POST"))])
       (send-rendered client method raw-path res start "application/json")))
 
@@ -795,6 +797,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     [else (scan (+ i 1) (cons (bytevector-u8-ref buf i) acc))])))))))))
 
   (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
+    (set! serialize-renders? #t)   ; chezstro-pfu.7.1
     (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
           [project #f])   ; chezstro-px0
       (define (rebuild!)

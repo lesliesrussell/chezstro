@@ -77,19 +77,22 @@
   (define-record-type project
     (fields root config dev? out-dir integrations base-env evaluator md-transforms highlight? on-demand
             middleware   ; chezstro-pfu.1: procedure or #f
-            actions))    ; chezstro-pfu.2: action table or #f
+            actions      ; chezstro-pfu.2: action table or #f
+            components)) ; chezstro-pfu.7.1: the component registry the build filled
 
   (define (with-project p thunk)
     (parameterize ([current-root (project-root p)] [current-config (project-config p)]
                    [current-dev? (project-dev? p)] [current-out-dir (project-out-dir p)]
                    [highlighting? (project-highlight? p)]
                    [markdown-evaluator (project-evaluator p)]
-                   [markdown-transforms (project-md-transforms p)])
+                   [markdown-transforms (project-md-transforms p)]
+                   ;; chezstro-pfu.7.1: a copy, so a request can't change the project's
+                   [component-registry (hashtable-copy (project-components p) #t)])
       (thunk)))
 
   ;; When set (an escape procedure), build-site returns the project right
   ;; before writing output: preview/serve open a project without building.
-  (define open-only (make-parameter #f))
+  (define open-only (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (open-project root dev?)
     (call/1cc (lambda (k) (parameterize ([open-only k]) (build-site root dev?)))))
@@ -689,7 +692,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
 
   ;; chezstro-s5o: an absolute directory to build into instead of out-dir
   ;; (used by `chezstro check`); still guarded by the marker file.
-  (define build-out-dir-override (make-parameter #f))
+  (define build-out-dir-override (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   ;; Builds the project at root. Returns a build-result whose pages are
   ;; (url . output-relative-path) pairs in build order.
@@ -751,7 +754,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                            (markdown-evaluator) (markdown-transforms) (highlighting?)
                                            (scan-on-demand-routes pages-dir base-env)
                                            (load-middleware base-env)   ; chezstro-pfu.1
-                                           (load-actions base-env)))   ; chezstro-pfu.2
+                                           (load-actions base-env)   ; chezstro-pfu.2
+                                           (component-registry)))   ; chezstro-pfu.7.1
                (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)

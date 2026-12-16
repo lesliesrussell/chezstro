@@ -105,11 +105,12 @@
 
   (define (store-put! id alist)
     (let ([entry (cons (+ (now) (ttl)) alist)])
-      (set! writes (+ writes 1))
-      (when (= 0 (mod writes 64)) (sweep!))
+      ;; chezstro-pfu.7.1: requests save from many threads
+      (when (with-mutex memory-lock (set! writes (+ writes 1)) (= 0 (mod writes 64))) (sweep!))
       (case (driver)
         [(memory) (with-mutex memory-lock (hashtable-set! memory id entry))]
-        [(fs) (let* ([dir (fs-dir)] [f (path-join dir id)] [tmp (string-append f ".tmp")])
+        ;; chezstro-pfu.7.1: a temp name of its own, so two saves of one id can't collide
+        [(fs) (let* ([dir (fs-dir)] [f (path-join dir id)] [tmp (string-append f "." (substring (random-id) 0 8) ".tmp")])
                 ;; the ids are the file names: only the server's user may list them
                 (unless (file-directory? dir) (mkdir-p dir) (chmod dir #o700))
                 (guard (c [#t (when (file-exists? tmp) (delete-file tmp)) (raise c)])
@@ -132,10 +133,17 @@
         [(fs) (let ([dir (fs-dir)])
                 (when (file-directory? dir)
                   (for-each (lambda (name)
-                              (when (valid-id? (if (string-suffix? ".tmp" name) (substring name 0 (- (string-length name) 4)) name))
-                                (let ([e (guard (c [#t #f]) (call-with-input-file (path-join dir name) read))])
-                                  (unless (and (pair? e) (fixnum? (car e)) (> (car e) t))
-                                    (guard (c [#t #f]) (delete-file (path-join dir name)))))))
+                              (let ([f (path-join dir name)])
+                                (cond
+                                  ;; chezstro-pfu.7.1: a temp file is another save in progress
+                                  ;; unless it's been there a minute
+                                  [(and (string-suffix? ".tmp" name) (valid-id? (substring name 0 (min 64 (string-length name)))))
+                                   (when (guard (c [#t #f]) (< (time-second (file-modification-time f)) (- t 60)))
+                                     (guard (c [#t #f]) (delete-file f)))]
+                                  [(valid-id? name)
+                                   (let ([e (guard (c [#t #f]) (call-with-input-file f read))])
+                                     (unless (and (pair? e) (fixnum? (car e)) (> (car e) t))
+                                       (guard (c [#t #f]) (delete-file f))))])))
                             (directory-list dir))))])))
 
   ;; ------------------------------------------------------------ per request
@@ -148,7 +156,7 @@
     (fields (mutable state) (mutable id) (mutable old) (mutable data) (mutable dirty?)
             (mutable clear?) (mutable refresh?)))
 
-  (define current-session (make-parameter #f))
+  (define current-session (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   (define (make-session-slot) (make-slot 'unloaded #f #f #f #f #f #f))
 
   (define (the-slot who)

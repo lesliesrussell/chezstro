@@ -22,28 +22,31 @@
 ;; server-rendered as the fallback (SSR + hydration).
 (library (chezstro components)
   (export define-component register-component! lookup-component reset-components!
-          component-names expand-sxml prop-ref with-component-scope)
+          component-names expand-sxml prop-ref with-component-scope
+          component-registry)   ; chezstro-pfu.7.1
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro json) (chezstro context) (chezstro css))
 
-  (define registry (make-eq-hashtable))
-  (define (registry-ref name) (hashtable-ref registry name #f))
+  ;; chezstro-pfu.7.1
+  ;; The registry is per thread: a build fills one, its project keeps it,
+  ;; and each render works on its own copy, so pages rendering at the same
+  ;; time never see each other's components.
+  (define component-registry (make-thread-parameter (make-eq-hashtable)))
+  (define (registry-ref name) (hashtable-ref (component-registry) name #f))
 
   (define (register-component! name proc)
     (unless (procedure? proc) (error 'register-component! "component must be a procedure" name))
-    (hashtable-set! registry name proc))
+    (hashtable-set! (component-registry) name proc))
 
   (define (lookup-component name) (registry-ref name))
-  (define (reset-components!) (hashtable-clear! registry))
-  (define (component-names) (vector->list (hashtable-keys registry)))
+  ;; a fresh table, never clearing one another thread may be reading
+  (define (reset-components!) (component-registry (make-eq-hashtable)))
+  (define (component-names) (vector->list (hashtable-keys (component-registry))))
 
   ;; Run thunk; components it registers are discarded afterwards (so a page's
   ;; own define-component does not leak into later pages).
   (define (with-component-scope thunk)
-    (let ([saved (hashtable-copy registry #t)])
-      (dynamic-wind
-        void
-        thunk
-        (lambda () (set! registry saved)))))
+    (parameterize ([component-registry (hashtable-copy (component-registry) #t)])
+      (thunk)))
 
   (define prop-ref
     (case-lambda
@@ -77,7 +80,7 @@
   ;; ------------------------------------------------------------ expansion
 
   ;; Slots of the component whose output is being expanded: alist name -> nodes.
-  (define current-slots (make-parameter #f))
+  (define current-slots (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (attrs->props attrs)
     (map (lambda (a) (cons (car a) (if (null? (cdr a)) #t (cadr a)))) attrs))

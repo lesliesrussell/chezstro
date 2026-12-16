@@ -10,25 +10,25 @@
   (import (chezscheme) (chezstro util))
 
   ;; Absolute (or cwd-relative) project directory being built.
-  (define current-root (make-parameter "."))
+  (define current-root (make-thread-parameter "."))   ; chezstro-pfu.7.1: per thread
   ;; Alist read from chezstro.config.ss merged over defaults.
-  (define current-config (make-parameter '()))
+  (define current-config (make-thread-parameter '()))   ; chezstro-pfu.7.1: per thread
   ;; chezstro-6a7: while get-static-paths runs, (route-file . params->url).
-  (define current-route (make-parameter #f))
+  (define current-route (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   ;; chezstro-7n4: output directory of the running build (#f outside builds).
-  (define current-out-dir (make-parameter #f))
+  (define current-out-dir (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   ;; #t while serving with `chezstro dev`.
-  (define current-dev? (make-parameter #f))
+  (define current-dev? (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define-record-type page-info
     (fields file url params props))
 
   ;; The page currently being rendered (a page-info), or #f.
-  (define current-page (make-parameter #f))
+  (define current-page (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   ;; Names of islands rendered on the current page (hashtable used as a set).
-  (define page-islands (make-parameter #f))
+  (define page-islands (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (note-island! name)
     (let ([t (page-islands)])
@@ -37,7 +37,7 @@
   ;; chezstro-7ua
   ;; Component CSS collected while rendering the current page: deduplicated,
   ;; in first-use order, injected into <head> by the builder.
-  (define page-styles (make-parameter #f))
+  (define page-styles (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (make-style-collector) (cons (make-hashtable string-hash string=?) '()))
 
@@ -58,7 +58,7 @@
   ;; chezstro-pfu.1
   ;; Per-request (per-page, in a build) values that middleware hands to
   ;; pages, layouts and components, like Astro.locals.
-  (define current-locals (make-parameter #f))
+  (define current-locals (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
   (define (make-locals) (make-eq-hashtable))
 
   (define local-ref

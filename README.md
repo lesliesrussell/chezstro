@@ -303,9 +303,12 @@ redirects win over on-demand routes. Request bodies are limited to 1 MiB
 Content-Length; chunked uploads get a 411. A body may take 2 s plus
 1 s per 64 KiB to arrive, after which the server answers 408.
 Header values can't contain CR or LF. The server handles up to 64
-connections at once, each on its own thread. Static files are served in
-parallel, and on-demand rendering runs one request at a time. For production,
-run it behind a reverse proxy. `chezstro check` treats links to
+connections at once, each on its own thread, and serves static files and
+renders on-demand pages in parallel. Each request's state (request, locals,
+session, components a page defines) belongs to its thread, but your own
+top-level variables in `src/` are shared, so guard any you change with a
+mutex. `dev` renders one request at a time, since it rebuilds in whichever
+request notices a change. For production, run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
 
 Caching under `preview` and `serve`: the images chezstro writes to `_assets/`

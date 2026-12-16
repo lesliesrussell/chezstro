@@ -19,7 +19,7 @@
   (import (chezscheme) (chezstro util))
 
   ;; Builds may turn highlighting off (config `highlight`).
-  (define highlighting? (make-parameter #t))
+  (define highlighting? (make-thread-parameter #t))   ; chezstro-pfu.7.1: per thread
 
   ;; ============================================================ scanning
 

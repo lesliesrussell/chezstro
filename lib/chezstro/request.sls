@@ -49,8 +49,8 @@
             (immutable headers response-headers)
             (immutable body response-body)))
 
-  (define current-request (make-parameter #f))
-  (define current-response-state (make-parameter #f))
+  (define current-request (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
+  (define current-response-state (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
   (define (on-demand?) (and (current-request) #t))
 

@@ -3,6 +3,7 @@
 ;; String, path and filesystem helpers shared by every chezstro module.
 (library (chezstro util)
   (export mime-type  ; chezstro-pfu.1
+          output-lock log-line  ; chezstro-pfu.7.1
           string-prefix? string-suffix? string-index string-index-from
           string-contains string-split string-join string-trim string-trim-left
           string-trim-right string-replace-all string-blank? string-downcase*
@@ -242,4 +243,12 @@
   (define (mime-type path)
     (alist-ref mime-types (string-downcase (path-extension path)) "application/octet-stream"))
 
+    ;; chezstro-pfu.7.1
+  ;; Pages render on many threads at once: anything chezstro prints goes
+  ;; through this lock, so lines never interleave.
+  (define output-lock (make-mutex))
+  (define (log-line port fmt . args)
+    (with-mutex output-lock
+      (put-string port (apply format fmt args))
+      (flush-output-port port)))
   )
