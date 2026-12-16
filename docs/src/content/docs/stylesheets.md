@@ -72,7 +72,7 @@ $('#party').addEventListener('click', () => confetti());
 - **Bundling:** a `.ts`, `.mts`, `.tsx` or `.jsx` file, or JavaScript that
   imports anything, is bundled with esbuild (`npm install esbuild`), npm
   packages included, into `_assets/js/main.<hash>.js`. JavaScript with no
-  imports is copied as written, without Node.
+  imports needs no Node: it's only minified, when the project has esbuild.
 - **Running:** module scripts are deferred, and a script runs once per page
   however many components name it. Other attributes pass through:
   `(Script (@ (src "late.ts") (async #t)))`.
@@ -86,7 +86,7 @@ $('#party').addEventListener('click', () => confetti());
 
 ## Node and what runs where
 
-Plain CSS is copied as written and needs nothing else. Sass, a PostCSS config
+Plain CSS needs nothing else: chezstro minifies it itself. Sass, a PostCSS config
 or a Tailwind import run the sheet through Node.js with your project's own
 npm packages: the same Node process that renders
 [framework islands](../framework-islands/). A missing package is named in the
@@ -105,6 +105,8 @@ for stylesheets.
 - In `chezstro dev`, a change to a stylesheet in `src/styles/` (or `public/`)
   updates the page's styles without a reload. A change to a page reloads it,
   and Tailwind sees the page's new classes.
+- Builds minify stylesheets (whitespace and comments only; `/*! notices */`
+  stay) and scripts; `(minify . #f)` turns it off. `dev` never minifies.
 - Relative `url()`s and `@import`s are not rewritten: the processed file lives
   in `_assets/css/`. Point `url()` at files in `public/` with absolute paths
   (`url(/images/bg.png)`), and combine files with Sass `@use`, Tailwind's

@@ -688,7 +688,7 @@ directly in a page aren't touched.
 ```
 
 `Stylesheet` links a sheet from `src/styles/` under a content-hashed name in
-`_assets/css/`. Plain CSS is copied as written. A `.scss` or `.sass` file, a
+`_assets/css/`. Plain CSS is only minified. A `.scss` or `.sass` file, a
 `postcss.config.mjs` in the project, or `@import "tailwindcss"` run the sheet
 through Node with the project's own packages (`sass`, `postcss`,
 `tailwindcss @tailwindcss/postcss`), as Astro does through Vite.
@@ -700,9 +700,14 @@ without Node. In `dev`, a stylesheet edit updates styles without a reload.
 `(Script (@ (src "main.ts")))` links `src/scripts/main.ts` as a module script
 in `_assets/js/`. TypeScript, JSX, or JavaScript that imports anything is
 bundled with esbuild (`npm install esbuild`), npm packages included, as Astro
-bundles a component's `<script>`. JavaScript with no imports is copied as
-written. Every file in `src/scripts/` but `_partials` is built, so keep
+bundles a component's `<script>`. JavaScript with no imports is only
+minified. Every file in `src/scripts/` but `_partials` is built, so keep
 import-only modules elsewhere (`src/lib/`).
+
+Builds (not `dev`) minify: stylesheets and scoped styles lose whitespace and
+comments (`/*! notices */` stay), compiled islands and bundled scripts go
+through esbuild's minifier, and plain JavaScript does too when the project
+has esbuild installed. `(minify . #f)` keeps everything as written.
 
 ### Images
 

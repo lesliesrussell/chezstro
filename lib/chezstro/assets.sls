@@ -7,13 +7,13 @@
 ;;
 ;; links src/styles/global.css and src/scripts/main.ts as content-hashed
 ;; files in _assets/css/ and _assets/js/.
-;; - Stylesheets: plain CSS is copied as written. Sass (.scss, .sass), a
+;; - Stylesheets: plain CSS is only minified. Sass (.scss, .sass), a
 ;;   postcss.config in the project, or `@import "tailwindcss"` run it
 ;;   through Node (the process that renders framework islands), with the
 ;;   project's own npm packages.
 ;; - Scripts (chezstro-ui2.2): TypeScript, JSX, or JavaScript that imports
 ;;   anything is bundled with esbuild, npm packages included; JavaScript
-;;   without imports is copied as written.
+;;   without imports is only minified (when esbuild is there).
 ;; Every file of a kind (but _partials and hidden files) is processed in each
 ;; build and listed in .chezstro-cache/<kind>.ss, so pages rendered per
 ;; request link the build's files without processing them again.
@@ -23,8 +23,9 @@
           stylesheet-manifest-file stylesheet-sources script-sources
           needs-node? script-needs-node? tailwind-import? tailwind-v4-import?)
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
+          (only (chezstro css) minify-css)   ; chezstro-ui2.3
           (only (chezstro island-ssr) node-call)
-          (only (chezstro island-modules) jsx-import-source)   ; chezstro-ui2.2
+          (only (chezstro island-modules) jsx-import-source maybe-minify-js)   ; chezstro-ui2.2, chezstro-ui2.3
           (only (chezstro request) current-request))
 
   ;; chezstro-ui2.2: one kind of processed asset
@@ -119,7 +120,7 @@
                                              (string-append "\"op\":\"css\",\"file\":" (json->string (absolute file))
                                                             ",\"root\":" (json->string (absolute (current-root))))
                                              'css))])
-                      css)))))
+                      (if (minify-output?) (minify-css css) css))))))   ; chezstro-ui2.3
 
   ;; ------------------------------------------------------------ scripts
   ;; chezstro-ui2.2
@@ -189,7 +190,7 @@
                 (lambda (k rel file)
                   (let ([js (read-text file)])
                     (if (not (script-needs-node? rel js))
-                        js
+                        (maybe-minify-js (string-append "src/scripts/" rel) js)   ; chezstro-ui2.3
                         (via-node k rel
                                   (cons* 'Script
                                          (format "src/scripts/~a is bundled with esbuild in Node.js, as Astro bundles scripts" rel)
@@ -197,7 +198,8 @@
                                   (string-append "\"op\":\"js\",\"file\":" (json->string (absolute file))
                                                  ",\"root\":" (json->string (absolute (current-root)))
                                                  ",\"bundlePackages\":true"
-                                                 ",\"jsxImportSource\":" (json->string (jsx-import-source)))
+                                                 ",\"jsxImportSource\":" (json->string (jsx-import-source))
+                                                 ",\"minify\":" (if (minify-output?) "true" "false"))   ; chezstro-ui2.3
                                   'js))))))
 
   ;; ------------------------------------------------------------ shared

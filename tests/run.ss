@@ -1605,7 +1605,7 @@
                        "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
                        "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"[^\"]*\\/\\([^\"/]*\\)\".*/\\1/')\n"
                        "  case \"$f\" in bad.scss) printf '\\001chz {\"id\":%s,\"error\":\"Error: Undefined variable.\"}\\n' \"$id\";;\n"
-                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
+                       "  *) printf '\\001chz {\"id\":%s,\"css\":\"/*!node:%s*/\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
       (chmod css-node #o755)
       (putenv "CHEZSTRO_NODE" css-node)
       #t))
@@ -1629,7 +1629,7 @@
         (linked (site "css-sass" '(("src/styles/s.scss" . "$a: 1px; p{margin:$a}"))
                       "`(html (head (Stylesheet (@ (src \"s.scss\")))) (body))")
                 "s")
-        "/*node:s.scss*/")
+        "/*!node:s.scss*/")
   (test "which sheets need Node"
         (let ([root (make-project "css-needs" '(("src/styles/a.css" . "")))])
           (list (needs-node? root "a.css" "a{}")
@@ -1762,6 +1762,7 @@
                        "  case \"$line\" in\n"
                        "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
+                       "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
                        "  *) printf '\\001chz {\"id\":%s,\"html\":\"<b>imported:%s</b>\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
@@ -1828,6 +1829,18 @@
   (test-error "Script names a script"
               (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
               "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
+  (test "plain JavaScript is minified when the project has esbuild, and not without it"
+        (map (lambda (esbuild? config)
+               (let ([root (site (format "im-min-~a-~a" esbuild? (and config #t))
+                                 `(("src/islands/C.js" . "export default 1;") ("src/scripts/p.js" . "console.log(1);")
+                                   ,@(if esbuild? '(("node_modules/esbuild/package.json" . "{}")) '()))
+                                 "`(html (head (Script (@ (src \"p.js\")))) (body (island (@ (component \"C\") (client \"load\")))))"
+                                 (or config "()"))])
+                 (let* ([html (out root "index.html")] [i (string-contains html "/_assets/js/p.")])
+                   (list (out root "_islands/C.js") (out root (substring html (+ i 1) (string-contains html "\"" i)))))))
+             '(#t #f #t) '(#f #f "((minify . #f))"))
+        '(("/*min*/" "/*min*/") ("export default 1;" "console.log(1);") ("export default 1;" "console.log(1);")))
+
   (test-error "a compiled island sits in src/islands/ itself"
               (site "im-sub" '(("src/islands/lib/S.tsx" . "x")) "`(p (island (@ (component \"lib/S\") (client \"load\"))))")
               "src/islands/lib/S.js (or .ts, .tsx, .jsx) does not exist")
@@ -1850,6 +1863,57 @@
               (site "im-none" '() "`(p (island (@ (component \"Nope\") (client \"load\"))))")
               "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
   (putenv "CHEZSTRO_NODE" ""))
+
+;; chezstro-ui2.3
+(group "minify"
+  (define (styled name config)
+    (let ([root (make-project name `(("src/components/C.ss" . "(define-component (C) `(p (style \"p { color : red ; }\") \"x\"))")
+                                     ("src/styles/g.css" . "a {\n  color : blue ;\n}\n")
+                                     ("src/pages/index.ss" . "`(html (head (Stylesheet (@ (src \"g.css\")))) (body (C)))")
+                                     ,@(if config (list (cons "chezstro.config.ss" config)) '())))])
+      (build-site root)
+      (let* ([html (read-file-string (path-join root "dist/index.html"))]
+             [i (string-contains html "/_assets/css/")]
+             [sheet (read-file-string (path-join root "dist" (substring html (+ i 1) (string-contains html "\"" i))))])
+        (list (and (string-contains html "{color :red}") #t) sheet))))
+  (test "whitespace and comments go; strings, url() and notices stay"
+        (map minify-css
+             '("a :hover , b > c {\n  color : red ;\n  margin: calc(1px + 2px) !important ;\n}\n"
+               "/* x */ a{b:c} /*! keep */ @media (min-width: 600px) { a { x: \"  s ; } \" } }"
+               "a { background: url( a.png ) no-repeat; content: 'it\\'s' }"
+               "a{x:y;}b{}  c{--v: 1 2}"
+               "div/**/p{}"
+               "a{x:1;;}"))
+        '("a :hover,b > c{color :red;margin:calc(1px + 2px)!important}"
+          "a{b:c}/*! keep */ @media (min-width:600px){a{x:\"  s ; } \"}}"
+          "a{background:url( a.png ) no-repeat;content:'it\\'s'}"
+          "a{x:y}b{}c{--v:1 2}"
+          "div/**/p{}"
+          "a{x:1;}"))
+  ;; chezstro-ui2.3
+  (test "escapes are text: quotes, ; } : , and hex escapes with their space"
+        (map minify-css
+             '(".b\\:c-\\[\\'\\'\\]::before { x: ''; } .t::after { content: 'a  b'; }"
+               ".a{font-family:x\\;}.b{color:red}"
+               ".x\\} .y, .w\\: .z, .e\\, .f {}"
+               ".u\\31  .v {}"
+               ".p/**/:hover, .q/* c */.r, a /* c */ b {}"
+               "@media screen and/**/(min-width: 1px){}"))
+        '(".b\\:c-\\[\\'\\'\\]::before{x:''}.t::after{content:'a  b'}"
+          ".a{font-family:x\\;}.b{color:red}"
+          ".x\\} .y,.w\\: .z,.e\\, .f{}"
+          ".u\\31  .v{}"
+          ".p:hover,.q.r,a b{}"
+          "@media screen and/**/(min-width:1px){}"))
+  (test "a build minifies scoped styles and stylesheets"
+        (styled "min-on" #f)
+        '(#t "a{color :blue}"))
+  (test "(minify . #f) keeps them as written"
+        (styled "min-off" "((minify . #f))")
+        '(#f "a {\n  color : blue ;\n}\n"))
+  (test "dev doesn't minify"
+        (parameterize ([current-dev? #t]) (minify-output?))
+        #f))
 
 ;; chezstro-2tg.5
 (group "fonts"
