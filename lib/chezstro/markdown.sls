@@ -971,7 +971,8 @@
                              (split-table-row (cadr lines)))]
                 [cell (lambda (tag text align)
                         (if align
-                            `(,tag (@ (style ,(string-append "text-align:" align))) ,@(parse-inline text))
+                            ;; chezstro-ui2.8: GFM's align, which a CSP allows
+                            `(,tag (@ (align ,align)) ,@(parse-inline text))
                             `(,tag ,@(parse-inline text))))]
                 [ncols (length header)])
            (let collect ([ls (cddr lines)] [rows '()])
