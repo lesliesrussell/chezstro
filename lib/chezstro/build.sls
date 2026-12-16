@@ -486,6 +486,14 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                     (unless (exists (lambda (seg) (string-prefix? "." seg)) (path-split-segments rel))
                       (copy-file (path-join src rel) (path-join bundle "project" "src" rel))))
                   (directory-walk src)))
+      ;; chezstro-r4d.8: integration files may live outside src/
+      (for-each (lambda (i)
+                  (when (and (string? i) (string-suffix? ".ss" i)
+                             (not (string-prefix? "/" i))
+                             (not (member ".." (path-split-segments i)))
+                             (file-regular? (path-join root i)))
+                    (copy-file (path-join root i) (path-join bundle "project" i))))
+                (let ([is (config-ref 'integrations '())]) (if (list? is) is '())))
       (write-file-string (path-join bundle "entry.ss") server-entry-script)
       (write-file-string (path-join bundle "run") server-run-script)
       (chmod (path-join bundle "run") #o755)))
@@ -741,14 +749,15 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                            (lambda (name)
                                              (let ([f (path-join out-dir name)])
                                                (and (file-exists? f) (read-file-string f))))))))
+               ;; chezstro-x8u: build-done hooks (the sitemap is one)
+               (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
+                         (integration-procs integrations 'build-done))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server
+               ;; chezstro-r4d.8: after build-done hooks, which needn't see it
                (when (and (eq? (adapter) 'standalone) (not dev?) (not (build-out-dir-override)))
                  (when (pair? (deploy-targets (config-ref 'deploy #f)))
                    (fail "(adapter . standalone) builds a server; it can't be combined with deploy"))
                  (write-server-bundle! root out-dir))
-               ;; chezstro-x8u: build-done hooks (the sitemap is one)
-               (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
-                         (integration-procs integrations 'build-done))
                (set-active-integrations! integrations))
              (make-build-result (reverse pages) out-dir
                                 (- (real-time) start)

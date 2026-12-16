@@ -35,6 +35,7 @@ Options for new:
 
 Options for dev, preview and serve:
   --open        (dev) open the browser once the server is up
+  --no-hotkeys  (dev) don't read o/r/q commands from the terminal
   --port <n>    port to listen on (default $PORT, else 4321)
   --host <ip>   address to bind (default $HOST, else 127.0.0.1;
                 IPv6 too: ::1, ::)
@@ -49,13 +50,15 @@ Options for dev, preview and serve:
 
 ;; Split argv into positional args and an alist of --options.
 ;; chezstro-r4d.2: flags in boolean-flags never take a value; --name=value
-;; works; -y is --yes; repeated options (--add a --add b) all appear in the alist.
-(define boolean-flags '(yes no-git git dry-run no-ai help version open))
+;; works; -y is --yes; repeated options (--add a --add b) all appear in the
+;; alist, newest first.
+(define boolean-flags '(yes no-git git dry-run no-ai help version open no-hotkeys))  ; chezstro-r4d.8
 
 (define (parse-args args)
   (let loop ([args args] [pos '()] [opts '()])
     (cond
-      [(null? args) (values (reverse pos) (reverse opts))]
+      ;; chezstro-r4d.8: opts stay newest first, so the last --port wins
+      [(null? args) (values (reverse pos) opts)]
       [(member (car args) '("-y")) (loop (cdr args) pos (cons '(yes . #t) opts))]
       [(member (car args) '("-h")) (loop (cdr args) pos (cons '(help . #t) opts))]
       [(string-prefix? "--" (car args))
@@ -92,6 +95,7 @@ Options for dev, preview and serve:
           [(string? h) h]
           [h (die "--host needs an address")]
           [(and env (ip-literal? env)) env]
+          [(equal? env "localhost") "127.0.0.1"]   ; chezstro-r4d.8
           [else
            (when (and env (not (string=? env "")))
              (printf "  (ignoring HOST=~a: not an IP address)\n" env))
@@ -106,7 +110,11 @@ Options for dev, preview and serve:
     ;; chezstro-px0
     (for-each (lambda (rt) (printf "  λ src/pages/~a  (on demand)\n" (route-file rt))) (build-result-on-demand r))
     (printf "\n  ✓ ~a built into ~a in ~ams\n"  ; chezstro-r4d.1
-            (plural (length (build-result-pages r)) "page") (build-result-out-dir r) (build-result-millis r))))
+            (plural (length (build-result-pages r)) "page") (build-result-out-dir r) (build-result-millis r))
+    ;; chezstro-r4d.8
+    (when (file-directory? (path-join (build-result-out-dir r) "_server"))
+      (printf "  ✓ standalone server in ~a: run sh ~a\n    (it holds your sources: deploy it as a server, not to a static file host)\n"
+              (path-join (build-result-out-dir r) "_server") (path-join (build-result-out-dir r) "_server" "run")))))
 
 ;; chezstro-s5o
 (define (run-check dir)
@@ -171,33 +179,56 @@ Options for dev, preview and serve:
 
 ;; Resolve a template name to a directory, calling k with it. Git templates
 ;; are cloned into a temporary directory that is removed afterwards.
+;; chezstro-r4d.8: errors here raise (never exit) so a fetched clone is
+;; always removed; the clone lives in a fresh mktemp -d directory.
+(define (make-temp-dir)
+  (let* ([p (process "mktemp -d \"${TMPDIR:-/tmp}/chezstro-template.XXXXXXXX\"")]
+         [line (get-line (car p))])
+    (close-port (car p)) (close-port (cadr p))
+    (unless (and (string? line) (file-directory? line)) (error 'chezstro "could not create a temporary directory"))
+    line))
+
 (define (with-template home spec k)
   (define (check dir what)
-    (unless (file-directory? dir) (die "template ~a not found" what))
+    (unless (file-directory? dir) (error 'chezstro (format "template ~a not found" what)))
     (unless (file-directory? (path-join dir "src/pages"))
-      (die "~a doesn't look like a chezstro project (no src/pages/)" what))
+      (error 'chezstro (format "~a doesn't look like a chezstro project (no src/pages/)" what)))
+    (let ([links (template-symlinks dir)])
+      (unless (null? links)
+        (printf "  skipping ~a in the template: ~a\n" (plural (length links) "symbolic link") (string-join links ", "))))
     dir)
+  (define (first-segment s) (car (string-split s #\/)))
   (cond
     [(builtin-template-dir home spec) => (lambda (dir) (k (check dir spec)))]
     [(file-directory? spec) (k (check spec spec))]
+    ;; a/b where a/ exists here is a mistyped local path, not a GitHub repo
+    [(and (string-index spec #\/) (not (string-index spec #\:)) (file-directory? (first-segment spec)))
+     (error 'chezstro (format "template ~a not found (no such directory)" spec))]
     [(parse-git-spec spec)
      => (lambda (g)
-          (unless (have-git?) (die "git is needed to fetch ~a" spec))
-          (let ([tmp (path-join (or (getenv "TMPDIR") "/tmp")
-                                (format "chezstro-template-~a-~a" (time-second (current-time)) (random 1000000)))])
-            (dynamic-wind
-              void
-              (lambda ()
-                (printf "  fetching ~a~a ...\n" (car g) (if (cadr g) (string-append " #" (cadr g)) ""))
-                (unless (zero? (system (format "git clone --quiet --depth 1 ~a -- ~a ~a"
-                                               (if (cadr g) (string-append "--branch " (shell-quote (cadr g))) "")
-                                               (shell-quote (car g)) (shell-quote tmp))))
-                  (die "could not clone ~a" (car g)))
-                (k (check (if (caddr g) (path-join tmp (caddr g)) tmp) spec)))
-              (lambda () (when (file-exists? tmp) (remove-tree tmp))))))]
+          (unless (have-git?) (error 'chezstro (format "git is needed to fetch ~a" spec)))
+          (let* ([tmp (make-temp-dir)] [repo (path-join tmp "repo")])
+            (guard (c [#t (remove-tree tmp) (raise c)])
+              (printf "  fetching ~a~a ...\n" (car g) (if (cadr g) (string-append " #" (cadr g)) ""))
+              (unless (zero? (system (format "git clone --quiet --depth 1 ~a -- ~a ~a"
+                                             (if (cadr g) (string-append "--branch " (shell-quote (cadr g))) "")
+                                             (shell-quote (car g)) (shell-quote repo))))
+                (error 'chezstro (format "could not clone ~a" (car g))))
+              (let ([dir (if (caddr g) (path-join repo (caddr g)) repo)])
+                ;; the sub directory must be real directories all the way down
+                (when (caddr g)
+                  (let loop ([segs (string-split (caddr g) #\/)] [at repo])
+                    (unless (null? segs)
+                      (let ([next (path-join at (car segs))])
+                        (when (file-symbolic-link? next)
+                          (error 'chezstro (format "~a is a symbolic link in the template repository" (caddr g))))
+                        (loop (cdr segs) next)))))
+                (let ([r (k (check dir spec))])
+                  (remove-tree tmp)
+                  r)))))]
     [else
-     (die "unknown template ~s; try one of: ~a, a directory, or user/repo"
-          spec (string-join (map car builtin-templates) ", "))]))
+     (error 'chezstro (format "unknown template ~s; try one of: ~a, a directory, or user/repo"
+                              spec (string-join (map car builtin-templates) ", ")))]))
 
 (define (run-new pos opts)
   (let* ([home (or (getenv "CHEZSTRO_HOME") (die "CHEZSTRO_HOME is not set; run via bin/chezstro"))]
@@ -216,7 +247,7 @@ Options for dev, preview and serve:
          [title (let ([t (alist-ref opts 'title)]) (if (string? t) t (title-from-dir dest)))]
          ;; chezstro-r4d.3: --add may repeat; names are checked before anything is written
          [adds (map (lambda (o) (if (string? (cdr o)) (cdr o) (die "--add needs a name")))
-                    (filter (lambda (o) (eq? (car o) 'add)) opts))]
+                    (reverse (filter (lambda (o) (eq? (car o) 'add)) opts)))]   ; chezstro-r4d.8: in order
          [_ (for-each (lambda (a) (unless (or (assoc a known-additions) (string-suffix? ".ss" a))
                                     (die "--add: don't know ~s; try ~a" a (string-join (map car known-additions) ", "))))
                       adds)]
@@ -230,6 +261,11 @@ Options for dev, preview and serve:
                      [else (and (alist-ref opts 'yes) #t)])])
     (with-template home template
       (lambda (dir)
+        ;; chezstro-r4d.8: local integration files must be in the template
+        (for-each (lambda (a)
+                    (when (and (not (assoc a known-additions)) (not (file-regular? (path-join dir a))))
+                      (error 'chezstro (format "--add ~a: no such file in the template" a))))
+                  adds)
         (let ([plan (plan-project dir `((title . ,title) (template . ,template) (no-ai . ,(alist-ref opts 'no-ai #f))))])
           (if (alist-ref opts 'dry-run)
               (begin
@@ -239,9 +275,15 @@ Options for dev, preview and serve:
                 (when git? (printf "  would run git init and commit\n"))
                 (newline))
               (begin
-                (apply-plan! dest plan)
-                (printf "\n  ✓ created ~a from the ~a template (~a)\n" dest template (plural (length plan) "file"))
-                (report-additions dest adds)  ; chezstro-r4d.3
+                ;; chezstro-r4d.8: a failure part way removes what was written
+                (let ([existed? (file-directory? dest)])
+                  (guard (c [#t (if existed?
+                                    (for-each (lambda (n) (remove-tree (path-join dest n))) (directory-list dest))
+                                    (remove-tree dest))
+                                (raise c)])
+                    (apply-plan! dest plan)
+                    (printf "\n  ✓ created ~a from the ~a template (~a)\n" dest template (plural (length plan) "file"))
+                    (report-additions dest adds)))  ; chezstro-r4d.3
                 (when git?
                   (if (zero? (system (format "cd ~a && git init -q && git add -A && git commit -q -m ~a >/dev/null 2>&1"
                                              (shell-quote dest) (shell-quote "Initial commit from chezstro"))))
@@ -298,7 +340,9 @@ Options for dev, preview and serve:
   (let* ([home (or (getenv "CHEZSTRO_HOME") "?")]
          [chez (let* ([v (scheme-version)] [p "Chez Scheme Version "])
                  (if (string-prefix? p v) (substring v (string-length p) (string-length v)) v))]
-         [config (load-config dir)]
+         [config (guard (c [#t (die "can't read ~a: ~a" (path-join dir "chezstro.config.ss")   ; chezstro-r4d.8
+                                    (car (string-split (condition->string c) #\newline)))])
+                   (load-config dir))]
          [show (lambda (label value) (printf "  ~13a ~a\n" label value))]
          [none (lambda (v) (if (or (not v) (null? v)) "none" v))]
          [list-of (lambda (xs) (if (null? xs) "none" (string-join (map (lambda (x) (format "~a" x)) xs) ", ")))])
@@ -340,7 +384,9 @@ Options for dev, preview and serve:
           [(string=? cmd "build") (run-build (project-dir rest))]
           [(string=? cmd "dev")   ; chezstro-r4d.7: --open, and hotkeys in a terminal
            (serve-dev (project-dir rest) (host-opt opts) (port-opt opts)
-                      (cons 'open (and (alist-ref opts 'open) #t)) (cons 'hotkeys (tty?)))]
+                      (cons 'open (and (alist-ref opts 'open) #t))
+                      ;; chezstro-r4d.8: only for the terminal's foreground job
+                      (cons 'hotkeys (and (not (alist-ref opts 'no-hotkeys)) (tty?) (foreground-terminal?))))]
           [(string=? cmd "info") (run-info (project-dir rest))]  ; chezstro-r4d.7
           [(member cmd '("preview" "serve"))   ; chezstro-px0
            (serve-preview (project-dir rest) (host-opt opts) (port-opt opts) cmd)]

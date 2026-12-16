@@ -9,6 +9,7 @@
           parse-size http-date static-cache-control  ; chezstro-r4d.4
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           browse-url  ; chezstro-r4d.7
+          foreground-terminal? hashed-asset?  ; chezstro-r4d.8
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -52,6 +53,15 @@
   (define SO_RCVTIMEO (if macos? #x1006 20))
   (define SO_SNDTIMEO (if macos? #x1005 21))   ; chezstro-hxn
   (define SIGPIPE 13)
+  ;; chezstro-r4d.8: dev hotkeys
+  (define SIGTTIN 21)   ; same on macOS and Linux
+  (define c-exit (foreign-procedure "exit" (int) void))   ; ends the process from any thread
+  (define c-getpgrp (foreign-procedure "getpgrp" () int))
+  (define c-tcgetpgrp (foreign-procedure "tcgetpgrp" (int) int))
+  ;; stdin is a terminal and this process is its foreground job (a background
+  ;; job reading the terminal would be stopped by SIGTTIN)
+  (define (foreground-terminal?)
+    (let ([fg (c-tcgetpgrp 0)]) (and (> fg 0) (= fg (c-getpgrp)))))
   (define SIG_IGN 1)
 
   (define (sockaddr-in host port)
@@ -211,8 +221,18 @@
   ;; immutable; everything else revalidates with ETag / Last-Modified.
   (define cache-static? #f)
 
+  ;; chezstro-r4d.8: chezstro's image names carry an 8-character hash
+  ;; (photo.3knroetu.800w.avif); other files a site puts in _assets/ don't
+  (define (hashed-asset? name)
+    (let ([parts (string-split name #\.)])
+      (and (>= (length parts) 3)
+           (exists (lambda (p) (and (= (string-length p) 8)
+                                    (for-all (lambda (c) (or (char-numeric? c) (char<=? #\a c #\z))) (string->list p))))
+                   (cdr parts)))))
+
   (define (static-cache-control base path)
-    (if (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
+    (if (and (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
+             (hashed-asset? (let ([segs (path-split-segments path)]) (if (null? segs) "" (car (last-pair segs))))))
         "public, max-age=31536000, immutable"
         "public, max-age=0, must-revalidate"))
 
@@ -524,9 +544,11 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
          (if cache-static?
              ;; chezstro-r4d.4
              (let* ([file (cdr r)]
-                    [secs (time-second (file-modification-time file))]
+                    [mtime (file-modification-time file)]
+                    [secs (time-second mtime)]
                     [bytes (read-file-bytes file)]
-                    [etag (format "W/\"~x-~x\"" (bytevector-length bytes) secs)]
+                    ;; chezstro-r4d.8: nanoseconds, so a same-second rebuild changes it
+                    [etag (format "W/\"~x-~x-~x\"" (bytevector-length bytes) secs (time-nanosecond mtime))]
                     [modified (http-date secs)]
                     [h (lambda (name) (let ([p (assoc name headers)]) (and p (cdr p))))]
                     [inm (h "if-none-match")]
@@ -621,10 +643,18 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   ;; Host and port from args (--host/--port), else HOST/PORT, else the
   ;; defaults. HOST counts only as an IP address: some shells export the
   ;; machine name in it. -> (values host port), or raises.
-  (define (ip-literal? s)
-    (and (> (string-length s) 0)
-         (or (and (string-index s #\:) #t)
-             (for-all (lambda (c) (or (char-numeric? c) (char=? c #\.))) (string->list s)))))
+  (define (ip-literal? s)   ; chezstro-r4d.8: dotted quad, or hex digits and colons
+    (let ([cs (string->list s)])
+      (and (> (string-length s) 0)
+           (if (memv #\: cs)
+               (and (for-all (lambda (c) (or (char-numeric? c) (memv (char-downcase c) '(#\a #\b #\c #\d #\e #\f #\: #\.)))) cs)
+                    (guard (c [#t #f]) (and (parse-ipv6 s) #t)))
+               (let ([parts (string-split s #\.)])
+                 (and (= (length parts) 4)
+                      (for-all (lambda (p) (let ([n (string->number p)])
+                                             (and (> (string-length p) 0) (for-all char-numeric? (string->list p))
+                                                  n (<= 0 n 255))))
+                               parts)))))))
 
   (define (listen-address args)
     (define (arg name)
@@ -633,7 +663,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               [(string=? (car as) name) (if (pair? (cdr as)) (cadr as) (error 'serve (format "~a needs a value" name)))]
               [(string-prefix? (string-append name "=") (car as)) (substring (car as) (+ 1 (string-length name)) (string-length (car as)))]
               [else (loop (cdr as))])))
-    (let* ([h (or (arg "--host") (let ([e (getenv "HOST")]) (and e (ip-literal? e) e)) "127.0.0.1")]
+    (let* ([h (or (arg "--host")
+                  (let ([e (getenv "HOST")]) (and e (or (ip-literal? e) (string=? e "localhost")) e))   ; chezstro-r4d.8
+                  "127.0.0.1")]
            [p (or (arg "--port") (let ([e (getenv "PORT")]) (and e (not (string=? e "")) e)) "4321")]
            [n (string->number p)])
       (unless (and n (exact? n) (integer? n) (<= 0 n 65535))
@@ -707,6 +739,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   ;; One command per line on stdin: o(pen), r(ebuild), q(uit), h(elp).
   (define (start-hotkeys! actions)
+    ;; chezstro-r4d.8: if the job is later put in the background, read fails
+    ;; with EIO instead of the whole server being stopped
+    (c-signal SIGTTIN SIG_IGN)
     (fork-thread
       (lambda ()
         (let ([buf (make-bytevector 256)])
@@ -773,7 +808,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               (start-hotkeys!
                 (list (cons #\o (lambda () (browse-url url)))
                       (cons #\r (lambda () (with-mutex render-lock (rebuild!))))
-                      (cons #\q (lambda () (printf "  bye\n") (exit 0)))
+                      (cons #\q (lambda () (printf "  bye\n") (flush-output-port (current-output-port)) (c-exit 0)))
                       (cons #\h (lambda () (printf "  o: open ~a   r: rebuild now   q: quit\n" url) (flush-output-port (current-output-port)))))))
             (when (alist-ref options 'open #f) (browse-url url)))
           (newline)

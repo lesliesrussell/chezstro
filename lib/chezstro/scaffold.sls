@@ -7,7 +7,8 @@
   (export builtin-templates builtin-template-dir parse-git-spec
           title-from-dir set-config-title readme-text agents-text
           plan-project apply-plan! template-files shell-quote
-          known-additions config-add-items add-integration)  ; chezstro-r4d.3
+          known-additions config-add-items add-integration  ; chezstro-r4d.3
+          template-symlinks)  ; chezstro-r4d.8
   (import (chezscheme) (chezstro util))
 
   ;; name, location under CHEZSTRO_HOME, one-line description
@@ -134,7 +135,11 @@
               (let ([segs (string-split rel #\/)])
                 (not (or (member (car segs) '("dist" ".chezstro-cache" ".git" "node_modules"))
                          (exists (lambda (s) (and (string-prefix? "." s) (not (member s '(".gitignore" ".dockerignore"))))) segs)))))
-            (directory-walk dir)))
+            (let-values ([(files links) (directory-walk/no-links dir)]) files)))  ; chezstro-r4d.8
+
+  ;; chezstro-r4d.8: symbolic links in a template are never copied or followed
+  (define (template-symlinks dir)
+    (let-values ([(files links) (directory-walk/no-links dir)]) links))
 
   ;; The plan: a list of (rel 'copy abs-source) and (rel 'write string).
   ;; options: alist with title, template (display name), no-ai.
@@ -192,51 +197,29 @@
        (import-map ("solid-js" . "https://esm.sh/solid-js@1")
                    ("solid-js/web" . "https://esm.sh/solid-js@1/web")))))
 
-  ;; Positions in config text. The scanner skips strings, characters and
-  ;; comments so parentheses inside them don't count.
-  (define (skip-atmosphere text i)
-    (let ([n (string-length text)])
-      (let loop ([i i])
-        (cond
-          [(>= i n) i]
-          [(char-whitespace? (string-ref text i)) (loop (+ i 1))]
-          [(char=? (string-ref text i) #\;)
-           (let eol ([j i]) (if (or (>= j n) (char=? (string-ref text j) #\newline)) (loop j) (eol (+ j 1))))]
-          [(and (< (+ i 1) n) (char=? (string-ref text i) #\#) (char=? (string-ref text (+ i 1)) #\|))
-           (let ([e (string-contains text "|#" (+ i 2))]) (loop (if e (+ e 2) n)))]
-          [else i]))))
+  ;; chezstro-r4d.8: positions come from Chez's own reader (annotations), so
+  ;; every lexical form (brackets, #; and nested #| |# comments, |sym|,
+  ;; vectors, chars) is understood exactly as load-config reads it.
+  (define (read-annotated text)
+    (let* ([sfd (make-source-file-descriptor "chezstro.config.ss" (open-bytevector-input-port (string->utf8 text)))]
+           [p (open-input-string text)])
+      (let-values ([(ann pos) (get-datum/annotations p sfd 0)])
+        (let-values ([(more _) (get-datum/annotations p sfd pos)])
+          (unless (eof-object? more)
+            (error 'chezstro "chezstro.config.ss must hold one alist")))
+        ann)))
 
-  ;; End (exclusive) of the datum starting at i.
-  (define (datum-end text i)
-    (let ([n (string-length text)])
-      (define (atom-end j)
-        (if (or (>= j n) (memv (string-ref text j) '(#\( #\) #\space #\tab #\newline #\return #\; #\")))
-            j
-            (atom-end (+ j 1))))
-      (cond
-        [(>= i n) (error 'chezstro "config ends too early")]
-        [(char=? (string-ref text i) #\")
-         (let loop ([j (+ i 1)])
-           (cond [(>= j n) (error 'chezstro "unterminated string in config")]
-                 [(char=? (string-ref text j) #\\) (loop (+ j 2))]
-                 [(char=? (string-ref text j) #\") (+ j 1)]
-                 [else (loop (+ j 1))]))]
-        [(and (< (+ i 1) n) (char=? (string-ref text i) #\#) (char=? (string-ref text (+ i 1)) #\\))
-         (atom-end (+ i 3))]
-        [(memv (string-ref text i) '(#\' #\` #\,)) (datum-end text (skip-atmosphere text (+ i 1)))]
-        [(char=? (string-ref text i) #\()
-         (let loop ([j (skip-atmosphere text (+ i 1))])
-           (cond [(>= j n) (error 'chezstro "unbalanced parentheses in config")]
-                 [(char=? (string-ref text j) #\)) (+ j 1)]
-                 [else (loop (skip-atmosphere text (datum-end text j)))]))]
-        [else (atom-end i)])))
+  (define (ann-start a) (source-object-bfp (annotation-source a)))
+  (define (ann-end a) (source-object-efp (annotation-source a)))
 
   ;; Add items to the list under key in the config alist text, keeping
   ;; comments and layout. Items already present are skipped; for alist items
   ;; ("pkg" . url) presence means the same car. Returns (values new-text added).
   (define (config-add-items text key items)
-    (let* ([config (if (string-blank? text) '() (read (open-input-string text)))]
-           [_ (unless (list? config) (error 'chezstro "chezstro.config.ss must hold one alist"))]
+    (let* ([ann (if (string-blank? text) #f (read-annotated text))]
+           [config (if ann (annotation-stripped ann) '())]
+           [_ (unless (and (list? config) (for-all pair? config))
+                (error 'chezstro "chezstro.config.ss must hold one alist"))]
            [current (let ([e (assq key config)]) (if e (cdr e) '()))]
            [_ (unless (list? current) (error 'chezstro (format "~a in the config must be a list" key)))]
            [present? (lambda (item)
@@ -244,46 +227,41 @@
                            (exists (lambda (c) (and (pair? c) (equal? (car c) (car item)))) current)
                            (member item current)))]
            [new (filter (lambda (i) (not (present? i))) items)]
-           [render (lambda (items) (string-join (map (lambda (i) (format "~s" i)) items) " "))])
+           [indent (if (eq? key 'import-map) "\n               " " ")]
+           [render (lambda (items sep) (string-join (map (lambda (i) (format "~s" i)) items) sep))]
+           [splice (lambda (at str) (string-append (substring text 0 at) str (substring text at (string-length text))))])
+      (define (result new-text)
+        ;; the edit must leave every new item in the live value of key
+        (let* ([c (guard (x [#t #f]) (annotation-stripped (read-annotated new-text)))]
+               [v (and (list? c) (assq key c))])
+          (unless (and v (list? (cdr v))
+                       (for-all (lambda (i) (if (pair? i) (assoc (car i) (cdr v)) (member i (cdr v)))) new))
+            (error 'chezstro "could not edit chezstro.config.ss safely; add it by hand"))
+          (values new-text new)))
       (cond
         [(null? new) (values text '())]
-        [(string-blank? text)
-         (values (format "((~a . (~a)))\n" key (render new)) new)]
-        [(assq key config)
-         ;; find the entry at depth 1 and the list holding its items
-         (let* ([open (skip-atmosphere text 0)]
-                [entry (let loop ([j (skip-atmosphere text (+ open 1))])
-                         (let ([end (datum-end text j)])
-                           (if (and (char=? (string-ref text j) #\()
-                                    (let ([k (skip-atmosphere text (+ j 1))])
-                                      (string=? (substring text k (datum-end text k)) (symbol->string key))))
-                               j
-                               (loop (skip-atmosphere text end)))))]
-                [after-key (skip-atmosphere text (datum-end text (skip-atmosphere text (+ entry 1))))]
-                [insert-at
-                 (if (and (char=? (string-ref text after-key) #\.)
-                          (char=? (string-ref text (skip-atmosphere text (+ after-key 1))) #\())
-                     (- (datum-end text (skip-atmosphere text (+ after-key 1))) 1)
-                     (- (datum-end text entry) 1))]
-                [indent (if (eq? key 'import-map) "\n               " " ")]
-                [sep (if (char=? (string-ref text (- insert-at 1)) #\() "" indent)])
-           (values (string-append (substring text 0 insert-at) sep
-                                  (string-join (map (lambda (i) (format "~s" i)) new) indent)
-                                  (substring text insert-at (string-length text)))
-                   new))]
+        [(not ann) (result (format "((~a . (~a)))\n" key (render new " ")))]
         [else
-         ;; new entry before the alist's closing paren
-         (let* ([open (skip-atmosphere text 0)]
-                [close (- (datum-end text open) 1)]
-                [empty? (= (skip-atmosphere text (+ open 1)) close)])
-           (values (string-append (substring text 0 close)
-                                  (if empty? "" "\n ")
-                                  (format "(~a . (~a))" key
-                                          (if (eq? key 'import-map)
-                                              (string-join (map (lambda (i) (format "~s" i)) new) "\n               ")
-                                              (render new)))
-                                  (substring text close (string-length text)))
-                   new))])))
+         (let* ([entries (annotation-expression ann)]
+                [entry (find (lambda (e) (let ([d (annotation-stripped e)]) (and (pair? d) (eq? (car d) key)))) entries)])
+           (if entry
+               ;; (key a b) reads as a list of annotations; (key . (a b)) as a
+               ;; pair whose cdr annotates the inner list (positions included)
+               (let loop ([rest (cdr (annotation-expression entry))] [items '()] [inner #f])
+                 (cond
+                   [(annotation? rest)
+                    (loop (annotation-expression rest) items rest)]
+                   [(pair? rest) (loop (cdr rest) (cons (car rest) items) inner)]
+                   [(pair? items)   ; after the last existing item
+                    (result (splice (ann-end (car items)) (string-append indent (render new indent))))]
+                   [inner           ; inside the empty inner list
+                    (result (splice (+ (ann-start inner) 1) (render new indent)))]
+                   [else            ; (key): before its closing paren
+                    (result (splice (- (ann-end entry) 1) (string-append " " (render new indent))))]))
+               ;; a new entry before the alist's closing paren
+               (let ([close (- (ann-end ann) 1)])
+                 (result (splice close (string-append (if (null? entries) "" "\n ")
+                                                      (format "(~a . (~a))" key (render new indent))))))))])))
 
   ;; Add a known integration or a local integration file to the project's
   ;; config, writing the file. Returns (values description key added-items).

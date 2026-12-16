@@ -6,6 +6,7 @@
           string-contains string-split string-join string-trim string-trim-left
           string-trim-right string-replace-all string-blank? string-downcase*
           path-join path-split-segments mkdir-p directory-walk
+          directory-walk/no-links  ; chezstro-r4d.8
           read-file-string write-file-string read-file-bytes write-file-bytes
           copy-file copy-directory remove-tree file-mtime
           alist-ref alist-ref* condition->string slugify
@@ -136,6 +137,24 @@
                     (sort string<? (directory-list full))))))
     (if (file-directory? dir) (walk "") '()))
 
+  ;; chezstro-r4d.8: like directory-walk, but symbolic links (to files or
+  ;; directories) are skipped, never followed. -> (values files links)
+  (define (directory-walk/no-links dir)
+    (let ([links '()])
+      (define (walk rel)
+        (let ([full (if (string=? rel "") dir (path-join dir rel))])
+          (apply append
+                 (map (lambda (name)
+                        (let* ([r (if (string=? rel "") name (path-join rel name))] [f (path-join dir r)])
+                          (cond
+                            [(file-symbolic-link? f) (set! links (cons r links)) '()]
+                            [(file-directory? f) (walk r)]
+                            [(file-regular? f) (list r)]
+                            [else '()])))
+                      (sort string<? (directory-list full))))))
+      (let ([files (if (file-directory? dir) (walk "") '())])
+        (values files (reverse links)))))
+
   (define (read-file-string path)
     (call-with-port (open-file-input-port path (file-options) (buffer-mode block) (make-transcoder (utf-8-codec)))
       get-string-all))
@@ -162,6 +181,8 @@
 
   (define (remove-tree path)
     (cond
+      ;; chezstro-r4d.8: a link is removed, never followed
+      [(file-symbolic-link? path) (delete-file path)]
       [(file-directory? path)
        (for-each (lambda (name) (remove-tree (path-join path name))) (directory-list path))
        (delete-directory path)]

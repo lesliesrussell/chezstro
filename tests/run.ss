@@ -920,10 +920,35 @@
   (test-error "zero size" (parse-size 0) "max-body")
   (test "http-date epoch" (http-date 0) "Thu, 01 Jan 1970 00:00:00 GMT")
   (test "http-date" (http-date 1700000000) "Tue, 14 Nov 2023 22:13:20 GMT")
-  (test "hashed assets are immutable" (static-cache-control "/" "/_assets/a.1x2y.webp") "public, max-age=31536000, immutable")
-  (test "under a base" (static-cache-control "/docs/" "/docs/_assets/a.webp") "public, max-age=31536000, immutable")
+  (test "hashed assets are immutable" (static-cache-control "/" "/_assets/dusk.3knroetu.800w.avif") "public, max-age=31536000, immutable")
+  (test "under a base" (static-cache-control "/docs/" "/docs/_assets/a.0123abcd.webp") "public, max-age=31536000, immutable")
   (test "pages revalidate" (static-cache-control "/" "/about/") "public, max-age=0, must-revalidate")
-  (test "not a prefix match" (static-cache-control "/" "/x/_assets/a.webp") "public, max-age=0, must-revalidate"))
+  (test "not a prefix match" (static-cache-control "/" "/x/_assets/a.0123abcd.webp") "public, max-age=0, must-revalidate")
+  ;; chezstro-r4d.8
+  (test "unhashed files in _assets revalidate" (static-cache-control "/" "/_assets/logo.png") "public, max-age=0, must-revalidate")
+  (test "hash shape" (map hashed-asset? '("a.3knroetu.avif" "a.3KNROETU.avif" "a.short.avif" "3knroetu.avif" "a.3knroetu")) '(#t #f #f #f #f))
+  (test "ip literals" (map ip-literal? '("::" "fe80::1" "::ffff:1.2.3.4" "name:80" "a:b" "1.2.3" "256.0.0.1" "10.0.0.1")) '(#t #t #t #f #f #f #f #t)))
+
+;; chezstro-r4d.8: every link target is inside tests/.tmp
+(group "symlinks"
+  (let* ([base (path-join tmp "links")]
+         [victim (path-join base "victim")]
+         [t (path-join base "tpl")])
+    (remove-tree base)
+    (write-file-string (path-join victim "keep.txt") "important")
+    (write-file-string (path-join t "src/pages/index.ss") "\"x\"")
+    (write-file-string (path-join base "secret.txt") "TOP SECRET")
+    (system (format "ln -s ../victim ~a && ln -s ../secret.txt ~a"
+                    (path-join t "dirlink") (path-join t "public_key")))
+    (let-values ([(files links) (directory-walk/no-links t)])
+      (test "walk skips links" (list files links) '(("src/pages/index.ss") ("dirlink" "public_key"))))
+    (test "template copies no links" (map car (plan-project t '((title . "T") (template . "t") (no-ai . #t))))
+          '("src/pages/index.ss" ".gitignore" "README.md"))
+    (remove-tree t)
+    (test "remove-tree deletes links, not their targets"
+          (list (file-exists? t) (read-file-string (path-join victim "keep.txt")) (read-file-string (path-join base "secret.txt")))
+          '(#f "important" "TOP SECRET"))
+    (remove-tree base)))
 
 ;; ------------------------------------------------------------ deploy
 ;; chezstro-r4d.5
@@ -962,7 +987,8 @@
 ;; chezstro-r4d.6
 (group "standalone"
   (let* ([root (make-project "standalone"
-                 '(("chezstro.config.ss" . "((adapter . standalone))")
+                 '(("chezstro.config.ss" . "((adapter . standalone) (integrations . (\"plugins/x.ss\")))")
+                   ("plugins/x.ss" . "(integration \"x\")")
                    ("src/pages/index.ss" . "(define prerender #f) \"x\"")
                    ("src/pages/.secret.ss" . "\"hidden\"")))]
          [out (build-result-out-dir (build-site root))]
@@ -970,8 +996,8 @@
     (test "bundle files"
           (map (lambda (f) (file-exists? (path-join b f)))
                '("run" "entry.ss" "lib/chezstro/server.sls" "lib/chezstro/build.sls" "project/chezstro.config.ss"
-                 "project/src/pages/index.ss" "project/src/pages/.secret.ss"))
-          '(#t #t #t #t #t #t #f))
+                 "project/src/pages/index.ss" "project/src/pages/.secret.ss" "project/plugins/x.ss"))
+          '(#t #t #t #t #t #t #f #t))
     (test "every library is bundled"
           (sort string<? (filter (lambda (f) (string-suffix? ".sls" f)) (directory-list (path-join b "lib/chezstro"))))
           (sort string<? (filter (lambda (f) (string-suffix? ".sls" f)) (directory-list "lib/chezstro"))))
@@ -1050,7 +1076,7 @@
                 (let-values ([(t added) (config-add-items text key items)]) (list t added)))])
     (test "append to dotted list, parens in comments and strings ignored"
           (edit ";; (x\n((title . \"a ) b\") ; )\n (integrations . (\"x.ss\" #| ) |#)))\n" 'integrations '("sitemap"))
-          '(";; (x\n((title . \"a ) b\") ; )\n (integrations . (\"x.ss\" #| ) |# \"sitemap\")))\n" ("sitemap")))
+          '(";; (x\n((title . \"a ) b\") ; )\n (integrations . (\"x.ss\" \"sitemap\" #| ) |#)))\n" ("sitemap")))
     (test "undotted list" (edit "((integrations \"a\"))" 'integrations '("b")) '("((integrations \"a\" \"b\"))" ("b")))
     (test "empty list" (edit "((integrations . ()))" 'integrations '("b")) '("((integrations . (\"b\")))" ("b")))
     (test "new key" (edit "((base . \"/\"))\n" 'integrations '("sitemap")) '("((base . \"/\")\n (integrations . (\"sitemap\")))\n" ("sitemap")))
@@ -1063,7 +1089,23 @@
           '(("react-dom/client" . "y")))
     (test "key prefix doesn't match" (car (edit "((integrations-x . (1)))" 'integrations '("s")))
           "((integrations-x . (1))\n (integrations . (\"s\")))")
-    (test-error "non-list value" (edit "((integrations . \"s\"))" 'integrations '("x")) "must be a list"))
+    (test-error "non-list value" (edit "((integrations . \"s\"))" 'integrations '("x")) "must be a list")
+    ;; chezstro-r4d.8: review regressions (these hung or edited dead config)
+    (test "bracket entry" (edit "((title . \"x\")\n [integrations])" 'integrations '("sitemap"))
+          '("((title . \"x\")\n [integrations \"sitemap\"])" ("sitemap")))
+    (test "bracket entry with items" (car (edit "((title . \"x\") [import-map (\"vue\" . \"v\")])" 'import-map '(("react" . "r"))))
+          "((title . \"x\") [import-map (\"vue\" . \"v\")\n               (\"react\" . \"r\")])")
+    (test "#; datum comment is skipped"
+          (car (edit "((title . \"x\")\n #;\n (import-map (\"vue\" . \"2\"))\n (import-map (\"vue\" . \"3\")))" 'import-map '(("react" . "r"))))
+          "((title . \"x\")\n #;\n (import-map (\"vue\" . \"2\"))\n (import-map (\"vue\" . \"3\")\n               (\"react\" . \"r\")))")
+    (test "nested block comment"
+          (car (edit "((a . 1) #| x #| (integrations \"no\") |# (integrations) |# (integrations \"yes\"))" 'integrations '("s")))
+          "((a . 1) #| x #| (integrations \"no\") |# (integrations) |# (integrations \"yes\" \"s\"))")
+    (test "|sym| with a paren" (car (edit "((title . |a)b|) (integrations \"x\"))" 'integrations '("s")))
+          "((title . |a)b|) (integrations \"x\" \"s\"))")
+    (test "empty dotted list keeps its parens" (car (edit "((integrations . [ ]))" 'integrations '("s"))) "((integrations . [\"s\" ]))")
+    (test "bare key" (car (edit "((integrations))" 'integrations '("s"))) "((integrations \"s\"))")
+    (test-error "two data" (edit "((a . 1)) ((b . 2))" 'integrations '("s")) "one alist"))
   (let ([root (make-project "addp" '(("chezstro.config.ss" . "((site . \"https://x.dev\"))") ("src/integrations/l.ss" . "1")))])
     (let-values ([(what key added) (add-integration root "src/integrations/l.ss")])
       (test "add local integration" (list key added) '(integrations ("src/integrations/l.ss"))))

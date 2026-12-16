@@ -33,8 +33,9 @@ bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
 
 In a terminal, `dev` takes one-letter commands: `o` + enter opens the browser,
-`r` rebuilds now, `q` quits, `h` lists them. `dev --open` opens the browser
-when the server starts.
+`r` rebuilds now, `q` quits, `h` lists them. They are off when `dev` runs as a
+background job or with `--no-hotkeys`. `dev --open` opens the browser when the
+server starts.
 
 `check` builds into a scratch directory, which it then deletes, and leaves
 `dist/` alone. Schema and page errors fail it, just as they fail a build. It
@@ -90,15 +91,20 @@ chezstro new my-site --dry-run                           # list the files, write
 | `--dry-run` | print the plan |
 | `--no-ai` | skip `AGENTS.md` |
 
-The copy leaves out `dist/`, caches, `.git` and dotfiles other than
-`.gitignore`. It writes a `README.md` (unless the template has one), a
+The copy leaves out `dist/`, caches, `.git`, symbolic links (they are listed,
+never followed) and dotfiles other than `.gitignore` and `.dockerignore`.
+Remember that a template's pages are Scheme code that runs when you build, so
+only use templates you trust. A `a/b` path whose `a/` exists locally is never
+fetched from GitHub. It writes a `README.md` (unless the template has one), a
 `.gitignore`, and an `AGENTS.md` that explains the project to coding agents.
 `--add <name>` (repeatable) runs `chezstro add` on the new project.
 
 ### `chezstro add`
 
 `chezstro add <name>... [dir]` edits `chezstro.config.ss` in place. It keeps
-your comments and layout, and running it twice changes nothing.
+your comments and layout, and running it twice changes nothing. It reads the
+file with Chez's own reader, so brackets, `#;` and `#| |#` comments are
+understood, and it checks that the change took before writing.
 
 | Name | Adds |
 |---|---|
@@ -297,8 +303,9 @@ parallel, and on-demand rendering runs one request at a time. For production,
 run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
 
-Caching under `preview` and `serve`: images in `_assets/` have hashed names
-and are sent with `Cache-Control: public, max-age=31536000, immutable`. Other
+Caching under `preview` and `serve`: the images chezstro writes to `_assets/`
+have hashed names (`photo.3knroetu.800w.avif`) and are sent with
+`Cache-Control: public, max-age=31536000, immutable`. Other
 files get `public, max-age=0, must-revalidate` with an `ETag` and
 `Last-Modified`, so a revalidation costs a `304`. On-demand responses are
 `no-store` unless the page calls `(set-header! "Cache-Control" ...)`. `dev`
