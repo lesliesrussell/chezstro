@@ -866,6 +866,33 @@
               ("index.html" "<img src=\"/docs/logo.png\"> has no alt attribute")
               ("index.html" "broken link /docs/gone.png")))
       (test "check leaves no output" (list (file-exists? (path-join root "dist")) (file-exists? (path-join root ".chezstro-cache/check"))) '(#f #f))))
+  ;; chezstro-2tg.7
+  (let ([root (make-project "check-static"
+                '(("src/components/Card.ss" . "(define-component (Card title [href \"#\"]) `(a (@ (href ,href)) ,title (slot)))\n(define-component (Open) `(i ,(prop-ref props 'x)))\n(define-component (Bad) `(p ,(strng-upcase \"x\")))\n(define (helper x) x)")
+                  ("src/pages/index.ss" . "(define items (list 1 2))\n(define (fmt x) (numbr->string x))\n`(html (head (title \"t\")) (body (Card (@ (titel \"D\") (href \"/\")) (p \"x\")) (Open (@ (anything 1))) (Card (@ (title \"ok\"))) ,(helper (length items)) ,(let ([y 1]) y) ,(lenght items)))")
+                  ("src/pages/ok.ss" . "(define-record-type pt (fields a))\n(define p (make-pt 1))\n`(p ,(pt-a p) ,(config-ref 'base \"/\") ,url)")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "check reads the source: undefined names, unknown props, even when the build fails"
+            (map (lambda (p) (list (problem-file p) (if (string-prefix? "the build failed" (problem-message p)) (contains? (problem-message p) "lenght is not bound") (problem-message p)))) problems)
+            '(("src/pages/index.ss" "`numbr->string` isn't defined (did you mean `number->string`?)")
+              ("src/pages/index.ss" "`lenght` isn't defined (did you mean `length`?)")
+              ("src/pages/index.ss" "Card has no prop `titel` (did you mean `title`?) (its props: title href)")
+              ("src/components/Card.ss" "`strng-upcase` isn't defined (did you mean `string-upcase`?)")
+              ("build" #t)))))
+  ;; chezstro-2tg.7: no false reports
+  (let ([root (make-project "check-static-ok"
+                '(("src/components/Card.ss" . "(define-component (Card title [href \"#\"]) `(a (@ (href ,href)) ,title))\n(define-component (nav items) `(nav (@ (class \"m\") (aria-label \"x\")) ,@items))\n(define-component (Btn [label (prop-ref props 'text \"\")]) `(button ,label))")
+                  ("src/pages/index.ss" . "(define t \"x\")\n(define extra '((href \"/\")))\n`(html (head (title \"t\")) (body (Card (@ (title ,t) ,@extra)) (Btn (@ (text \"Go\"))) (nav (@ (items ()))) ))")
+                  ("src/pages/local.ss" . "(define-component (Card name) `(b ,name))\n`(p (Card (@ (name \"n\"))))")
+                  ("src/pages/_drafts/wip.ss" . "(not-yet-written)")
+                  ("src/pages/.#index.ss" . "(editor-lock)")
+                  ("dist/notes.txt" . "mine")
+                  ;; a page expanded at top level keeps its macros to itself
+                  ("src/pages/m1.ss" . "(import (chezscheme))\n(define (my-local x) x)\n(define-syntax string-upcase (syntax-rules () [(_ x) (my-local x)]))\n`(p ,(string-upcase \"a\"))")
+                  ("src/pages/m2.ss" . "`(p ,(string-upcase \"b\"))")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "check: spliced attrs, own element name, local components, defaults reading props, _ and dot files, a foreign dist/"
+            (map problem-message problems) '())))
   ;; chezstro-xm6
   (let ([root (make-project "check-keep" '(("src/pages/index.ss" . "\"x\"")
                                            (".chezstro-cache/check/notes.txt" . "important")))])
