@@ -74,13 +74,15 @@ async function postcssPlugins(root, code) {
     const out = [];
     for (const [pkg, opts] of Object.entries(ps)) {
       if (opts === false) continue;
-      const m = await load(pkg);
+      // a relative plugin is the project's own file
+      const m = await load(pkg.startsWith('.') ? pathToFileURL(join(root, pkg)).href : pkg);
       const plugin = m.default ?? m;
       out.push(opts === true || opts == null ? plugin() : plugin(opts));
     }
     return out;
   }
-  if (/@import\\s+(url\\()?[\"']tailwindcss[\"'/]|@tailwind\\s/.test(code)) {
+  // as chezstro's own check: any spacing, url(), a subpath
+  if (/@import\\s*[\"']tailwindcss[\"'/]|@tailwind\\s/.test(code)) {
     const m = await load('@tailwindcss/postcss');
     return [(m.default ?? m)({ base: root })];
   }

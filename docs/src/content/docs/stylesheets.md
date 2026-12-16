@@ -43,7 +43,7 @@ each class name out whole: Tailwind can't see a name built from pieces
 
 - **Sass:** a `.scss` or `.sass` file is compiled with the `sass` package
   (`npm install sass`). Partials (`_mixins.scss`) are only used through
-  `@use`; they're never sheets of their own.
+  `@use`; `Stylesheet` refuses them, and they're never processed alone.
 - **PostCSS:** with a `postcss.config.mjs` (or `.js`, `.cjs`) in the project,
   every sheet goes through its plugins, in either form:
 
@@ -62,12 +62,15 @@ npm packages: the same Node process that renders
 error, with the `npm install` that fixes it.
 
 Every sheet in `src/styles/` (but partials and files whose names start with
-`.`) is processed in each build, whether a prerendered page links it or not.
-Pages rendered per request link those same files, so a production server
-doesn't run Node for stylesheets.
+`.`) is processed in each build, whether a prerendered page links it or not,
+so a broken sheet fails the build even when nothing links it. Pages rendered
+per request link those same files, so a production server doesn't run Node
+for stylesheets.
 
 ## Notes
 
+- A relative plugin in an object-form config (`"./my-plugin.js": {}`) is
+  resolved from the project folder.
 - In `chezstro dev`, a change to a stylesheet in `src/styles/` (or `public/`)
   updates the page's styles without a reload. A change to a page reloads it,
   and Tailwind sees the page's new classes.

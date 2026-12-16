@@ -9,7 +9,8 @@
           plan-project apply-plan! template-files shell-quote
           known-additions config-add-items add-integration  ; chezstro-r4d.3
           template-symlinks)  ; chezstro-r4d.8
-  (import (chezscheme) (chezstro util))
+  (import (chezscheme) (chezstro util)
+          (only (chezstro styles) tailwind-v4-import?))   ; chezstro-ui2.1
 
   ;; name, location under CHEZSTRO_HOME, one-line description
   (define builtin-templates
@@ -288,13 +289,23 @@
                                   (format "don't know how to add ~s; try ~a, or a path like src/integrations/x.ss"
                                           name (string-join (map car known-additions) ", ")))])])
       (if (eq? (car change) 'file)
-          ;; chezstro-ui2.1: write the file, or put the line first in one that lacks it
+          ;; chezstro-ui2.1: write the file, or put the line first in one that
+          ;; lacks it (after an @charset, which must stay first); key 'file
+          ;; for a new file, 'file-edit for an existing one
           (let* ([f (path-join root (cadr change))] [line (caddr change)]
                  [old (let ([t (and (file-exists? f) (read-file-string f))]) (and (string? t) t))])
-            (if (and old (string-contains old (string-trim line)))
-                (values (cadr known) 'file '())
-                (begin (write-file-string f (if old (string-append line old) line))
-                       (values (cadr known) 'file (list (cadr change))))))
+            (cond
+              [(and old (tailwind-v4-import? old)) (values (cadr known) 'file '())]
+              [old
+               (let ([at (and (string-prefix? "@charset" old)
+                              (let ([nl (string-contains old "\n")]) (if nl (+ nl 1) (string-length old))))])
+                 (write-file-string f (if at
+                                          (string-append (substring old 0 at) (if (string-suffix? "\n" (substring old 0 at)) "" "\n")
+                                                         line (substring old at (string-length old)))
+                                          (string-append line old)))
+                 (values (cadr known) 'file-edit (list (cadr change))))]
+              [else (write-file-string f line)
+                    (values (cadr known) 'file (list (cadr change)))]))
       (let-values ([(new-text added) (config-add-items text (car change) (cdr change))])
         (unless (null? added)
           ;; make sure the edit still reads as one alist before writing

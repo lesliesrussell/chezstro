@@ -13,7 +13,7 @@
 ;; the build's files without processing them again.
 (library (chezstro styles)
   (export expand-stylesheet stylesheet-url reset-stylesheets! prepare-stylesheets!
-          stylesheet-manifest-file stylesheet-sources needs-node?)
+          stylesheet-manifest-file stylesheet-sources needs-node? tailwind-import? tailwind-v4-import?)
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
@@ -21,7 +21,8 @@
   (define lock (make-mutex))
   ;; src/styles-relative path -> URL, for this build
   (define done (make-hashtable string-hash string=?))
-  ;; the last build's list, read once by a process that didn't build
+  ;; the last build's list, read by a process that didn't build, and read
+  ;; again when a build replaces it: (mtime . alist)
   (define manifest #f)
   (define (reset-stylesheets!) (with-mutex lock (hashtable-clear! done) (set! manifest #f)))
 
@@ -52,9 +53,38 @@
   (define (needs-node? root rel css)
     (and (or (sass? rel)
              (exists (lambda (n) (file-exists? (path-join root n))) postcss-configs)
-             (exists (lambda (s) (string-contains css s))
-                     '("@import \"tailwindcss" "@import 'tailwindcss" "@import url(\"tailwindcss" "@tailwind ")))
+             (tailwind-import? css))
          #t))
+
+  ;; @import "tailwindcss", 'tailwindcss' or "tailwindcss/...", with any
+  ;; spacing, or a v3 @tailwind directive (Tailwind doesn't expand an
+  ;; @import url(...), so that is plain CSS)
+  (define (tailwind-import? css)
+    (and (tailwind-at css #t) #t))
+  ;; Tailwind 4's @import, outside comments: what `chezstro add tailwind` wants
+  (define (tailwind-v4-import? css)
+    (and (tailwind-at (without-comments css) #f) #t))
+  (define (without-comments css)
+    (let loop ([from 0] [acc '()])
+      (let ([i (string-contains css "/*" from)])
+        (if i
+            (let ([e (string-contains css "*/" (+ i 2))])
+              (loop (if e (+ e 2) (string-length css)) (cons " " (cons (substring css from i) acc))))
+            (apply string-append (reverse (cons (substring css from (string-length css)) acc)))))))
+  (define (tailwind-at css v3?)
+    (let ([n (string-length css)])
+      (define (skip-ws i) (if (and (< i n) (char-whitespace? (string-ref css i))) (skip-ws (+ i 1)) i))
+      (define (at? i s) (and (<= (+ i (string-length s)) n) (string=? (substring css i (+ i (string-length s))) s)))
+      (let loop ([from 0])
+        (let ([i (string-contains css "@" from)])
+          (and i
+               (or (and v3? (at? i "@tailwind") (< (+ i 9) n) (char-whitespace? (string-ref css (+ i 9))))
+                   (and (at? i "@import")
+                        (let ([j (skip-ws (+ i 7))])
+                          (and (< j n) (memv (string-ref css j) '(#\" #\'))
+                               (at? (+ j 1) "tailwindcss")
+                               (< (+ j 12) n) (memv (string-ref css (+ j 12)) '(#\" #\' #\/)))))
+                   (loop (+ i 1))))))))
 
   (define (node-why rel)
     (cons* 'Stylesheet
@@ -89,7 +119,12 @@
                   "")))
       (let* ([css (process-sheet rel file)]
              [base (let ([segs (path-split-segments rel)]) (list-ref segs (- (length segs) 1)))]
-             [stem (path-root base)]
+             ;; a name safe in a URL (a # would start a fragment)
+             [stem (let ([s (list->string (map (lambda (c) (if (and (< (char->integer c) 128)
+                                                                     (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\-))))
+                                                                c #\-))
+                                                 (string->list (path-root base))))])
+                     (if (string=? s "") "style" s))]
              [name (string-append "css/" stem "." (short-hash css) ".css")]
              [out (current-out-dir)])
         (when out
@@ -101,23 +136,26 @@
           url))))
 
   (define (from-manifest rel)
-    (unless manifest
-      (set! manifest (let ([f (stylesheet-manifest-file)])
-                       (or (and (file-regular? f)
-                                (guard (c [#t #f])
-                                  (let ([x (call-with-input-file f read)]) (and (list? x) x))))
-                           '()))))
-    (let ([p (assoc rel manifest)]) (and p (string? (cdr p)) (cdr p))))
+    (let* ([f (stylesheet-manifest-file)]
+           [m (and (file-regular? f) (file-mtime f))])
+      (unless (and manifest (equal? (car manifest) m))
+        (set! manifest (cons m (or (and m (guard (c [#t #f])
+                                             (let ([x (call-with-input-file f read)]) (and (list? x) x))))
+                                   '()))))
+      (let ([p (assoc rel (cdr manifest))]) (and p (string? (cdr p)) (cdr p)))))
 
+  ;; "./a//b.css" is "a/b.css", the name the manifest knows it by
   (define (clean-rel src)
-    (let ([rel (string-trim-left* (if (symbol? src) (symbol->string src) src))])
-      (when (or (string=? rel "") (member ".." (path-split-segments rel)))
+    (let* ([segs (filter (lambda (s) (not (string=? s ".")))
+                         (path-split-segments (if (symbol? src) (symbol->string src) src)))]
+           [rel (string-join segs "/")])
+      (when (or (null? segs) (member ".." segs))
         (fail "src must name a file in src/styles/, as (src \"global.css\")"))
       (unless (stylesheet? rel)
         (fail "~a: a stylesheet is a .css, .scss or .sass file" rel))
+      (unless (own-sheet? rel)
+        (fail "~a is a partial or a hidden file: use it from another sheet (@use, @import)" rel))
       rel))
-  (define (string-trim-left* s)
-    (let loop ([s s]) (if (string-prefix? "/" s) (loop (substring s 1 (string-length s))) s)))
 
   ;; -> URL of the processed sheet
   (define (stylesheet-url src)
