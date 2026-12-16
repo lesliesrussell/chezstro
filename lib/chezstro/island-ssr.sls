@@ -82,7 +82,7 @@ async function postcssPlugins(root, code) {
     return out;
   }
   // as chezstro's own check: any spacing, url(), a subpath
-  if (/@import\\s*(url\\(\\s*)?[\"']tailwindcss[\"'/]|@tailwind\\s/.test(code)) {
+  if (/@import\\s*[\"']tailwindcss[\"'/]|@tailwind\\s/.test(code)) {
     const m = await load('@tailwindcss/postcss');
     return [(m.default ?? m)({ base: root })];
   }

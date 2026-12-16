@@ -13,7 +13,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
-        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import?))  ; chezstro-ui2.1
+        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -1625,7 +1625,10 @@
         (map tailwind-import? '("@import \"tailwindcss\";" "@import  'tailwindcss';" "@import\n\"tailwindcss\";" "@import\"tailwindcss\";"
                                 "@import url( \"tailwindcss\" );" "@import \"tailwindcss/utilities\";" "@tailwind base;"
                                 "@import \"tailwindcss-animate\";" "@import \"other.css\";" "a{}"))
-        '(#t #t #t #t #t #t #t #f #f #f))
+        '(#t #t #t #t #f #t #t #f #f #f))
+  (test "add tailwind wants Tailwind 4's import, outside comments"
+        (map tailwind-v4-import? '("@import 'tailwindcss';" "@tailwind base;" "/* @import \"tailwindcss\"; */ a{}" "/* x */ @import \"tailwindcss\";"))
+        '(#t #f #f #t))
   (test "add tailwind keeps @charset first and knows a single-quoted import"
         (let ([root (make-project "css-add2" '(("src/pages/index.ss" . "1") ("src/styles/global.css" . "@charset \"utf-8\";\nb{}\n")))])
           (let-values ([(d1 k1 a1) (add-integration root "tailwind")])

@@ -13,7 +13,7 @@
 ;; the build's files without processing them again.
 (library (chezstro styles)
   (export expand-stylesheet stylesheet-url reset-stylesheets! prepare-stylesheets!
-          stylesheet-manifest-file stylesheet-sources needs-node? tailwind-import?)
+          stylesheet-manifest-file stylesheet-sources needs-node? tailwind-import? tailwind-v4-import?)
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
@@ -56,21 +56,31 @@
              (tailwind-import? css))
          #t))
 
-  ;; @import "tailwindcss", 'tailwindcss', url("tailwindcss") or
-  ;; "tailwindcss/...", with any spacing, or a v3 @tailwind directive
+  ;; @import "tailwindcss", 'tailwindcss' or "tailwindcss/...", with any
+  ;; spacing, or a v3 @tailwind directive (Tailwind doesn't expand an
+  ;; @import url(...), so that is plain CSS)
   (define (tailwind-import? css)
-    (and (tailwind-at css) #t))
-  (define (tailwind-at css)
+    (and (tailwind-at css #t) #t))
+  ;; Tailwind 4's @import, outside comments: what `chezstro add tailwind` wants
+  (define (tailwind-v4-import? css)
+    (and (tailwind-at (without-comments css) #f) #t))
+  (define (without-comments css)
+    (let loop ([from 0] [acc '()])
+      (let ([i (string-contains css "/*" from)])
+        (if i
+            (let ([e (string-contains css "*/" (+ i 2))])
+              (loop (if e (+ e 2) (string-length css)) (cons " " (cons (substring css from i) acc))))
+            (apply string-append (reverse (cons (substring css from (string-length css)) acc)))))))
+  (define (tailwind-at css v3?)
     (let ([n (string-length css)])
       (define (skip-ws i) (if (and (< i n) (char-whitespace? (string-ref css i))) (skip-ws (+ i 1)) i))
       (define (at? i s) (and (<= (+ i (string-length s)) n) (string=? (substring css i (+ i (string-length s))) s)))
       (let loop ([from 0])
         (let ([i (string-contains css "@" from)])
           (and i
-               (or (and (at? i "@tailwind") (< (+ i 9) n) (char-whitespace? (string-ref css (+ i 9))))
+               (or (and v3? (at? i "@tailwind") (< (+ i 9) n) (char-whitespace? (string-ref css (+ i 9))))
                    (and (at? i "@import")
-                        (let* ([j (skip-ws (+ i 7))]
-                               [j (if (at? j "url(") (skip-ws (+ j 4)) j)])
+                        (let ([j (skip-ws (+ i 7))])
                           (and (< j n) (memv (string-ref css j) '(#\" #\'))
                                (at? (+ j 1) "tailwindcss")
                                (< (+ j 12) n) (memv (string-ref css (+ j 12)) '(#\" #\' #\/)))))

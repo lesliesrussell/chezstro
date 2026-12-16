@@ -10,7 +10,7 @@
           known-additions config-add-items add-integration  ; chezstro-r4d.3
           template-symlinks)  ; chezstro-r4d.8
   (import (chezscheme) (chezstro util)
-          (only (chezstro styles) tailwind-import?))   ; chezstro-ui2.1
+          (only (chezstro styles) tailwind-v4-import?))   ; chezstro-ui2.1
 
   ;; name, location under CHEZSTRO_HOME, one-line description
   (define builtin-templates
@@ -293,7 +293,7 @@
           (let* ([f (path-join root (cadr change))] [line (caddr change)]
                  [old (let ([t (and (file-exists? f) (read-file-string f))]) (and (string? t) t))])
             (cond
-              [(and old (tailwind-import? old)) (values (cadr known) 'file '())]
+              [(and old (tailwind-v4-import? old)) (values (cadr known) 'file '())]
               [old
                (let ([at (and (string-prefix? "@charset" old)
                               (let ([nl (string-contains old "\n")]) (if nl (+ nl 1) (string-length old))))])
