@@ -1771,7 +1771,7 @@
         '(200 ("X-Hi" . "1") #t))
   (test-error "an unknown component" (render-component c 'Nope) "no component Nope")
   (test-error "an unknown page" (render-page c "/zzz/") "no page for /zzz/")
-  (test-error "a path outside get-static-paths" (render-page c "/p/c/") "isn't one of src/pages/p/[id].ss's get-static-paths"))
+  (test-error "a path outside get-static-paths" (render-page c "/p/c/") "no page for /p/c/"))
 
 (group "csp"
   (import (chezstro csp))

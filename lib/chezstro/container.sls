@@ -13,9 +13,14 @@
           container-request
           response? response-status response-headers response-body)
   (import (chezscheme) (chezstro util) (chezstro request)
-          (only (chezstro build) open-project project-config render-component-in render-path-in))
+          (only (chezstro build) open-project project-config project-out-dir project-root
+                render-component-in render-path-in project-with-out-dir)
+          (only (chezstro server) rewrite-matcher mime-type decode-url-path))
 
-  (define-record-type container (fields project))
+  ;; project: what renders, writing processed images to .chezstro-cache/container
+  ;; (never into the build's out-dir); rematch: for middleware rewrites, which
+  ;; also reach the files of the last build
+  (define-record-type container (fields project rematch))
 
   ;; root: the project folder. dev? #t renders as `chezstro dev` would.
   (define open-container
@@ -23,7 +28,9 @@
       [(root) (open-container root #f)]
       [(root dev?)
        (unless (file-directory? root) (error 'open-container "no such folder" root))
-       (make-container (open-project root dev?))]))
+       (let ([p (open-project root dev?)])
+         (make-container (project-with-out-dir p (path-join (project-root p) ".chezstro-cache" "container"))
+                         (rewrite-matcher p (project-out-dir p) (let ([b (assq 'base (project-config p))]) (if (and b (string? (cdr b))) (cdr b) "/")))))]))
 
   ;; A GET request for a URL path, "/a/?x=1", with headers ((name . value) ...).
   (define container-request
@@ -31,9 +38,10 @@
       [(path) (container-request path '() "GET" (make-bytevector 0))]
       [(path headers) (container-request path headers "GET" (make-bytevector 0))]
       [(path headers method body)
-       (let* ([q (string-index path #\?)]
+       (let* ([path (let ([h (string-index path #\#)]) (if h (substring path 0 h) path))]   ; no fragment
+              [q (string-index path #\?)]
               [p (if q (substring path 0 q) path)])
-         (make-request method (url-decode p) path
+         (make-request method (decode-url-path p) path
                        (map (lambda (h) (cons (string-downcase (car h)) (cdr h))) headers)
                        (if (string? body) (string->utf8 body) body)))]))
 
@@ -49,10 +57,12 @@
       [(c name props children request)
        (let ([res (render-component-in (container-project c) (if (string? name) (string->symbol name) name)
                                        props children (as-request request))])
+         (unless (= (response-status res) 200)   ; the middleware answered instead
+           (error 'render-component (format "the middleware answered ~a with ~a" (request-path* (as-request request)) (response-status res))))
          (body-string res))]))
 
   ;; request: a URL path or a request (container-request)
-  (define (render-page c request) (render-path-in (container-project c) (as-request request)))
+  (define (render-page c request) (render-path-in (container-project c) (as-request request) (container-rematch c) mime-type))
 
   (define (render-page-html c request)
     (let ([res (render-page c request)])

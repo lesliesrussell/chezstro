@@ -30,15 +30,26 @@ Run it with `chez --libdirs <chezstro>/lib --script test.ss`.
 
 - **`(open-container root)`**, or `(open-container root #t)` to render as
   `chezstro dev` would. It reads the config, components, layouts,
-  collections and middleware once; then render as often as you like.
+  collections and middleware once; then render as often as you like, from
+  any thread. Processed images go to `.chezstro-cache/container/`, never
+  into `dist/`; a server island's key is the build's
+  (`.chezstro-cache/islands.key`).
 - **`(render-component c name [props children request])`**: `name` is a
   component's symbol, `props` an alist, `children` a list of SXML nodes.
   The styles the component noted come first in a `<style>`, and the islands
   script when it has islands. `request` is a URL path or a request, for
-  components that read it.
-- **`(render-page c request)`**: a page, Markdown page or endpoint, through
-  the middleware. A prerendered dynamic page answers only for the paths its
-  `get-static-paths` gives, with their props. Paths don't include `base`.
+  components that read it. If the middleware answers instead (a 403), it's
+  an error.
+- **`(render-page c request)`**: a page (`.ss`, Markdown, `.html`) or
+  endpoint, routes tried in the server's order. A prerendered page renders
+  as the build writes it (no request, through the middleware and
+  `transform-html`), for the paths its `get-static-paths` gives; an
+  on-demand one renders for the request, middleware rewrites included. The
+  build's own URLs work too (`/404.html`), and in directory format a path
+  without its `/`. Paths don't include `base`. Redirects, actions'
+  `/_actions/` endpoint and `public/` files are the server's, not pages:
+  they aren't here. A streamed response's body is a stream; `render-page-html`
+  refuses it.
 - **`(render-page-html c request)`**: the body of a page that answers 200;
   any other status is an error.
 - **`(container-request path [headers method body])`**: a request, `GET`
