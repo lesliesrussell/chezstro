@@ -1135,6 +1135,27 @@
   (let ([go (runner (site "sess-opts" "(base . \"/app\") (session . ((cookie . \"sid\") (ttl . 60) (secure . #t)))"))])
     (test "cookie options" (let ([sc (set-cookie (go "count.ss" #f))]) (substring sc (string-index sc #\;) (string-length sc)))
           "; Path=/app; Max-Age=60; HttpOnly; SameSite=Lax; Secure"))
+  ;; review fixes
+  (let* ([root (site "sess-fix" "(base . \"/app/\") (session . ((driver . fs) (dir . \"store\") (ttl . 60)))")]
+         [go (runner root)]
+         [c (cookie-of (go "count.ss" #f))]
+         [store (path-join root "store")]
+         [id (substring c 17 (string-length c))])
+    (test "cookie path drops the base's slash" (contains? (set-cookie (go "count.ss" c)) "; Path=/app;") #t)
+    (test "store is private" (list (bitwise-and (get-mode store) #o777) (bitwise-and (get-mode (path-join store id)) #o777)) '(#o700 #o600))
+    (write-file-string (path-join store id) (format "~s" (cons (+ (time-second (current-time)) 10) '((n . 5)))))
+    (test "a read renews a half-expired session" (contains? (or (set-cookie (go "peek.ss" c)) "") "Max-Age=60") #t)
+    (test "renewal kept the data" (substring (response-body (go "peek.ss" c)) 0 2) "5 ")
+    (write-file-string (path-join root "src/pages/destroy-read.ss") "(session-destroy!) (format \"~s\" (session-get 'n))")
+    (let ([go (runner root)] [c (cookie-of (go "count.ss" #f))])
+      (let ([r (go "destroy-read.ss" c)])
+        (test "destroy then read still clears the cookie" (list (response-body r) (contains? (set-cookie r) "Max-Age=0")) '("#f" #t))))
+    (let ([c (cookie-of (go "count.ss" #f))])
+      (chmod store #o500)
+      (test-error "a failed delete is an error, not a logout" (go "logout.ss" c) "delete")
+      (chmod store #o700)))
+  (test-error "secure must be boolean" ((runner (site "sess-sec" "(session . ((secure . \"false\")))")) "count.ss" #f) "secure must be #t or #f")
+  (test-error "dir not in public" ((runner (site "sess-pub" "(session . ((driver . fs) (dir . \"public/s\")))")) "count.ss" #f) "inside public/")
   (test-error "bad driver" ((runner (site "sess-bad" "(session . ((driver . redis)))")) "count.ss" #f) "memory or fs")
   (test-error "build time" (build-site (make-project "sess-static" '(("src/pages/index.ss" . "(session-get 'x)")))) "only available in pages rendered on demand"))
 
