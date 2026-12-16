@@ -719,4 +719,4 @@ and `sips` don't rotate pixels.
 
 ## License
 
-chezstro is licensed under the [Apache License, Version 2.0](LICENSE).
+chezstro is licensed under the [MIT License](LICENSE), the same license as Astro.
