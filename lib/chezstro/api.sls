@@ -33,7 +33,7 @@
     ;; images (chezstro-7n4)
     image-url image-size
     ;; processed stylesheets (chezstro-ui2.1)
-    stylesheet-url
+    stylesheet-url script-url   ; chezstro-ui2.2
     ;; syntax highlighting (chezstro-9yf)
     highlight-code code-block
     ;; rendering helpers
@@ -52,7 +52,7 @@
           (chezstro session)  ; chezstro-pfu.3
           (chezstro actions)  ; chezstro-pfu.2
           (chezstro env)  ; chezstro-pfu.5
-          (only (chezstro styles) stylesheet-url))  ; chezstro-ui2.1
+          (only (chezstro assets) stylesheet-url script-url))  ; chezstro-ui2.1, chezstro-ui2.2
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

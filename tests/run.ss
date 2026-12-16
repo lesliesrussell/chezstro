@@ -13,7 +13,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
-        (only (chezstro styles) needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
+        (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
 (define passed 0)
@@ -935,7 +935,7 @@
   (test-error "missing island js"
     (build-site (make-project "no-island"
                   '(("src/pages/index.ss" . "'(island (@ (component \"Nope\")))"))))
-    "src/islands/Nope.js does not exist")
+    "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
   (test-error "dynamic route without paths"
     (build-site (make-project "nopaths" '(("src/pages/[x].ss" . "\"x\""))))
     "get-static-paths")
@@ -1675,6 +1675,109 @@
              '("export function prefetch(" "v === 'false'" "a instanceof HTMLAnchorElement" "if (!loaded()) return;"
                "!a.contains(e.relatedTarget)" "attributeFilter: ['href', 'data-prefetch']"))
         '(#t #t #t #t #t #t)))
+
+;; chezstro-ui2.2
+(group "island modules"
+  ;; a fake node: compiles to /*compiled:<file> jsx:<source>*/, fails for
+  ;; Bad.tsx, and renders <b>imported:<file></b>
+  (define js-node (path-join tmp "fake-js-node"))
+  (define js-node-ready
+    (begin
+      (write-file-string js-node
+        (string-append "#!/bin/sh\nwhile IFS= read -r line; do\n"
+                       "  id=$(printf '%s' \"$line\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n"
+                       "  f=$(printf '%s' \"$line\" | sed 's/.*\"file\":\"\\([^\"]*\\)\".*/\\1/' | sed 's/.*\\/\\([^/]*\\/[^/]*\\)$/\\1/')\n"
+                       "  case \"$line\" in\n"
+                       "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
+                       "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
+                       "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
+                       "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
+                       "  *) printf '\\001chz {\"id\":%s,\"html\":\"<b>imported:%s</b>\"}\\n' \"$id\" \"$f\";; esac\ndone\n"))
+      (chmod js-node #o755)
+      (putenv "CHEZSTRO_NODE" js-node)
+      #t))
+  (define (site name files page . config)
+    (let ([root (make-project name (append (list (cons "src/pages/index.ss" page))
+                                           (if (pair? config) (list (cons "chezstro.config.ss" (car config))) '())
+                                           files))])
+      (build-site root)
+      root))
+  (define (out root f) (let ([p (path-join root "dist" f)]) (and (file-exists? p) (read-file-string p))))
+  (test "a TypeScript island is served compiled; its helpers are bundled, not copied"
+        (let ([root (site "im-ts" '(("src/islands/C.tsx" . "x") ("src/islands/lib/u.ts" . "y") ("src/islands/lib/v.js" . "z"))
+                          "`(p (island (@ (component \"C\") (client \"load\"))))")])
+          (list (out root "_islands/C.js") (out root "_islands/C.tsx") (out root "_islands/lib/u.ts") (out root "_islands/lib/v.js")))
+        '("/*compiled:islands/C.tsx jsx:react*/export default 1;" #f #f "z"))
+  (test "the server renders the compiled module"
+        (contains? (read-file-string (path-join (site "im-ssr" '(("src/islands/C.jsx" . "x"))
+                                                      "`(p (island (@ (component \"C\") (framework \"react\") (client \"load\"))))")
+                                                "dist/index.html"))
+                   "<b>imported:islands/C.js</b>")
+        #t)
+  (test "JSX for Preact when the import map has Preact and not React, or as configured"
+        (list (out (site "im-preact" '(("src/islands/C.tsx" . "x")) "`(p (island (@ (component \"C\") (client \"load\"))))"
+                         "((import-map . ((\"preact\" . \"u\"))))")
+                   "_islands/C.js")
+              (out (site "im-solid" '(("src/islands/C.tsx" . "x")) "`(p (island (@ (component \"C\") (client \"load\"))))"
+                         "((jsx-import-source . \"solid\"))")
+                   "_islands/C.js"))
+        '("/*compiled:islands/C.tsx jsx:preact*/export default 1;" "/*compiled:islands/C.tsx jsx:solid*/export default 1;"))
+  (test-error "a compile error names the island and the place"
+              (site "im-bad" '(("src/islands/Bad.tsx" . "x")) "`(p (island (@ (component \"Bad\") (framework \"react\") (client \"load\"))))")
+              "island Bad failed to compile:\n    src/islands/Bad.tsx:1:2: Unexpected")
+  (test "a declaration file is not an island"
+        (out (site "im-dts" '(("src/islands/types.d.ts" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
+             "_islands/types.d.js")
+        #f)
+  (test "Script: TypeScript and importing JavaScript are bundled, plain JavaScript copied"
+        (let* ([root (site "sc-basic" '(("src/scripts/main.ts" . "let a: number = 1;") ("src/scripts/imp.js" . "import x from \"y\";")
+                                        ("src/scripts/plain.js" . "console.log(1);") ("src/scripts/_part.ts" . "x"))
+                           "`(html (head (Script (@ (src \"main.ts\")) ) (Script (@ (src \"imp.js\")) ) (Script (@ (src \"plain.js\") (async #t)))) (body))")]
+               [html (out root "index.html")]
+               [file (lambda (stem) (let* ([i (string-contains html (string-append "/_assets/js/" stem "."))])
+                                      (out root (substring html (+ i 1) (string-contains html "\"" i)))))])
+          (list (and (string-contains html "<script type=\"module\" src=\"/_assets/js/main.") #t)
+                (and (string-contains html "async") #t)
+                (file "main") (file "imp") (file "plain")
+                (map car (call-with-input-file (path-join root ".chezstro-cache/scripts.ss") read))))
+        '(#t #t "/*compiled:scripts/main.ts jsx:react*/export default 1;" "/*compiled:scripts/imp.js jsx:react*/export default 1;"
+          "console.log(1);" ("imp.js" "main.ts" "plain.js")))
+  (test "which scripts need esbuild"
+        (map (lambda (p) (script-needs-node? (car p) (cdr p)))
+             '(("a.ts" . "") ("a.jsx" . "") ("a.js" . "console.log(1)") ("a.js" . "import {x} from 'y'") ("a.js" . "import 'y'")
+               ("a.js" . "const m = await import('y')") ("a.js" . "import x from 'y'") ("a.mjs" . "myimport(1); a.import = 2")
+               ("a.js" . "export { nanoid } from 'nanoid';") ("a.js" . "export * from './x.js'")
+               ("a.js" . "s.setProperty('color', 'red', 'important')") ("a.js" . "// imports nothing\nlet a = 'import(';")
+               ("a.js" . "const a = 1; export { a };") ("a.js" . "/* import x from 'y' */ let important = `import ${1}`")))
+        '(#t #t #f #t #t #t #t #f #t #t #f #f #f #f))
+  (test-error "Script refuses a partial"
+              (site "sc-part" '(("src/scripts/_p.ts" . "")) "`(html (head (Script (@ (src \"_p.ts\")))) (body))")
+              "_p.ts is a partial or a hidden file: use it from another script (import)")
+  (test-error "Script names a script"
+              (site "sc-css" '(("src/scripts/a.css" . "")) "`(html (head (Script (@ (src \"a.css\")))) (body))")
+              "a script is a .js, .mjs, .ts, .mts, .tsx or .jsx file")
+  (test-error "a compiled island sits in src/islands/ itself"
+              (site "im-sub" '(("src/islands/lib/S.tsx" . "x")) "`(p (island (@ (component \"lib/S\") (client \"load\"))))")
+              "src/islands/lib/S.js (or .ts, .tsx, .jsx) does not exist")
+  (test-error "JSX needs its runtime in the import map"
+              (site "im-jsxrt" '(("src/islands/J.tsx" . "x")) "`(p (island (@ (component \"J\") (client \"load\"))))"
+                    "((import-map . ((\"react\" . \"https://esm.sh/react@19\"))))")
+              "island J imports react/jsx-runtime, which the import map doesn't have: add (\"react/jsx-runtime\" . \"https://esm.sh/react@19/jsx-runtime\")")
+  (test "a deleted island's compiled file goes with the next build"
+        (let ([root (site "im-stale" '(("src/islands/Old.tsx" . "x")) "`(p (island (@ (component \"Old\") (client \"load\"))))")])
+          (let ([before (file-exists? (path-join root ".chezstro-cache/islands/Old.js"))])
+            (delete-file (path-join root "src/islands/Old.tsx"))
+            (write-file-string (path-join root "src/pages/index.ss") "`(p \"x\")")
+            (build-site root)
+            (list before (file-exists? (path-join root ".chezstro-cache/islands/Old.js")))))
+        '(#t #f))
+  (test-error "one source per island"
+              (site "im-two" '(("src/islands/C.tsx" . "x") ("src/islands/C.js" . "y")) "`(p (island (@ (component \"C\") (client \"load\"))))")
+              "island C has more than one source: C.js, C.tsx; keep one")
+  (test-error "a missing island names the extensions"
+              (site "im-none" '() "`(p (island (@ (component \"Nope\") (client \"load\"))))")
+              "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
+  (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-2tg.5
 (group "fonts"

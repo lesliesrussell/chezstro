@@ -178,16 +178,19 @@ const anchorOf = (e) => {
   return a instanceof HTMLAnchorElement ? a : null;
 };
 let hoverTimer = null;
+let hoverLink = null;
 document.addEventListener('mouseover', (e) => {
   const a = anchorOf(e);
-  if (!a || strategyOf(a) !== 'hover') return;
+  // entering a child of the link the timer is for keeps it
+  if (!a || a === hoverLink || strategyOf(a) !== 'hover') return;
   clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(() => prefetch(a.href), 80);
+  hoverLink = a;
+  hoverTimer = setTimeout(() => { hoverLink = null; prefetch(a.href); }, 80);
 }, { passive: true });
 // moving between a link's own children keeps the timer
 document.addEventListener('mouseout', (e) => {
   const a = anchorOf(e);
-  if (!a || !(e.relatedTarget instanceof Node) || !a.contains(e.relatedTarget)) clearTimeout(hoverTimer);
+  if (!a || !(e.relatedTarget instanceof Node) || !a.contains(e.relatedTarget)) { clearTimeout(hoverTimer); hoverLink = null; }
 }, { passive: true });
 document.addEventListener('focusin', (e) => {
   const a = anchorOf(e);
@@ -203,7 +206,8 @@ const seen = new WeakSet();
 const loaded = () => document.readyState === 'complete';
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const en of entries) {
-    if (en.isIntersecting) { io.unobserve(en.target); prefetch(en.target.href); }
+    // its strategy may have changed since it was observed
+    if (en.isIntersecting) { io.unobserve(en.target); if (strategyOf(en.target) === 'viewport') prefetch(en.target.href); }
   }
 }) : null;
 function scan() {
