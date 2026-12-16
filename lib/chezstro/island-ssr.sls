@@ -10,7 +10,7 @@
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro request) current-request))
 
-  (define ssr-frameworks '("react" "preact" "vue"))
+  (define ssr-frameworks '("react" "preact" "vue" "svelte" "solid"))   ; chezstro-ui2.5
 
   (define island-ssr-script
     "// chezstro framework-island renderer: one JSON request per line on stdin,
@@ -45,6 +45,15 @@ const servers = {
     const { renderToString } = await load('react-dom/server');
     // chezstro-ui2.14: useId ids unique on the page
     return renderToString(createElement(C, props), prefix ? { identifierPrefix: prefix } : undefined);
+  },
+  // chezstro-ui2.5: from the server builds of .svelte and Solid islands
+  async svelte(C, props, prefix) {
+    const { render } = await load('svelte/server');
+    return render(C, { props, ...(prefix ? { idPrefix: prefix } : {}) }).body;
+  },
+  async solid(C, props, prefix) {
+    const { renderToString, createComponent } = await load('solid-js/web');
+    return renderToString(() => createComponent(C, props), prefix ? { renderId: prefix } : undefined);
   },
   async preact(C, props) {
     const { h } = await load('preact');
@@ -130,21 +139,53 @@ function ownJsx(root) {
   }
   return own;
 }
-async function js({ file, root, bundlePackages, jsxImportSource, minify }) {
+// chezstro-ui2.5: .svelte files and Solid JSX need their own compilers,
+// once for the browser (hydratable) and once for the server
+const solidSource = (src) => /from\\s*['\"]solid-js(\\/[^'\"]*)?['\"]/.test(src);
+function frameworkPlugin(esbuild, ssr, css) {
+  return { name: 'chezstro-frameworks', setup(b) {
+    b.onLoad({ filter: /\\.svelte$/ }, async (a) => {
+      const { compile } = await load('svelte/compiler');
+      const out = compile(readFileSync(a.path, 'utf8'), {
+        generate: ssr ? 'server' : 'client', filename: a.path,
+        // the server's CSS goes in the page's <head>; a browser-only island injects its own
+        css: ssr ? 'external' : 'injected',
+      });
+      if (ssr && out.css && out.css.code) css.push(out.css.code);
+      return { contents: out.js.code, loader: 'js' };
+    });
+    b.onLoad({ filter: /\\.[jt]sx$/ }, async (a) => {
+      const src = readFileSync(a.path, 'utf8');
+      if (!solidSource(src)) return undefined;
+      const babel = await load('@babel/core');
+      const preset = await load('babel-preset-solid');
+      // types out first, JSX kept for Solid's compiler
+      const plain = (await esbuild.transform(src, { loader: a.path.endsWith('.tsx') ? 'tsx' : 'jsx', jsx: 'preserve', sourcefile: a.path })).code;
+      const out = await (babel.transformAsync ?? babel.default.transformAsync)(plain, {
+        filename: a.path, babelrc: false, configFile: false, sourceType: 'module',
+        presets: [[preset.default ?? preset, { generate: ssr ? 'ssr' : 'dom', hydratable: true }]],
+      });
+      return { contents: out.code, loader: 'js' };
+    });
+  } };
+}
+async function js({ file, root, bundlePackages, jsxImportSource, minify, frameworks, ssr }) {
   const m = await load('esbuild');
   const esbuild = m.default ?? m;
+  const css = [];
   const opts = {
-    entryPoints: [file], bundle: true, write: false, format: 'esm', platform: 'browser',
+    entryPoints: [file], bundle: true, write: false, format: 'esm', platform: ssr ? 'node' : 'browser',
     absWorkingDir: root, logLevel: 'silent', minify: !!minify, charset: 'utf8',
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production') },
   };
   if (!bundlePackages) opts.packages = 'external';
+  if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css)];   // chezstro-ui2.5
   const own = ownJsx(root);
   if (!own.jsx) opts.jsx = 'automatic';
   if (!own.jsxImportSource) opts.jsxImportSource = jsxImportSource || 'react';
   try {
     const r = await esbuild.build(opts);
-    return { js: r.outputFiles[0].text };
+    return { js: r.outputFiles[0].text, css: css.join('\\n') };
   } catch (e) {
     if (e && Array.isArray(e.errors) && e.errors.length) {
       throw { message: e.errors.slice(0, 5).map((x) => (x.location

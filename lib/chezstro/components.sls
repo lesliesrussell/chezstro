@@ -29,7 +29,7 @@
           (chezstro server-islands)   ; chezstro-pfu.4
           (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
           (only (chezstro assets) expand-stylesheet expand-script)   ; chezstro-ui2.1, chezstro-ui2.2
-          (only (chezstro island-modules) island-module)   ; chezstro-ui2.2
+          (only (chezstro island-modules) island-module island-ssr-module)   ; chezstro-ui2.2, chezstro-ui2.5
           (chezstro island-ssr))   ; chezstro-2tg.1
 
   ;; chezstro-pfu.7.1
@@ -253,11 +253,20 @@
         (error 'island "framework must be react, preact, vue, svelte or solid" framework))
       ;; chezstro-2tg.1: framework components render on the server (Node);
       ;; with no client they stay HTML, with client "only" browser-only
-      (let* ([prefix (and (equal? framework "react") (next-island-prefix!))]   ; chezstro-ui2.14
+      (let* ([prefix (and (member framework '("react" "svelte" "solid")) (next-island-prefix!))]   ; chezstro-ui2.14, chezstro-ui2.5
+             ;; chezstro-ui2.5: Svelte and Solid render from their server build
+             [ssr-module (and (member framework '("svelte" "solid")) (not (string=? client "only")) (island-ssr-module name))]
+             [_ (when (and (member framework '("svelte" "solid")) (not (string=? client "only")) (not ssr-module))
+                  (error 'island (format "island ~a: a ~a island renders on the server from ~a; give a precompiled one (client \"only\")"
+                                         name (if (string=? framework "svelte") "Svelte" "Solid")
+                                         (if (string=? framework "svelte") (format "src/islands/~a.svelte" name)
+                                             (format "src/islands/~a.jsx or .tsx (importing solid-js)" name)))))]
+             [_ (when (and ssr-module (> (string-length (cdr ssr-module)) 0)) (note-style! (cdr ssr-module)))]
              [server-html (and framework (not (string=? client "only"))
                               (render-framework-island name framework
                                                        ;; chezstro-ui2.2: a TypeScript or JSX island, compiled
-                                                       (or (island-module name) (src-path "islands" (string-append name ".js")))
+                                                       (or (and ssr-module (car ssr-module))   ; chezstro-ui2.5
+                                                           (island-module name) (src-path "islands" (string-append name ".js")))
                                                        (if (null? island-props) "{}" (json->string island-props))
                                                        prefix))])
       (if static?

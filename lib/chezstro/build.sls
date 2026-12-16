@@ -1136,10 +1136,13 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                     (when (file-regular? (path-join root rel)) (copy-file (path-join root rel) (path-join bundle "project" rel)))))
                 (font-source-files))
       ;; chezstro-ui2.2: compiled islands, which a server rendering them imports
-      (let ([c (path-join root ".chezstro-cache" "islands")])
-        (when (file-directory? c)
-          (for-each (lambda (f) (copy-file (path-join c f) (path-join bundle "project" ".chezstro-cache" "islands" f)))
-                    (directory-walk c))))
+      (for-each   ; chezstro-ui2.5: and Svelte's and Solid's server builds
+        (lambda (d)
+          (let ([c (path-join root ".chezstro-cache" d)])
+            (when (file-directory? c)
+              (for-each (lambda (f) (copy-file (path-join c f) (path-join bundle "project" ".chezstro-cache" d f)))
+                        (directory-walk c)))))
+        '("islands" "islands-ssr"))
       ;; chezstro-ui2.1, chezstro-ui2.2: the processed stylesheets' and scripts' names,
       ;; so the server needn't redo them
       (for-each (lambda (m)

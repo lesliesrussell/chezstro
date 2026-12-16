@@ -433,12 +433,23 @@ export default (el, Component, props) => {
   return () => app.unmount();   // chezstro-ui2.4
 };
 ")
-      ("svelte" . "import { mount, unmount } from 'svelte';
-export default (el, Component, props) => { el.textContent = ''; const c = mount(Component, { target: el, props }); return () => unmount(c); };
+      ;; chezstro-ui2.5: Svelte and Solid hydrate what the server rendered
+      ("svelte" . "import { mount, hydrate, unmount } from 'svelte';
+export default (el, Component, props) => {
+  const idPrefix = el.getAttribute('prefix') || undefined;
+  let c;
+  if (el.hasAttribute('ssr')) c = hydrate(Component, { target: el, props, idPrefix });
+  else { el.textContent = ''; c = mount(Component, { target: el, props, idPrefix }); }
+  return () => unmount(c);
+};
 ")
       ("solid" . "import { createComponent } from 'solid-js';
-import { render } from 'solid-js/web';
-export default (el, Component, props) => { el.textContent = ''; return render(() => createComponent(Component, props), el); };
+import { render, hydrate } from 'solid-js/web';
+export default (el, Component, props) => {
+  const renderId = el.getAttribute('prefix') || undefined;
+  if (el.hasAttribute('ssr')) return hydrate(() => createComponent(Component, props), el, { renderId });
+  el.textContent = ''; return render(() => createComponent(Component, props), el, { renderId });
+};
 ")))
 
   ;; chezstro-2tg.4

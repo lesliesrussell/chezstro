@@ -9,13 +9,14 @@
 ;; of a framework serves every island. A plain Counter.js is only minified.
 (library (chezstro island-modules)
   (export island-source island-module reset-island-modules! emit-island-modules!
+          island-ssr-module   ; chezstro-ui2.5
           compiled-island-ext? jsx-import-source
           maybe-minify-js)   ; chezstro-ui2.3
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
 
-  (define compiled-exts '(".ts" ".tsx" ".jsx"))
+  (define compiled-exts '(".ts" ".tsx" ".jsx" ".svelte"))   ; chezstro-ui2.5: and .svelte
   (define (compiled-island-ext? rel)
     (let ([r (string-downcase rel)]) (exists (lambda (e) (string-suffix? e r)) compiled-exts)))
 
@@ -26,15 +27,20 @@
   (define (reset-island-modules!)
     (with-mutex lock
       (hashtable-clear! done)
-      (let ([c (cache-dir)])
-        (when (file-directory? c)
-          (for-each (lambda (f) (guard (e [#t (void)]) (delete-file (path-join c f)))) (directory-list c))))))
+      (hashtable-clear! ssr-done)   ; chezstro-ui2.5
+      (for-each
+        (lambda (c)
+          (when (file-directory? c)
+            (for-each (lambda (f) (guard (e [#t (void)]) (delete-file (path-join c f)))) (directory-list c))))
+        (list (cache-dir) (ssr-cache-dir)))))
 
   (define (fail fmt . args)
     (raise (condition (make-error) (make-who-condition 'island) (make-message-condition (apply format fmt args)))))
 
   (define (islands-dir) (src-path "islands"))
   (define (cache-dir) (path-join (current-root) ".chezstro-cache" "islands"))
+  (define (ssr-cache-dir) (path-join (current-root) ".chezstro-cache" "islands-ssr"))   ; chezstro-ui2.5
+  (define ssr-done (make-hashtable string-hash string=?))
   (define (absolute p) (if (and (> (string-length p) 0) (char=? (string-ref p 0) #\/)) p (path-join (current-directory) p)))
 
   ;; src/islands/<name>.{js,ts,tsx,jsx}, or #f
@@ -59,7 +65,11 @@
         [(and (assoc "preact" m) (not (assoc "react" m))) "preact"]
         [else "react"])))
 
-  (define (compile-island name src)
+  (define compile-island
+    (case-lambda
+      [(name src) (compile-island* name src #f)]
+      [(name src ssr?) (compile-island* name src ssr?)]))   ; chezstro-ui2.5: the server's build
+  (define (compile-island* name src ssr?)
     (let* ([r (node-call (string-append "island " name)
                          (cons* 'island
                                 (format "island ~a is ~a, compiled with esbuild in Node.js" name
@@ -68,11 +78,13 @@
                          (string-append "\"op\":\"js\",\"file\":" (json->string (absolute src))
                                         ",\"root\":" (json->string (absolute (current-root)))
                                         ",\"bundlePackages\":false"
+                                        ",\"frameworks\":true,\"ssr\":" (if ssr? "true" "false")   ; chezstro-ui2.5
                                         ",\"jsxImportSource\":" (json->string (jsx-import-source))
                                         ",\"minify\":" (if (minify-output?) "true" "false")))]   ; chezstro-ui2.3
            [out (assq 'js r)] [err (assq 'error r)])
       (cond
-        [(and out (string? (cdr out))) (cdr out)]
+        [(and out (string? (cdr out)))
+         (if ssr? (cons (cdr out) (let ([c (assq 'css r)]) (if (and c (string? (cdr c))) (cdr c) ""))) (cdr out))]
         [err (fail "island ~a failed to compile:\n  ~a" name (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
         [else (fail "island ~a: Node's answer had no JavaScript" name)])))
 
@@ -93,6 +105,31 @@
                    (write-file-string out (compile-island name src))
                    (hashtable-set! done name out)
                    out))))])))
+
+;; chezstro-ui2.5
+  ;; Svelte and Solid compile differently for the server: a .svelte island,
+  ;; or a .jsx/.tsx one that imports solid-js, gets a server build too.
+  ;; -> (file . css), or #f for any other island
+  (define (island-ssr-module name)
+    (let ([src (island-source name)])
+      (and src
+           (let ([s (string-downcase src)])
+             (or (string-suffix? ".svelte" s)
+                 (and (or (string-suffix? ".jsx" s) (string-suffix? ".tsx" s))
+                      (let ([text (read-file-string src)])
+                        (and (string? text)
+                             (or (string-contains text "from 'solid-js") (string-contains text "from \"solid-js")))))))
+           (let ([out (path-join (ssr-cache-dir) (string-append name ".js"))]
+                 [css (path-join (ssr-cache-dir) (string-append name ".css"))])
+             (with-mutex lock
+               (or (hashtable-ref ssr-done name #f)
+                   (and (current-request) (file-regular? out)
+                        (cons out (let ([c (read-file-string css)]) (if (string? c) c ""))))
+                   (let ([r (compile-island name src #t)])
+                     (write-file-string out (car r))
+                     (write-file-string css (cdr r))
+                     (hashtable-set! ssr-done name (cons out (cdr r)))
+                     (cons out (cdr r)))))))))
 
   ;; chezstro-ui2.3
   ;; Plain JavaScript, minified in a build when the project has esbuild
