@@ -1584,6 +1584,21 @@
         (built (loader-site "ld-defaults" "(define-collection blog (image string #f) (kind symbol \"post\"))"
                  '(("src/content/blog/hi.md" . "hi")) "(format \"~s\" (map (lambda (k) (entry-ref (car (get-collection \"blog\")) k)) '(image kind)))"))
         "(#f \"post\")")
+  ;; chezstro-pfu.8
+  (test "the standalone bundle takes loader data along"
+        (let ([root (make-project "ld-bundle" `(("chezstro.config.ss" . "((adapter . standalone) (output . server))")
+                                                ("src/content/config.ss" . "(define-collection n (loader (glob \"data/notes/*.md\"))) (define-collection a (loader (file \"data/a.json\")))")
+                                                ("data/notes/x.md" . "hi") ("data/notes/.DS_Store" . "x") ("data/a.json" . "[{\"id\": \"ada\"}]")
+                                                ("src/pages/index.ss" . "\"x\"")))])
+          (build-site root)
+          (map (lambda (f) (file-exists? (path-join root "dist" "_server" "project" f)))
+               '("data/notes/x.md" "data/a.json" "data/notes/.DS_Store")))
+        '(#t #t #f))
+  (test-error "a standalone loader path outside the project"
+        (build-site (make-project "ld-bundle-out" `(("chezstro.config.ss" . "((adapter . standalone) (output . server))")
+                                                    ("src/content/config.ss" . "(define-collection a (loader (file \"../outside.json\")))")
+                                                    ("src/pages/index.ss" . "\"x\""))))
+        "is outside the project")
   (test-error "fetch-text wants http(s)" (fetch-text "file:///etc/passwd") "expected an http(s) URL")
   (test "the default loader still works"
         (built (loader-site "ld-default" "(define-collection blog (title string))"
