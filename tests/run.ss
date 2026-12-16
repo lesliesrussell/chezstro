@@ -9,6 +9,7 @@
         (chezstro actions)  ; chezstro-pfu.2  ; chezstro-r4d.2, chezstro-r4d.5
         (chezstro gzip)  ; chezstro-pfu.7.3
         (chezstro env)  ; chezstro-pfu.5
+        (only (chezstro container) open-container render-component render-page render-page-html container-request)   ; chezstro-ui2.12
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
@@ -1738,6 +1739,40 @@
 
 ;; chezstro-ui2.6
 ;; chezstro-ui2.8
+;; chezstro-ui2.12
+(group "container"
+  (define root
+    (make-project "container"
+      '(("src/components/Card.ss" . "(define-component (Card [title \"?\"]) `(div (@ (class \"card\")) (h2 ,title) (slot) (style \"h2 { color: red; }\")))")
+        ("src/components/Who.ss" . "(define-component (Who) `(p ,(or (request-query \"name\") \"nobody\")))")
+        ("src/pages/index.ss" . "`(html (head (title \"home\")) (body (Card (@ (title \"Home\")) (p \"x\"))))")
+        ("src/pages/about.md" . "---\ntitle: About\n---\n# About us\n")
+        ("src/pages/p/[id].ss" . "(define (get-static-paths) (list (static-path '((id . \"a\")) '((n . 1))) (static-path '((id . \"b\")) '((n . 2)))))\n`(html (body (p ,(format \"~a=~a\" (param 'id) (prop 'n)))))")
+        ("src/pages/hi.ss" . "(define prerender #f)\n(set-header! \"X-Hi\" \"1\")\n`(html (body (Who)))"))))
+  (define c (open-container root))
+  (test "a component with props and children; its styles come first"
+        (let ([h (render-component c 'Card '((title . "T")) '((p "child")))])
+          (list (string-prefix? "<style>" h) (contains? h "<h2") (contains? h ">T</h2>") (contains? h "<p>child</p>")))
+        '(#t #t #t #t))
+  (test "a component reads the request it's given"
+        (list (render-component c 'Who) (render-component c 'Who '() '() "/?name=Ada"))
+        '("<p>nobody</p>" "<p>Ada</p>"))
+  (test "a page renders as the build writes it"
+        (let ([built (begin (build-site root) (read-file-string (path-join root "dist" "index.html")))])
+          (list (equal? (render-page-html c "/") built)
+                (equal? (render-page-html c "/about/") (read-file-string (path-join root "dist" "about" "index.html")))))
+        '(#t #t))
+  (test "a prerendered dynamic page gets its static path's props"
+        (list (contains? (render-page-html c "/p/a/") "a=1") (contains? (render-page-html c "/p/b/") "b=2"))
+        '(#t #t))
+  (test "an on-demand page: status, headers, the request"
+        (let ([r (render-page c (container-request "/hi/?name=Bo" '(("Accept" . "text/html"))))])
+          (list (response-status r) (assoc "X-Hi" (response-headers r)) (contains? (response-body r) "<p>Bo</p>")))
+        '(200 ("X-Hi" . "1") #t))
+  (test-error "an unknown component" (render-component c 'Nope) "no component Nope")
+  (test-error "an unknown page" (render-page c "/zzz/") "no page for /zzz/")
+  (test-error "a path outside get-static-paths" (render-page c "/p/c/") "isn't one of src/pages/p/[id].ss's get-static-paths"))
+
 (group "csp"
   (import (chezstro csp))
   (define (csp name config page)

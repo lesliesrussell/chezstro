@@ -27,6 +27,7 @@
           open-project project? project-out-dir project-config project-dev? project-on-demand with-project render-on-demand
           project-actions render-action  ; chezstro-pfu.2
           render-server-island  ; chezstro-pfu.4
+          render-component-in render-path-in   ; chezstro-ui2.12
           static-problems  ; chezstro-2tg.7
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)
@@ -209,6 +210,70 @@
                                            ("Content-Type" . "text/html; charset=utf-8"))))))))])))
       #f))
 
+;; chezstro-ui2.12
+  ;; The Container API's two renders (see container.sls). A component, with
+  ;; props (an alist) and children, in a request's context -> its HTML, with
+  ;; the styles it noted (and the islands script, if it has islands) first.
+  (define (render-component-in p name props children req)
+    (unless (lookup-component-in p name)
+      (fail "render-component: no component ~a (components: ~a)" name
+            (string-join (map symbol->string (vector->list (hashtable-keys (project-components p)))) ", ")))
+    (let ([res (handle-request p req '("components") '()
+                 (lambda ()
+                   (let ([islands (make-hashtable string-hash string=?)] [styles (make-style-collector)])
+                     (parameterize ([page-islands islands] [page-styles styles]
+                                    [current-page (make-page-info (src-path "components") (request-path* req) '() '())])
+                       (with-component-scope
+                         (lambda ()
+                           (let* ([out (sxml->html (expand-sxml `(,name (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)) ,@children)))]
+                                  [css (collected-styles styles)])
+                             (response (string-append
+                                         (if (null? css) "" (string-append "<style>" (style-text css) "</style>"))
+                                         (if (> (hashtable-size islands) 0)
+                                             (format "<script type=\"module\" src=\"~a\"></script>"
+                                                     (path-join (config-ref 'base "/") "_chezstro/islands.js"))
+                                             "")
+                                         out)
+                                       200 '(("Content-Type" . "text/html; charset=utf-8")))))))))
+                 #f)])
+      res))
+  (define (lookup-component-in p name) (hashtable-ref (project-components p) name #f))
+  ;; a prerendered dynamic page's props, from its get-static-paths
+  (define route-props (make-thread-parameter '()))
+  ;; A page or endpoint for a request, prerendered or not, with middleware
+  ;; -> response. Its params come from the URL; a prerendered dynamic page
+  ;; answers only for its get-static-paths, with their props.
+  (define (render-path-in p req)
+    (with-project p
+      (lambda ()
+        (let* ([path (request-path* req)]
+               [fmt (let ([f (config-ref 'format 'directory)]) (if (string? f) (string->symbol f) f))]
+               [routes (sort-routes-for-matching
+                         (filter (lambda (r) (memq (route-kind r) '(page endpoint markdown))) (discover-routes (src-path "pages"))))]
+               [m (exists (lambda (r) (let ([ps (route-match r path fmt)]) (and ps (cons r ps)))) routes)])
+          (cond
+            [(not m) (fail "render-page: no page for ~a" path)]
+            [(eq? (route-kind (car m)) 'markdown)
+             (let ([file (path-join (src-path "pages") (route-file (car m)))])
+               (handle-request p req (list "pages" (route-file (car m))) '()
+                 (lambda ()
+                   (let* ([islands (make-hashtable string-hash string=?)] [styles (make-style-collector)]
+                          [out (parameterize ([page-islands islands] [page-styles styles] [current-request req])
+                                 (with-component-scope (lambda () (render-markdown-page file path))))])
+                     (response (finish-html out (> (hashtable-size islands) 0) (collected-styles styles))
+                               200 '(("Content-Type" . "text/html; charset=utf-8")))))
+                 #f))]
+            [(and (route-dynamic? (car m))
+                  (not (exists (lambda (r) (equal? (route-file r) (route-file (car m)))) (project-on-demand p))))
+             (let* ([file (path-join (src-path "pages") (route-file (car m)))]
+                    [same? (lambda (ps) (for-all (lambda (x) (let ([y (assq (car x) ps)]) (and y (equal? (format "~a" (cdr y)) (cdr x))))) (cdr m)))]
+                    [hit (find (lambda (sp) (same? (cdr (assq 'params sp))))
+                               (with-file-context file (lambda () (route-static-paths (car m) (read-forms file) (project-base-env p)))))])
+               (unless hit (fail "render-page: ~a isn't one of ~a's get-static-paths" path (path-join "src/pages" (route-file (car m)))))
+               (parameterize ([route-props (cdr (assq 'props hit))])
+                 (render-on-demand p (car m) (cdr m) req)))]
+            [else (render-on-demand p (car m) (cdr m) req)])))))
+
   ;; The context of one request: response state, locals, session, action
   ;; result, middleware. page: thunk -> response. file: parts under src/.
   (define (handle-request p req file params page rematch)
@@ -310,12 +375,13 @@
                       (string-suffix? ".htm.ss" (route-file route)))])
       (with-file-context file
         (lambda ()
-          (parameterize ([current-page (make-page-info file url params '())]
+          (parameterize ([current-page (make-page-info file url params (route-props))]   ; chezstro-ui2.12
+                        
                          [page-islands islands] [page-styles styles]
                          [current-request req] [current-response-state state])
             (with-component-scope
               (lambda ()
-                (let* ([value ((route-runner p route file) params '() url)]   ; chezstro-pfu.7.4
+                (let* ([value ((route-runner p route file) params (route-props) url)]   ; chezstro-pfu.7.4, chezstro-ui2.12
                        [res (if (response? value)
                                 ;; chezstro-hxn: keep cookies/headers set before returning
                                 (apply-state value #f (response-state-headers state) #f)

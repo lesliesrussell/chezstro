@@ -163,6 +163,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | `<ClientRouter />`, `transition:name`, `transition:persist` | `(ViewTransitions)` in `<head>` (native cross-document transitions, no JS) or `(ViewTransitions (@ (router #t)))` (client router with prefetch-on-hover); attributes `(transition-name "hero")`, `(transition-persist "player")` |
 | `prefetch` config, `data-astro-prefetch`, `prefetch()` from `astro:prefetch` | `(prefetch . #t)` or `((prefetch-all . #t) (default-strategy . "viewport"))`, `(data-prefetch "tap")` on links, `import { prefetch } from '/_chezstro/prefetch.js'`; see [Prefetch](#prefetch) |
 | `csp` (`experimental.csp`) | `(csp . #t)`: a policy meta with hashes of each page's inline scripts and styles; see [Content Security Policy](#content-security-policy) |
+| Container API (`experimental_AstroContainer`) | `(open-container root)`, `render-component`, `render-page`, `render-page-html`; see [Container API](#container-api) |
 | `i18n` routing, `Astro.currentLocale`, `getRelativeLocaleUrl`, fallback | `(i18n . ((locales "en" "fr") (default-locale . "en") (fallback . (("fr" . "en")))))`; pages in `src/pages/fr/`; `(current-locale)`, `(locale-url "fr" [path])`; hreflang alternates in the sitemap |
 | Integrations API (`astro:config:setup`, `astro:build:done`, remark/rehype plugins, dev middleware) | `(integrations . ("src/integrations/x.ss" "sitemap"))`; a file evaluates to `(integration "name" 'config f 'build-start f 'transform-markdown f 'transform-html f 'build-done f 'dev-request f)` |
 | On-demand rendering (`output: 'server'`, `export const prerender = false`, `Astro.request`, `Astro.cookies`, `Astro.redirect`, API routes) | `(output . server)` or `(define prerender #f)`; `request-query`, `request-header`, `request-cookie`, `request-form`, `set-status!`, `set-header!`, `set-cookie!`, `(redirect url)`, `(response body status headers)`; served by `chezstro dev`, `preview` and `serve` |
@@ -748,6 +749,48 @@ inline scripts and styles. `directives`, `script-resources`,
 `style-resources`, `script-hashes` and `style-hashes` adjust it. `style`
 attributes and `onclick`-style handlers are blocked, the client router
 loads pages normally under a policy, and `chezstro dev` sends no policy.
+
+### Container API
+
+Render your components and pages outside a build: in tests, or from
+another server. `(chezstro container)` opens a project and renders from it,
+the way `chezstro build` and `serve` would.
+
+```scheme
+(import (chezscheme) (chezstro container))
+
+(define c (open-container "path/to/site"))
+
+;; a component, with props and children -> an HTML string
+(render-component c 'Card '((title . "Hello")) '((p "Some text")))
+
+;; a page -> its HTML, the same as the build writes
+(render-page-html c "/blog/hello/")
+
+;; a page or endpoint -> a response, with its status and headers
+(define r (render-page c (container-request "/api/hi/?name=Ada" '(("Accept" . "application/json")))))
+(response-status r)    ; 200
+(response-headers r)   ; (("Content-Type" . "application/json") ...)
+(response-body r)
+```
+
+Run it with `chez --libdirs <chezstro>/lib --script test.ss`.
+
+- **`(open-container root)`**, or `(open-container root #t)` to render as
+  `chezstro dev` would. It reads the config, components, layouts,
+  collections and middleware once; then render as often as you like.
+- **`(render-component c name [props children request])`**: `name` is a
+  component's symbol, `props` an alist, `children` a list of SXML nodes.
+  The styles the component noted come first in a `<style>`, and the islands
+  script when it has islands. `request` is a URL path or a request, for
+  components that read it.
+- **`(render-page c request)`**: a page, Markdown page or endpoint, through
+  the middleware. A prerendered dynamic page answers only for the paths its
+  `get-static-paths` gives, with their props. Paths don't include `base`.
+- **`(render-page-html c request)`**: the body of a page that answers 200;
+  any other status is an error.
+- **`(container-request path [headers method body])`**: a request, `GET`
+  without headers by default.
 
 ### Prefetch
 

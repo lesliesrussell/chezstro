@@ -2,7 +2,7 @@
 title: Deploying
 description: Static hosts, redirects, headers and a standalone server.
 section: Guides
-order: 18
+order: 19
 ---
 `chezstro build` writes plain files, so `dist/` can go to any static host.
 To write a host's configuration as well, name it in the config:
