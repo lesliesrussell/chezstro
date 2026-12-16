@@ -705,7 +705,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
          (parameterize ([current-root root] [current-config config] [current-dev? dev?] [current-out-dir #f]
                         [highlighting? (and (alist-ref config 'highlight #t) #t)]
                         [markdown-evaluator #f]
-                        [markdown-transforms '()])   ; chezstro-x8u
+                        [markdown-transforms '()]   ; chezstro-x8u
+                        [component-registry (make-eq-hashtable)])   ; chezstro-pfu.7.1: the build's own
            (let* ([integrations (configure-integrations root)]   ; chezstro-x8u, chezstro-3kh
                   [_ (begin
                        (highlighting? (and (config-ref 'highlight #t) #t))

@@ -122,7 +122,11 @@
     (case (driver)
       [(memory) (with-mutex memory-lock (hashtable-delete! memory id))]
       ;; a failed delete must not pass for a logout: raise
-      [(fs) (let ([f (path-join (fs-dir) id)]) (when (file-regular? f) (delete-file f #t)))]))
+      ;; chezstro-pfu.7.1: already gone (a parallel logout, the sweep) is success
+      [(fs) (let ([f (path-join (fs-dir) id)])
+              (when (file-regular? f)
+                (guard (c [(not (file-exists? f)) (void)])
+                  (delete-file f #t))))]))
 
   (define (sweep!)
     (let ([t (now)])

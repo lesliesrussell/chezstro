@@ -307,7 +307,8 @@ connections at once, each on its own thread, and serves static files and
 renders on-demand pages in parallel. Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
-mutex. `dev` renders one request at a time, since it rebuilds in whichever
+mutex. Output from `display` or `printf` in pages can interleave between
+requests; chezstro's own log lines don't. `dev` renders one request at a time, since it rebuilds in whichever
 request notices a change. For production, run it behind a reverse proxy. `chezstro check` treats links to
 on-demand routes as valid.
 

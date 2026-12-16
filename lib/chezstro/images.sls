@@ -303,8 +303,8 @@
                    (begin (mkdir-p cache-dir)
                           ;; temp name keeps the real extension: ImageMagick picks
                           ;; the output format from it
-                          (let ([tmp (path-join cache-dir (string-append ".tmp-" name))])
-                            (when (file-exists? tmp) (delete-file tmp))
+                          ;; chezstro-pfu.7.1: unique, since another thread may encode the same variant
+                          (let ([tmp (path-join cache-dir (string-append ".tmp-" (unique-suffix) "-" name))])
                             (if (encode (source-path src) (source-format src) tmp w h fmt quality)
                                 (begin (rename-file tmp cached) #t)
                                 (begin (when (file-exists? tmp) (delete-file tmp)) #f)))))

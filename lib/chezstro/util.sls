@@ -3,7 +3,7 @@
 ;; String, path and filesystem helpers shared by every chezstro module.
 (library (chezstro util)
   (export mime-type  ; chezstro-pfu.1
-          output-lock log-line  ; chezstro-pfu.7.1
+          output-lock log-line unique-suffix  ; chezstro-pfu.7.1
           string-prefix? string-suffix? string-index string-index-from
           string-contains string-split string-join string-trim string-trim-left
           string-trim-right string-replace-all string-blank? string-downcase*
@@ -123,7 +123,10 @@
       (let ([parent (path-parent dir)])
         (unless (or (string=? parent "") (string=? parent dir))
           (mkdir-p parent)))
-      (unless (file-directory? dir) (mkdir dir))))
+      ;; chezstro-pfu.7.1: another thread may create it first; that's fine
+      (unless (file-directory? dir)
+        (guard (c [(file-directory? dir) (void)])
+          (mkdir dir)))))
 
   ;; All regular files under dir, as paths relative to dir, sorted.
   (define (directory-walk dir)
@@ -247,6 +250,12 @@
   ;; Pages render on many threads at once: anything chezstro prints goes
   ;; through this lock, so lines never interleave.
   (define output-lock (make-mutex))
+
+  ;; A string no other thread or process gets: for temp file names.
+  (define suffix-count 0)
+  (define (unique-suffix)
+    (with-mutex output-lock (set! suffix-count (+ suffix-count 1)))
+    (format "~a-~a-~a" (get-process-id) (get-thread-id) suffix-count))
   (define (log-line port fmt . args)
     (with-mutex output-lock
       (put-string port (apply format fmt args))

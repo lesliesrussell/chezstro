@@ -804,7 +804,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (set! build-id (+ build-id 1))
         (set! signature (watch-signature root))
         (guard (c [#t (set! last-error (condition->string c))
-                      (printf "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
+                      (log-line (current-output-port) "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
           (let* ([r (build-site root #t)]
                  [config (project-config (build-result-project r))])   ; chezstro-hxn: after hooks
             (set! out-dir (build-result-out-dir r))
@@ -814,7 +814,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (configure-body-limit! config)   ; chezstro-r4d.4
             (set! last-error #f)
             (let ([n (length (build-result-pages r))])   ; chezstro-r4d.7
-              (printf "  built ~a page~a in ~ams\n" n (if (= n 1) "" "s") (build-result-millis r)))))
+              (log-line (current-output-port) "  built ~a page~a in ~ams\n" n (if (= n 1) "" "s") (build-result-millis r)))))
         (flush-output-port (current-output-port)))
       (define (maybe-rebuild!)
         (with-mutex render-lock   ; chezstro-8y4: one build at a time
@@ -847,8 +847,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
               (start-hotkeys!
                 (list (cons #\o (lambda () (browse-url url)))
                       (cons #\r (lambda () (with-mutex render-lock (rebuild!))))
-                      (cons #\q (lambda () (printf "  bye\n") (flush-output-port (current-output-port)) (c-exit 0)))
-                      (cons #\h (lambda () (printf "  o: open ~a   r: rebuild now   q: quit\n" url) (flush-output-port (current-output-port)))))))
+                      (cons #\q (lambda () (log-line (current-output-port) "  bye\n") (flush-output-port (current-output-port)) (c-exit 0)))
+                      (cons #\h (lambda () (log-line (current-output-port) "  o: open ~a   r: rebuild now   q: quit\n" url) (flush-output-port (current-output-port)))))))
             (when (alist-ref options 'open #f) (browse-url url)))
           (newline)
           (flush-output-port (current-output-port))))))
