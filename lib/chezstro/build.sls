@@ -39,7 +39,8 @@
           (chezstro session)  ; chezstro-pfu.3
           (chezstro actions)  ; chezstro-pfu.2
           (chezstro env)  ; chezstro-pfu.5
-          (chezstro server-islands))  ; chezstro-pfu.4
+          (chezstro server-islands)  ; chezstro-pfu.4
+          (only (chezstro sodium) aead-random-nonce?))
 
   (define default-config
     '((site . #f)
@@ -205,6 +206,7 @@
              (parameterize ([current-request req] [current-response-state state] [current-locals (make-locals)]
                             [current-session (make-session-slot)]   ; chezstro-pfu.3
                             [current-action-result (box #f)]   ; chezstro-pfu.2
+                            [aead-random-nonce? #t]   ; chezstro-pfu.4: per-request tokens are random
                             [current-page (make-page-info (apply src-path file) (request-path* req) params '())])
                (let ([res (run-middleware (project-middleware p)
                                           (lambda () (snap!) (page))

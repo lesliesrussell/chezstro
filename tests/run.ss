@@ -1454,6 +1454,17 @@
           (build-site root)
           (list (file-exists? (islands-key-file root)) (car (fetch-island root (island-src root)))))
         '(#f 200))
+  (test "on-demand pages get a fresh token on every request"
+        (let* ([root (make-project "si-od" `(("chezstro.config.ss" . "()") ("src/components/Greeting.ss" . ,greeting)
+                                             ("src/pages/index.ss" . ,(string-append "(define prerender #f)\n" island-page))))]
+               [r (build-site root)]
+               [p (open-project root #f)]
+               [route (car (project-on-demand p))]
+               [get (lambda () (let ([b (response-body (render-on-demand p route '() (make-request "GET" "/" "/" '() (make-bytevector 0))))])
+                                 (let ([i (+ (string-contains b "data-src=\"") 10)]) (substring b i (string-index-from b #\" i)))))]
+               [a (get)] [b (get)])
+          (list (string=? a b) (car (fetch-island root a)) (car (fetch-island root b))))
+        '(#f 200 200))
   (test-error "a component defined in the page"
         (build-site (si-site "si-local" "(define-component (Local) `(p \"l\"))\n`(server-island (@ (component \"Local\")))"))
         "Local is defined in the page")

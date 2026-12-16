@@ -5,7 +5,7 @@
 ;; CHEZSTRO_LIBSODIUM may name the library file. Nothing else in chezstro
 ;; needs it, so it is loaded on first use.
 (library (chezstro sodium)
-  (export sodium-available? sodium-missing-message random-bytes
+  (export sodium-available? sodium-missing-message random-bytes aead-random-nonce?
           aead-key-bytes aead-encrypt aead-decrypt
           base64url-encode base64url-decode)
   (import (chezscheme))
@@ -58,26 +58,35 @@
   ;; The nonce is a keyed BLAKE2b hash of ad and plaintext (a synthetic
   ;; nonce): the same input always gives the same token, so builds are
   ;; repeatable, and different inputs never share a nonce.
+  ;; #t: a random nonce (tokens made while answering a request, whose input
+  ;; a visitor may choose, so equal tokens mustn't confirm a guess)
+  (define aead-random-nonce? (make-thread-parameter #f))
+
+  (define (generichash out-len in key)
+    (let ([out (make-bytevector out-len 0)])
+      (unless (= 0 ((foreign-procedure "crypto_generichash" (u8* size_t u8* unsigned-long-long u8* size_t) int)
+                    out out-len in (bytevector-length in) key (bytevector-length key)))
+        (error 'sodium "hashing failed"))
+      out))
+
   (define (synthetic-nonce key plain ad)
     (let* ([tag (string->utf8 "chezstro-nonce-v1")]
            [in (make-bytevector (+ (bytevector-length tag) 8 (bytevector-length ad) (bytevector-length plain)))]
-           [out (make-bytevector nonce-bytes 0)])
+           )
       (bytevector-copy! tag 0 in 0 (bytevector-length tag))
       ;; ad's length first, so (ad, plain) pairs can't run together
       (bytevector-u64-set! in (bytevector-length tag) (bytevector-length ad) (endianness big))
       (bytevector-copy! ad 0 in (+ (bytevector-length tag) 8) (bytevector-length ad))
       (bytevector-copy! plain 0 in (+ (bytevector-length tag) 8 (bytevector-length ad)) (bytevector-length plain))
-      (unless (= 0 ((foreign-procedure "crypto_generichash" (u8* size_t u8* unsigned-long-long u8* size_t) int)
-                    out nonce-bytes in (bytevector-length in) key (bytevector-length key)))
-        (error 'sodium "hashing failed"))
-      out))
+      ;; its own subkey, not the encryption key itself
+      (generichash nonce-bytes in (generichash 32 (string->utf8 "chezstro nonce key v1") key))))
 
   ;; -> nonce followed by ciphertext and tag. ad is authenticated, not
   ;; encrypted: a token made for one ad doesn't open with another.
   (define (aead-encrypt key plain ad)
     (need)
     (check-key key)
-    (let* ([nonce (synthetic-nonce key plain ad)]
+    (let* ([nonce (if (aead-random-nonce?) (random-bytes nonce-bytes) (synthetic-nonce key plain ad))]
            [out (make-bytevector (+ (bytevector-length plain) tag-bytes) 0)]
            [rc ((foreign-procedure "crypto_aead_xchacha20poly1305_ietf_encrypt"
                   (u8* uptr u8* unsigned-long-long u8* unsigned-long-long uptr u8* u8*) int)

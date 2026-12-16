@@ -57,8 +57,11 @@ that component.
   the page can fetch its island, with their own cookies, until the key
   changes. Decide who sees what from the session or the request inside the
   component, never from a prop such as a user id.
-- The same props always give the same token, so rebuilding doesn't change
-  pages that didn't change. Tokens do show roughly how long the props are.
+- In built pages the same props always give the same token, so rebuilding
+  doesn't change pages that didn't change; anyone comparing two built pages
+  can tell their islands' props are equal. Pages rendered on demand get a
+  fresh token every time, so props a visitor can influence never confirm a
+  guess. Tokens do show roughly how long the props are.
 - Encryption uses [libsodium](https://libsodium.org/) (XChaCha20-Poly1305).
   Install it with `brew install libsodium` or `apt install libsodium23`. Set
   `CHEZSTRO_LIBSODIUM` to the library's path if chezstro can't find it.
