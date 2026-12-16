@@ -1494,6 +1494,15 @@
                                      ("src/pages/index.ss" . ,page)))])
       (build-site root)
       (read-file-string (path-join root "dist/index.html"))))
+  ;; chezstro-ui2.14
+  (test "React islands get a useId prefix each, unique on the page"
+        (let ([html (site "ssr-prefix" "`(div (island (@ (component \"C\") (framework \"react\") (client \"load\")))
+                                              (island (@ (component \"C\") (framework \"vue\") (client \"load\")))
+                                              (island (@ (component \"C\") (framework \"react\") (client \"only\"))))")])
+          (list (and (contains? html "prefix=\"r0-\"") (contains? html "prefix=\"r1-\""))
+                (contains? html "ssr=\"\" prefix=\"r")
+                (contains? html "framework=\"vue\" ssr=\"\" props")))
+        '(#t #t #t))
   (test "a hydrated island carries the server HTML and the ssr attribute"
         (let ([html (site "ssr-load" "`(p (island (@ (component \"C\") (framework \"vue\") (client \"visible\") (props ((n . 2))))))")])
           (list (contains? html "framework=\"vue\" ssr=\"\"") (contains? html "<b>vue:{\"n\":2}</b></chez-island>")))

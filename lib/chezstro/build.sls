@@ -180,7 +180,9 @@
             [else
              (let ([islands (make-hashtable string-hash string=?)]
                    [styles (make-style-collector)])
-               (parameterize ([page-islands islands] [page-styles styles])
+               (parameterize ([page-islands islands] [page-styles styles]
+                              ;; chezstro-ui2.14: its React islands' ids apart from the page's
+                              [island-prefix-base (string-append "s" (number->string (string-hash token) 36) "r")])
                  (with-component-scope
                    (lambda ()
                      (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]

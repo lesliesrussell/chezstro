@@ -4,6 +4,7 @@
 (library (chezstro context)
   (export current-root current-config current-dev? current-page current-out-dir current-route
           config-ref src-path page-islands note-island!
+          next-island-prefix! island-prefix-base   ; chezstro-ui2.14
           page-styles make-style-collector note-style! collected-styles
           make-page-info page-info? page-info-file page-info-url page-info-params page-info-props
           current-locals make-locals local-ref local-set! locals)   ; chezstro-pfu.1
@@ -33,6 +34,20 @@
   (define (note-island! name)
     (let ([t (page-islands)])
       (when t (hashtable-set! t name #t))))
+
+  ;; chezstro-ui2.14
+  ;; A prefix for a React island's useId ids, unique on its page: r0-, r1-
+  ;; (a server island's render counts from its own base). #f outside a page.
+  (define island-prefix-base (make-thread-parameter "r"))
+  (define island-counts (make-weak-eq-hashtable))
+  (define island-counts-lock (make-mutex))
+  (define (next-island-prefix!)
+    (let ([t (page-islands)])
+      (and t
+           (with-mutex island-counts-lock
+             (let ([n (hashtable-ref island-counts t 0)])
+               (hashtable-set! island-counts t (+ n 1))
+               (format "~a~a-" (island-prefix-base) n))))))
 
   ;; chezstro-7ua
   ;; Component CSS collected while rendering the current page: deduplicated,

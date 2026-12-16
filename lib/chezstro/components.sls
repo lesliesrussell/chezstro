@@ -253,11 +253,13 @@
         (error 'island "framework must be react, preact, vue, svelte or solid" framework))
       ;; chezstro-2tg.1: framework components render on the server (Node);
       ;; with no client they stay HTML, with client "only" browser-only
-      (let ([server-html (and framework (not (string=? client "only"))
+      (let* ([prefix (and (equal? framework "react") (next-island-prefix!))]   ; chezstro-ui2.14
+             [server-html (and framework (not (string=? client "only"))
                               (render-framework-island name framework
                                                        ;; chezstro-ui2.2: a TypeScript or JSX island, compiled
                                                        (or (island-module name) (src-path "islands" (string-append name ".js")))
-                                                       (if (null? island-props) "{}" (json->string island-props))))])
+                                                       (if (null? island-props) "{}" (json->string island-props))
+                                                       prefix))])
       (if static?
           `(*raw* ,server-html)
       (begin
@@ -267,6 +269,7 @@
                        ,@(if media `((media ,media)) '())
                        ,@(if framework `((framework ,framework)) '())
                        ,@(if server-html '((ssr "")) '())   ; chezstro-2tg.1: hydrate, don't mount
+                       ,@(if (and prefix (not static?)) `((prefix ,prefix)) '())   ; chezstro-ui2.14
                        (props ,(if (null? island-props) "{}" (json->string island-props)))
                        ;; chezstro-xm6: transition-name / transition-persist on islands
                        ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))
