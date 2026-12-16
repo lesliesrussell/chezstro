@@ -484,6 +484,21 @@ failed write or delete is a 500, so a logout never quietly fails. The
 memory driver hands back stored values themselves: change a list or vector
 you read only through `session-set!`.
 
+### Environment variables
+
+Declare what a site needs, and chezstro checks it at build and server start:
+
+```scheme
+(env . ((API_URL string client public)        ; also in /_chezstro/env.js
+        (API_KEY string secret)               ; server only; the default
+        (PORT integer (default . 8080))
+        (DEBUG boolean optional)))
+```
+
+Values come from the process environment, then `.env`. Read them with
+`(env-get 'API_KEY)`. A build fails if a secret's value ends up in a built
+file. Types are `string`, `number`, `integer`, `boolean` and `(one-of ...)`.
+
 ### Integrations
 
 ```scheme

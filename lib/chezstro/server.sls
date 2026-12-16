@@ -568,10 +568,11 @@
   ;; Every watched file with its mtime: changes on edit, add, delete and rename.
   (define (watch-signature root)
     (let ([dirs (list (path-join root "src") (path-join root "public"))]
-          [config (path-join root "chezstro.config.ss")])
+          [config (path-join root "chezstro.config.ss")]
+          [dotenv (path-join root ".env")])   ; chezstro-pfu.5
       (map (lambda (f) (cons f (guard (c [#t 0]) (file-mtime f))))
            (append (apply append (map (lambda (d) (map (lambda (r) (path-join d r)) (directory-walk d))) dirs))
-                   (if (file-exists? config) (list config) '())))))
+                   (filter file-exists? (list config dotenv))))))
 
   (define (error-page message)
     (sxml->html

@@ -22,6 +22,8 @@
     define-action action-error action-result action-url action-endpoint
     ;; sessions (chezstro-pfu.3)
     session-get session-set! session-delete! session-keys session-id session-regenerate! session-destroy!
+    ;; typed environment variables (chezstro-pfu.5)
+    env-get
     ;; integrations (chezstro-x8u)
     integration
     ;; i18n (chezstro-dx4)
@@ -44,7 +46,8 @@
           (chezstro i18n) (chezstro integrations)
           (chezstro request)
           (chezstro session)  ; chezstro-pfu.3
-          (chezstro actions))  ; chezstro-pfu.2
+          (chezstro actions)  ; chezstro-pfu.2
+          (chezstro env))  ; chezstro-pfu.5
 
   (define (page-or-fail who)
     (or (current-page) (error who "only available while rendering a page")))

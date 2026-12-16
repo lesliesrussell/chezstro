@@ -18,6 +18,7 @@ bindings, plus all of `(chezscheme)`.
 | `(paginate items size [params] [props])` | static paths for a paginated route |
 | `(config-ref 'key [default])` | a [configuration](../configuration/) value |
 | `(dev-mode?)` | true under `chezstro dev` |
+| `(env-get 'NAME [default])` | a declared [environment variable](../environment-variables/), typed |
 | `(href "/path/")` | the path with `base` applied |
 | `(site-url [path])` | the absolute URL on `site` (the current page without a path; just the `href` path when `site` isn't set) |
 

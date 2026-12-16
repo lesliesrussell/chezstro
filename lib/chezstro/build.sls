@@ -36,7 +36,8 @@
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
-          (chezstro actions))  ; chezstro-pfu.2
+          (chezstro actions)  ; chezstro-pfu.2
+          (chezstro env))  ; chezstro-pfu.5
 
   (define default-config
     '((site . #f)
@@ -80,7 +81,8 @@
             middleware   ; chezstro-pfu.1: procedure or #f
             actions      ; chezstro-pfu.2: action table or #f
             components   ; chezstro-pfu.7.1: the component registry the build filled
-            runners))    ; chezstro-pfu.7.4: route file -> compiled page procedure
+            runners      ; chezstro-pfu.7.4: route file -> compiled page procedure
+            env))        ; chezstro-pfu.5: the resolved (env ...) variables, or #f
 
   (define (with-project p thunk)
     (parameterize ([current-root (project-root p)] [current-config (project-config p)]
@@ -89,7 +91,8 @@
                    [markdown-evaluator (project-evaluator p)]
                    [markdown-transforms (project-md-transforms p)]
                    ;; chezstro-pfu.7.1: a copy, so a request can't change the project's
-                   [component-registry (hashtable-copy (project-components p) #t)])
+                   [component-registry (hashtable-copy (project-components p) #t)]
+                   [current-env (project-env p)])   ; chezstro-pfu.5
       (thunk)))
 
   ;; When set (an escape procedure), build-site returns the project right
@@ -450,6 +453,20 @@ export const actions = new Proxy({}, {
     (raise (condition (make-error) (make-who-condition 'chezstro)
                       (make-message-condition (apply format fmt args)))))
 
+  ;; chezstro-pfu.5
+  ;; Fails naming every built text file that contains a secret's value.
+  (define (check-secret-leaks! out-dir secrets)
+    (when (pair? secrets)
+      (let ([hits (filter (lambda (rel)
+                            (and (not (string-prefix? "_server/" rel))
+                                 (member (path-extension rel) '("html" "htm" "xml" "json" "js" "mjs" "css" "txt" "svg" "map" "webmanifest" "rss" "atom" ""))
+                                 (let ([text (guard (c [#t #f]) (read-file-string (path-join out-dir rel)))])
+                                   (and (string? text) (exists (lambda (v) (string-contains text v)) secrets)))))
+                          (directory-walk out-dir))])
+        (when (pair? hits)
+          (fail "a secret environment variable's value is in ~a; secrets may be used while building but not written into the site (make the variable public if it isn't secret)"
+                (string-join hits ", "))))))
+
   (define (load-config root)
     (let ([file (path-join root "chezstro.config.ss")])
       (let ([user (if (file-exists? file)
@@ -809,13 +826,16 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                         [highlighting? (and (alist-ref config 'highlight #t) #t)]
                         [markdown-evaluator #f]
                         [markdown-transforms '()]   ; chezstro-x8u
-                        [component-registry (make-eq-hashtable)])   ; chezstro-pfu.7.1: the build's own
+                        [component-registry (make-eq-hashtable)]   ; chezstro-pfu.7.1: the build's own
+                        [current-env #f])   ; chezstro-pfu.5
            (let* ([integrations (configure-integrations root)]   ; chezstro-x8u, chezstro-3kh
                   [_ (begin
                        (highlighting? (and (config-ref 'highlight #t) #t))
                        (markdown-transforms (map (lambda (np) (lambda (nodes) (run-hook np nodes)))   ; chezstro-hxn
                                                  (integration-procs integrations 'transform-markdown))))]
                   [html-transforms (integration-procs integrations 'transform-html)]
+                  ;; chezstro-pfu.5: checked before anything is built; integrations may add to it
+                  [_ (current-env (load-env root (config-ref 'env #f)))]
                   [out-dir (let ([o (build-out-dir-override)])
                              (if o
                                  (begin (when (and (file-directory? o) (pair? (directory-list o))
@@ -860,7 +880,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                            (load-middleware base-env)   ; chezstro-pfu.1
                                            (load-actions base-env)   ; chezstro-pfu.2
                                            (component-registry)   ; chezstro-pfu.7.1
-                                           (make-hashtable string-hash string=?)))   ; chezstro-pfu.7.4
+                                           (make-hashtable string-hash string=?)   ; chezstro-pfu.7.4
+                                           (current-env)))   ; chezstro-pfu.5
                (let ([k (open-only)]) (when k (k project)))
                (remove-tree out-dir)
                (mkdir-p out-dir)
@@ -1050,6 +1071,9 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                  (when (project-actions project)
                    (write-file-string (path-join out-dir "_chezstro" "actions.js")
                                       (actions-js (let ([b (config-ref 'base "/")]) (if (string-suffix? "/" b) b (string-append b "/")))))))
+               ;; chezstro-pfu.5: client variables for island scripts
+               (let ([js (env-client-js (current-env))])
+                 (when js (write-file-string (path-join out-dir "_chezstro" "env.js") js)))
                ;; chezstro-r4d.5: host config for static deploys
                (let ([targets (deploy-targets (config-ref 'deploy #f))])
                  (when (pair? targets)
@@ -1065,6 +1089,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                ;; chezstro-x8u: build-done hooks (the sitemap is one)
                (for-each (lambda (np) (run-hook np out-dir (reverse pages)))
                          (integration-procs integrations 'build-done))
+               ;; chezstro-pfu.5: a secret must not end up in a file anyone can download
+               (check-secret-leaks! out-dir (env-secret-values (current-env)))
                ;; chezstro-r4d.6: (adapter . standalone) bundles a production server
                ;; chezstro-r4d.8: after build-done hooks, which needn't see it
                (when (and (eq? (adapter) 'standalone) (not dev?) (not (build-out-dir-override)))
