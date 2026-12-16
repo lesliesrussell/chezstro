@@ -1588,12 +1588,15 @@
   (test "the standalone bundle takes loader data along"
         (let ([root (make-project "ld-bundle" `(("chezstro.config.ss" . "((adapter . standalone) (output . server))")
                                                 ("src/content/config.ss" . "(define-collection n (loader (glob \"data/notes/*.md\"))) (define-collection a (loader (file \"data/a.json\")))")
-                                                ("data/notes/x.md" . "hi") ("data/notes/.DS_Store" . "x") ("data/a.json" . "[{\"id\": \"ada\"}]")
+                                                ("data/notes/x.md" . "hi") ("data/notes/.DS_Store" . "x") ("data/notes/private.txt" . "x")
+                                                ("data/a.json" . "[{\"id\": \"ada\"}]") ("README.md" . "r")
                                                 ("src/pages/index.ss" . "\"x\"")))])
+          (write-file-string (path-join root "src" "content" "config.ss")
+            "(define-collection n (loader (glob \"data/notes/*.md\"))) (define-collection a (loader (file \"/data/a.json\"))) (define-collection r (loader (glob \"*.md\")))")
           (build-site root)
           (map (lambda (f) (file-exists? (path-join root "dist" "_server" "project" f)))
-               '("data/notes/x.md" "data/a.json" "data/notes/.DS_Store")))
-        '(#t #t #f))
+               '("data/notes/x.md" "data/a.json" "README.md" "data/notes/.DS_Store" "data/notes/private.txt")))
+        '(#t #t #t #f #f))
   (test-error "a standalone loader path outside the project"
         (build-site (make-project "ld-bundle-out" `(("chezstro.config.ss" . "((adapter . standalone) (output . server))")
                                                     ("src/content/config.ss" . "(define-collection a (loader (file \"../outside.json\")))")

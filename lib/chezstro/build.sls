@@ -875,16 +875,11 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                              (file-regular? (path-join root i)))
                     (copy-file (path-join root i) (path-join bundle "project" i))))
                 (let ([is (config-ref 'integrations '())]) (if (list? is) is '())))
-;; chezstro-pfu.8: what content loaders read outside src/
-      (for-each (lambda (rel)
-                  (when (or (string-prefix? "/" rel) (member ".." (path-split-segments rel)))
-                    (fail "(adapter . standalone): content loader path ~a is outside the project, so the server can't take it along" rel))
-                  (let ([p (path-join root rel)])
-                    (cond [(file-directory? p)
-                           (for-each (lambda (f) (copy-file (path-join p f) (path-join bundle "project" rel f))) (loader-walk p))]
-                          [(file-regular? p) (copy-file p (path-join bundle "project" rel))])))
-                (filter (lambda (rel) (not (member (car (append (path-split-segments rel) '(""))) '("src" ""))))
-                        (loader-watch-paths)))
+      ;; chezstro-pfu.8: the files content loaders read outside src/
+      (for-each (lambda (rel) (copy-file (path-join root rel) (path-join bundle "project" rel)))
+                (filter (lambda (rel) (not (string-prefix? "src/" rel)))
+                        (guard (c [#t (fail "(adapter . standalone): a content loader's files can't be taken into the server: ~a" (condition->string c))])
+                          (loader-files))))
       ;; chezstro-pfu.4: pages were encrypted with this key; the server needs it
       (let ([key (islands-key-file root)])
         (when (and (file-exists? key) (not (islands-env-key root)))   ; an env key is the server's to set

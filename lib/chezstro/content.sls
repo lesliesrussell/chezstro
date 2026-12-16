@@ -24,7 +24,7 @@
 ;;     (loader (lambda () (fetch-json "https://example.com/releases.json")) (max-age . 3600)))
 (library (chezstro content)
   (export define-collection register-collection! reset-content!
-          glob file register-loader! fetch-text fetch-json loader-watch-paths loader-walk   ; chezstro-pfu.6
+          glob file register-loader! fetch-text fetch-json loader-watch-paths loader-walk loader-files   ; chezstro-pfu.6, chezstro-pfu.8
           reference? reference-collection reference-id get-entries
           get-collection get-entry
           entry? entry-collection entry-id entry-slug entry-data entry-body entry-file
@@ -183,6 +183,35 @@
                (cond [(glob-loader? l) (let-values ([(base pats) (split-glob (glob-loader-pattern l))]) base)]
                      [(file-loader? l) (file-loader-path l)]
                      [else #f])))
+           (vector->list (hashtable-values loaders)))))
+
+;; chezstro-pfu.8
+  ;; Every file the glob and file loaders read, relative to the project
+  ;; root ("a/b", never "/a", "./a" or ".."). Raises for a path outside the
+  ;; project or one that doesn't exist.
+  (define (loader-files)
+    (define (norm rel)
+      (let ([segs (filter (lambda (s) (not (member s '("" ".")))) (path-split-segments rel))])
+        (when (member ".." segs) (error 'loader (format "~a is outside the project" rel)))
+        (if (null? segs) "" (apply path-join segs))))
+    (apply append
+      (map (lambda (l)
+             (let ([l (car l)])
+               (cond
+                 [(glob-loader? l)
+                  (let-values ([(base pats) (split-glob (glob-loader-pattern l))])
+                    (let* ([base (norm base)] [dir (path-join (current-root) base)])
+                      (unless (file-directory? dir) (error 'loader (format "no directory ~a for ~s" base (glob-loader-pattern l))))
+                      (map (lambda (rel) (if (string=? base "") rel (path-join base rel)))
+                           (filter (lambda (rel) (let ([segs (path-split-segments rel)])
+                                                   (and (glob-match? pats segs)
+                                                        (not (exists (lambda (s) (string-prefix? "_" s)) segs)))))
+                                   (loader-walk dir)))))]
+                 [(file-loader? l)
+                  (let ([f (norm (file-loader-path l))])
+                    (unless (file-regular? (path-join (current-root) f)) (error 'loader (format "no file ~a" f)))
+                    (list f))]
+                 [else '()])))
            (vector->list (hashtable-values loaders)))))
 
   (define (register-loader! name loader opts)
