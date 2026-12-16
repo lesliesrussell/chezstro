@@ -1379,6 +1379,10 @@
     (test "small bodies stay as they are" (neg "text/html" (string->utf8 "<p>hi</p>") '() #t) '(#t ("Vary: Accept-Encoding")))
     (test "images untouched" (neg "image/png" big '() #t) '(#t ()))
     (test "an encoding already set wins" (neg "text/html" big '("Content-Encoding: br") #t) '(#t ("Content-Encoding: br")))
+;; the gzip variant can't share a strong validator; a page's own Vary is kept
+    (test "strong ETag weakened when gzipped" (cadr (neg "text/html" big '("ETag: \"v1\"") #t))
+          '("ETag: W/\"v1\"" "Vary: Accept-Encoding" "Content-Encoding: gzip"))
+    (test "own Vary kept, not doubled" (neg "text/html" big '("Vary: accept-encoding, cookie") #f) '(#t ("Vary: accept-encoding, cookie")))
     (test "no-transform respected" (neg "text/html" big '("Cache-Control: no-transform") #t) '(#t ("Cache-Control: no-transform")))
     (test "random bytes don't grow"
           (let ([rnd (make-bytevector 4096)])

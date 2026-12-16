@@ -311,7 +311,10 @@ limit. Text responses of 1 KiB or more (HTML, CSS, JavaScript, JSON, SVG,
 XML) are sent gzipped to clients that accept it, using the system zlib
 when there is one; static files are compressed once and cached. A
 response that sets its own `Content-Encoding` or
-`Cache-Control: no-transform` is left as it is. Each request's state (request, locals,
+`Cache-Control: no-transform` is left as it is. Send that header from
+a page that shows a secret (a token, say) next to text taken from the
+request: compressing both together can leak the secret a byte at a time
+(the BREACH attack). Each request's state (request, locals,
 session, components a page defines) belongs to its thread, but your own
 top-level variables in `src/` are shared, so guard any you change with a
 mutex. Each page is compiled once and then called per request. A page

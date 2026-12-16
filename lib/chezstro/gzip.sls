@@ -25,26 +25,30 @@
   (define deflate-end (zproc "deflateEnd" (uptr) int))
   (define deflate-bound (zproc "deflateBound" (uptr unsigned-long) unsigned-long))
   (define zlib-version (zproc "zlibVersion" () string))
-  (define copy-in (foreign-procedure "memcpy" (uptr u8* size_t) uptr))
-  (define copy-out (foreign-procedure "memcpy" (u8* uptr size_t) uptr))
-  (define zero! (foreign-procedure "memset" (uptr int size_t) uptr))
+  ;; reached through zlib's handle, so they too exist only when zlib does
+  (define copy-in (zproc "memcpy" (uptr u8* size_t) uptr))
+  (define copy-out (zproc "memcpy" (u8* uptr size_t) uptr))
+  (define zero! (zproc "memset" (uptr int size_t) uptr))
 
   (define (gzip-available?)
-    (and deflate-init2 deflate deflate-end deflate-bound zlib-version #t))
+    (and deflate-init2 deflate deflate-end deflate-bound zlib-version copy-in copy-out zero! #t))
 
   ;; -> the gzip member for bv, or #f when there is no zlib or it failed
+  ;; (zlib counts input in 32 bits: larger inputs aren't compressed)
   (define (gzip-bytevector bv)
     (and (gzip-available?)
+         (< (bytevector-length bv) #xFFFFFFFF)
          (let* ([n (bytevector-length bv)]
                 [size (ftype-sizeof z-stream)]
-                [addr (foreign-alloc size)]
-                [strm (make-ftype-pointer z-stream addr)]
-                [in (foreign-alloc (max n 1))]
+                [addr #f] [strm #f] [in #f]
                 [out #f]
                 [ready? #f])
            (dynamic-wind
              void
              (lambda ()
+               (set! addr (foreign-alloc size))
+               (set! strm (make-ftype-pointer z-stream addr))
+               (set! in (foreign-alloc (max n 1)))
                (zero! addr 0 size)
                ;; level 6, deflate, 15-bit window + 16 = gzip header, memLevel 8
                (and (= 0 (deflate-init2 addr 6 8 31 8 0 (zlib-version) size))
@@ -64,8 +68,8 @@
                                res))))))
              (lambda ()
                (when ready? (deflate-end addr))
-               (foreign-free addr)
-               (foreign-free in)
+               (when addr (foreign-free addr))
+               (when in (foreign-free in))
                (when out (foreign-free out)))))))
 
   ;; The uncompressed size a gzip member records (mod 2^32), for tests.

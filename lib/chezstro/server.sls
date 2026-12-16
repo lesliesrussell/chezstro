@@ -458,11 +458,12 @@
   ;; Text compresses; images, fonts (woff2 is compressed already), archives don't.
   (define (compressible-type? type)
     (let ([t (string-downcase (string-trim (car (string-split type #\;))))])
-      (or (string-prefix? "text/" t)
+      (and (or (string-prefix? "text/" t)
           (member t '("application/json" "application/javascript" "application/xml" "application/manifest+json"
                       "application/ld+json" "application/rss+xml" "application/atom+xml" "image/svg+xml"
                       "application/wasm" "font/ttf" "font/otf" "application/vnd.ms-fontobject"))
-          (string-suffix? "+json" t) (string-suffix? "+xml" t))))
+          (string-suffix? "+json" t) (string-suffix? "+xml" t))
+      #t)))
 
   ;; Responses served gzipped while the client accepts it (a thread
   ;; parameter set per request), and a cache of gzipped static files.
@@ -473,17 +474,40 @@
   (define gzip-cache-bytes 0)
   (define gzip-cache-limit (* 32 1024 1024))
 
+  ;; An entry keeps the bytes it was made from, so a file changed under the
+  ;; same size and mtime (cp -p, rsync -t) never gets another file's gzip.
   (define (cached-gzip key body)
-    (or (and key (with-mutex gzip-cache-lock (hashtable-ref gzip-cache key #f)))
-        (let ([gz (let ([z (gzip-bytevector body)]) (if (and z (< (bytevector-length z) (bytevector-length body))) z 'no))])
-          (when key
-            (with-mutex gzip-cache-lock
-              (when (> (+ gzip-cache-bytes (if (bytevector? gz) (bytevector-length gz) 0)) gzip-cache-limit)
-                (hashtable-clear! gzip-cache)
-                (set! gzip-cache-bytes 0))
-              (hashtable-set! gzip-cache key gz)
-              (set! gzip-cache-bytes (+ gzip-cache-bytes (if (bytevector? gz) (bytevector-length gz) 0)))))
-          gz)))
+    (let ([hit (and key (with-mutex gzip-cache-lock (hashtable-ref gzip-cache key #f)))])
+      (if (and hit (bytevector=? (car hit) body))
+          (cdr hit)
+          (let* ([z (gzip-bytevector body)]
+                 [gz (if (and z (< (bytevector-length z) (bytevector-length body))) z 'no)]
+                 [cost (+ (bytevector-length body) (if (bytevector? gz) (bytevector-length gz) 0))])
+            (when (and key (<= cost (quotient gzip-cache-limit 4)))
+              (with-mutex gzip-cache-lock
+                (let ([old (hashtable-ref gzip-cache key #f)])
+                  (when old
+                    (set! gzip-cache-bytes (- gzip-cache-bytes (+ (bytevector-length (car old)) (if (bytevector? (cdr old)) (bytevector-length (cdr old)) 0))))))
+                (when (> (+ gzip-cache-bytes cost) gzip-cache-limit)
+                  (hashtable-clear! gzip-cache)
+                  (set! gzip-cache-bytes 0))
+                (hashtable-set! gzip-cache key (cons body gz))
+                (set! gzip-cache-bytes (+ gzip-cache-bytes cost))))
+            gz))))
+
+  ;; A strong ETag names exact bytes, so a gzipped body gets a weak one.
+  (define (weaken-etag h)
+    (if (and (string-ci-prefix? "etag:" h)
+             (let ([v (string-trim (substring h 5 (string-length h)))]) (string-prefix? "\"" v)))
+        (string-append "ETag: W/" (string-trim (substring h 5 (string-length h))))
+        h))
+
+  (define (vary-header extra)
+    (if (exists (lambda (h) (and (string-ci-prefix? "vary:" h)
+                                 (let ([v (string-downcase h)]) (or (string-contains v "accept-encoding") (string-contains v "*")))))
+                extra)
+        extra
+        (append extra '("Vary: Accept-Encoding"))))
 
   ;; -> (values body extra-headers): gzipped with Content-Encoding when that
   ;; pays, and Vary: Accept-Encoding whenever the answer could differ.
@@ -494,11 +518,11 @@
               (exists (lambda (h) (and (string-ci-prefix? "cache-control:" h) (string-contains (string-downcase h) "no-transform"))) extra)
               (not (gzip-available?)))
           (values body extra)
-          (let ([extra (append extra '("Vary: Accept-Encoding"))])
-            (if (and accept? (>= (bytevector-length body) 1024))
+          (let ([extra (vary-header extra)])
+            (if (and accept? (>= (bytevector-length body) 1024) (<= (bytevector-length body) (* 64 1024 1024)))
                 (let ([gz (cached-gzip key body)])
                   (if (bytevector? gz)
-                      (values gz (append extra '("Content-Encoding: gzip")))
+                      (values gz (append (map weaken-etag extra) '("Content-Encoding: gzip")))
                       (values body extra)))
                 (values body extra))))))
 
@@ -506,9 +530,13 @@
     (let*-values ([(body) (if (string? body) (string->utf8 body) body)]
                   ;; chezstro-pfu.7.3
                   [(body extra-headers)
-                   (if (or (< code 200) (= code 204) (= code 304))
-                       (values body extra-headers)
-                       (gzip-negotiate type body extra-headers (accept-gzip?) (gzip-cache-key)))])
+                   (cond
+                     ;; a 304 says which representation is current: Vary too
+                     [(and (= code 304) (compressible-type? type) (gzip-available?)) (values body (vary-header extra-headers))]
+                     [(or (< code 200) (= code 204) (= code 304))
+                       (values body extra-headers)]
+                     [else
+                       (gzip-negotiate type body extra-headers (accept-gzip?) (gzip-cache-key))])])
      (let* (;; chezstro-pfu.7.2: these statuses have no body; sending one
            ;; would be read as the start of the next response
            [no-body? (or (< code 200) (= code 204) (= code 304))]
@@ -643,7 +671,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                                      (< active-connections (- max-connections 16)))])
                      ;; chezstro-px0: headers and body for on-demand pages
                      (parameterize ([keep-alive? keep]
-                                    [accept-gzip? (accepts-gzip? (let ([h (assoc "accept-encoding" headers)]) (and h (cdr h))))]   ; chezstro-pfu.7.3
+                                    ;; chezstro-pfu.7.3: every Accept-Encoding line, joined
+                                    [accept-gzip? (let ([vs (map cdr (filter (lambda (h) (string=? (car h) "accept-encoding")) headers))])
+                                                    (and (pair? vs) (accepts-gzip? (string-join vs ","))))]
                                     [gzip-cache-key #f])
                        (handler client (car parts) (cadr parts) headers (cdr req)))
                      (when (and keep (not (unbox (send-failed)))) (loop leftover (+ count 1))))))]
