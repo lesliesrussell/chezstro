@@ -587,7 +587,7 @@
                                       (loader-watch-paths)))
                    (filter file-exists? (list config dotenv))))))
 
-;; chezstro-2tg.2: signatures differ only in .css files
+  ;; chezstro-2tg.2: signatures differ only in .css files
   (define (css-only-change? old new)
     (define (index sig) (let ([h (make-hashtable string-hash string=?)]) (for-each (lambda (e) (hashtable-set! h (car e) (cdr e))) sig) h))
     (let* ([ho (index old)] [hn (index new)]
@@ -1135,16 +1135,19 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
     (set! serialize-renders? #t)   ; chezstro-pfu.7.1
-    (let ([build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
+    (let ([dev-nonce (number->string (time-second (current-time)) 36)]   ; chezstro-2tg.2
+          [build-id 0] [signature #f] [last-error #f] [out-dir #f] [base "/"] [redirects '()]
           [project #f]   ; chezstro-px0
           [full-id 0])   ; chezstro-2tg.2: the last rebuild pages must reload for
       (define (rebuild!)
-        (set! build-id (+ build-id 1))
-        ;; chezstro-2tg.2: only .css files changed, and the build was and is fine
+        ;; chezstro-2tg.2: only .css files changed, and the build was and is
+        ;; fine; full-id moves first, so a reader never sees a page change
+        ;; as CSS-only
         (let ([old signature] [ok-before (not last-error)])
           (set! signature (watch-signature root))
           (unless (and old ok-before (css-only-change? old signature))
-            (set! full-id build-id)))
+            (set! full-id (+ build-id 1))))
+        (set! build-id (+ build-id 1))
         (guard (c [#t (set! last-error (condition->string c))
                       (log-line (current-output-port) "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
           (let* ([r (build-site root #t)]
@@ -1170,7 +1173,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (maybe-rebuild!)
                (respond client 200 "text/plain"
                         ;; chezstro-2tg.2: a failed build reloads to show its error
-                        (format "~a ~a" build-id (if last-error build-id full-id)) #f)]
+                        ;; and a restarted server is always a full reload
+                        (format "~a-~a ~a-~a" build-id dev-nonce (if last-error build-id full-id) dev-nonce) #f)]
               ;; chezstro-x8u
               [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
                => (lambda (r)

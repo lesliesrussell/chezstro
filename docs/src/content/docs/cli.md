@@ -58,7 +58,8 @@ fetches the page again and swaps its stylesheets and `<style>` elements,
 so scroll position, form input and island state stay. Any other change
 (a page, component, layout, config, script) reloads the page as before,
 and so does a build error. Islands aren't hot-replaced: changing one
-reloads.
+reloads. Only stylesheets in the page's `<head>` are swapped: if a page
+reads a `.css` file into its body, reload to see that part change.
 
 ## Environment
 
