@@ -600,47 +600,68 @@ export const actions = new Proxy({}, {
                         (if best (format " (did you mean `~a`?)" (cdr best)) "")))]
            [problems '()]
            [add! (lambda (f fmt . args) (set! problems (cons (cons (rel f) (apply format fmt args)) problems)))])
-      ;; files: (path . forms-to-expand)
-      (define (check-file f forms)
-        (let* ([fenv (copy-environment env #t)]
-               [expanded (guard (c [#t #f]) (expand forms fenv))])
+      ;; One copy for every file: Chez's copy-environment slows with each copy
+      ;; made, and expanding a page's lambda changes nothing at top level.
+      (define fenv (copy-environment env #t))
+      (define prefix (env-prefix fenv))
+      ;; forms: what to expand; fallback: tried when that doesn't expand
+      ;; (a page with top-level import, say), or #f
+      (define (check-file f forms fallback)
+        (let ([expanded (or (guard (c [#t #f]) (expand forms fenv))
+                            (and fallback (guard (c [#t #f]) (expand fallback fenv))))])
           (when expanded
             (for-each (lambda (s)
                         (unless names (set! names (environment-symbols env)))
                         (add! f "`~a` isn't defined~a" s (suggest s names)))
-                      (unbound-references expanded bound (env-prefix fenv)))))
+                      (unbound-references expanded bound prefix))))
         (check-props f forms))
+      ;; components the file defines itself (they shadow the project's, and a
+      ;; component's own name in its output is the plain element)
+      (define (local-components forms)
+        (let walk ([x forms] [acc '()])
+          (cond [(not (pair? x)) acc]
+                [(and (eq? (car x) 'define-component) (pair? (cdr x)) (pair? (cadr x)) (symbol? (car (cadr x))))
+                 (walk (cddr x) (cons (car (cadr x)) acc))]
+                [else (walk (cdr x) (walk (car x) acc))])))
       (define (check-props f forms)
+        (define locals (local-components forms))
         (let walk ([x forms])
           (when (pair? x)
-            (when (and (symbol? (car x)) (pair? (cdr x)) (pair? (cadr x)) (eq? (car (cadr x)) '@) (list? (cadr x)))
+            (when (and (symbol? (car x)) (not (memq (car x) locals))
+                       (pair? (cdr x)) (pair? (cadr x)) (eq? (car (cadr x)) '@) (list? (cadr x)))
               (let* ([proc (hashtable-ref (project-components p) (car x) #f)]
                      [info (and proc (component-fields proc))])
                 (when (and info (not (cdr info)))
                   (for-each (lambda (a)
-                              (when (and (pair? a) (symbol? (car a)) (not (memq (car a) (car info))) (not (eq? (car a) 'slot)))
+                              ;; ,attr and ,@attrs can be anything
+                              (when (and (pair? a) (symbol? (car a)) (not (memq (car a) '(unquote unquote-splicing)))
+                                         (not (memq (car a) (car info))) (not (eq? (car a) 'slot)))
                                 (add! f "~a has no prop `~a`~a (its props: ~a)" (car x) (car a) (suggest (car a) (car info))
                                       (if (null? (car info)) "none" (string-join (map symbol->string (car info)) " ")))))
                             (cdr (cadr x))))))
             (walk (car x))
             (walk (cdr x)))))
+      ;; files the build reads: no _drafts/, no .#editor files
+      (define (source? r)
+        (and (string-suffix? ".ss" r)
+             (not (exists (lambda (seg) (or (string-prefix? "_" seg) (string-prefix? "." seg))) (path-split-segments r)))))
       ;; pages, as build compiles them
       (let ([pages (src-path "pages")])
         (when (file-directory? pages)
           (for-each (lambda (r)
                       (let ([f (path-join pages r)])
-                        (when (string-suffix? ".ss" f)
+                        (when (source? r)
                           (let ([forms (guard (c [#t #f]) (read-forms f))])
-                            (when (pair? forms) (check-file f (page-lambda forms)))))))
+                            (when (pair? forms) (check-file f (page-lambda forms) `(begin ,@forms)))))))
                     (sort string<? (directory-walk pages)))))
       ;; components and layouts: top-level forms
       (for-each (lambda (d)
                   (let ([dir (src-path d)])
                     (when (file-directory? dir)
                       (for-each (lambda (r)
-                                  (when (string-suffix? ".ss" r)
+                                  (when (source? r)
                                     (let* ([f (path-join dir r)] [forms (guard (c [#t #f]) (read-forms f))])
-                                      (when (pair? forms) (check-file f `(begin ,@forms))))))
+                                      (when (pair? forms) (check-file f `(begin ,@forms) #f)))))
                                 (sort string<? (directory-walk dir))))))
                 '("components" "layouts"))
       (reverse problems)))

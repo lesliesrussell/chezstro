@@ -265,15 +265,19 @@
       (dynamic-wind
         void
         (lambda ()
-          ;; chezstro-2tg.7: read the source first, so its problems are
-          ;; reported even when they stop the build
-          (let* ([statics (map (lambda (fp) (make-problem (car fp) (cdr fp)))
-                               (let ([p (open-project root #f)])
-                                 (with-project p (lambda () (static-problems p)))))]
-                 [r (guard (c [(pair? statics)
-                               (raise (make-static-failure
-                                        (append statics (list (make-problem "build" (string-append "the build failed:\n  " (condition->string c)))))))])
+          ;; chezstro-2tg.7: what reading the source finds, from the build's
+          ;; project; when the build fails, from a project opened for it
+          (define (statics-of p)
+            (map (lambda (fp) (make-problem (car fp) (cdr fp)))
+                 (with-project p (lambda () (static-problems p)))))
+          (let* ([r (guard (c [#t (let ([statics (guard (c2 [#t '()])
+                                                   (statics-of (parameterize ([build-out-dir-override scratch]) (open-project root #f))))])
+                                    (if (pair? statics)
+                                        (raise (make-static-failure
+                                                 (append statics (list (make-problem "build" (string-append "the build failed:\n  " (condition->string c)))))))
+                                        (raise c)))])
                       (parameterize ([build-out-dir-override scratch]) (build-site root)))]
+                 [statics (statics-of (build-result-project r))]
                  [config (load-config root)]
                  [base (alist-ref config 'base "/")]
                  [site (alist-ref config 'site #f)])

@@ -79,7 +79,7 @@
          (with-syntax ([props (datum->syntax #'k 'props)]
                        ;; chezstro-2tg.7
                        [(fname ...) (map (lambda (f) (syntax-case f () [(v d) #'v] [v #'v])) #'(field ...))]
-                       [open? (let mentions? ([x (syntax->datum #'(body0 body ...))])
+                       [open? (let mentions? ([x (syntax->datum #'(field ... body0 body ...))])   ; defaults too
                                 (cond [(eq? x 'props) #t] [(pair? x) (or (mentions? (car x)) (mentions? (cdr x)))] [else #f]))]
                        [children (datum->syntax #'k 'children)]
                        [((var default) ...)

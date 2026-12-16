@@ -60,9 +60,13 @@ Before building, `chezstro check` reads the `.ss` files in `src/pages/`,
   renders: `` `lenght` isn't defined (did you mean `length`?) ``
 - props a component doesn't declare: ``Card has no prop `titel` (did you
   mean `title`?) (its props: title href)``. A component whose body reads
-  `props` itself may take anything, so it isn't checked.
+  `props` itself may take anything, so it isn't checked; nor are
+  attributes spliced in with `,@`, or components a file defines itself.
 
-These are reported even when the mistake stops the build.
+When a mistake stops a page from rendering, these are reported along
+with the build error. Files the build skips (`_` and dot files) aren't
+read. A mistake at the top level of a component, layout or the config
+stops `check` before it can read anything, as it stops the build.
 
 ## Environment
 

@@ -878,6 +878,17 @@
               ("src/pages/index.ss" "Card has no prop `titel` (did you mean `title`?) (its props: title href)")
               ("src/components/Card.ss" "`strng-upcase` isn't defined (did you mean `string-upcase`?)")
               ("build" #t)))))
+  ;; chezstro-2tg.7: no false reports
+  (let ([root (make-project "check-static-ok"
+                '(("src/components/Card.ss" . "(define-component (Card title [href \"#\"]) `(a (@ (href ,href)) ,title))\n(define-component (nav items) `(nav (@ (class \"m\") (aria-label \"x\")) ,@items))\n(define-component (Btn [label (prop-ref props 'text \"\")]) `(button ,label))")
+                  ("src/pages/index.ss" . "(define t \"x\")\n(define extra '((href \"/\")))\n`(html (head (title \"t\")) (body (Card (@ (title ,t) ,@extra)) (Btn (@ (text \"Go\"))) (nav (@ (items ()))) ))")
+                  ("src/pages/local.ss" . "(define-component (Card name) `(b ,name))\n`(p (Card (@ (name \"n\"))))")
+                  ("src/pages/_drafts/wip.ss" . "(not-yet-written)")
+                  ("src/pages/.#index.ss" . "(editor-lock)")
+                  ("dist/notes.txt" . "mine")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "check: spliced attrs, own element name, local components, defaults reading props, _ and dot files, a foreign dist/"
+            (map problem-message problems) '())))
   ;; chezstro-xm6
   (let ([root (make-project "check-keep" '(("src/pages/index.ss" . "\"x\"")
                                            (".chezstro-cache/check/notes.txt" . "important")))])
