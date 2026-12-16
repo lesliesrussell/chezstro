@@ -588,7 +588,10 @@ export const actions = new Proxy({}, {
       [(response? value)
        (let ([extra (filter (lambda (h) (not (string-ci=? (car h) "content-type"))) (response-headers value))])
          (cond
-           [(not (= (response-status value) 200))
+           ;; 404.ss and 500.ss are always files, served with their own status
+           [(not (or (= (response-status value) 200)
+                     (and (string=? (route-file route) "404.ss") (= (response-status value) 404))
+                     (and (string=? (route-file route) "500.ss") (= (response-status value) 500))))
             (fail "~a returns a response with status ~a, which a prerendered file can't send; render it on demand with (define prerender #f)"
                   (route-file route) (response-status value))]
            [(pair? extra)

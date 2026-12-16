@@ -1374,6 +1374,19 @@
   (test-error "a redirect can't be prerendered"
         (build-site (site "resp-redir" "src/pages/go.ss" "(redirect \"/elsewhere/\")"))
         "status 302, which a prerendered file can't send; render it on demand with (define prerender #f)")
+  (test "404.ss may answer with its own status"
+        (let ([root (site "resp-404" "src/pages/404.ss" "(response \"<h1>gone</h1>\" 404)")])
+          (build-site root)
+          (contains? (read-file-string (path-join root "dist" "404.html")) "<h1>gone</h1>"))
+        #t)
+  (test-error "but another page may not"
+        (build-site (site "resp-404b" "src/pages/missing.ss" "(response \"x\" 404)"))
+        "status 404")
+  (test "a bytevector body, and Content-Type in any case"
+        (let ([root (site "resp-bv" "src/pages/b.bin.ss" "(response (bytevector 1 2 3) 200 (list (cons \"content-TYPE\" \"application/octet-stream\")))")])
+          (build-site root)
+          (call-with-port (open-file-input-port (path-join root "dist" "b.bin")) get-bytevector-all))
+        #vu8(1 2 3))
   (test-error "headers can't be prerendered"
         (build-site (site "resp-hdr" "src/pages/x.json.ss" "(response \"{}\" 200 (list (cons \"Set-Cookie\" \"a=1\")))"))
         "headers (Set-Cookie)"))
