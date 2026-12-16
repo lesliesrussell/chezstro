@@ -155,7 +155,8 @@
     (current-response-state))
 
   (define (set-status! code)
-    (unless (and (fixnum? code) (<= 100 code 599)) (error 'set-status! "status must be 100-599" code))
+    ;; chezstro-pfu.7.2: 1xx are interim answers, never the final one
+    (unless (and (fixnum? code) (<= 200 code 599)) (error 'set-status! "status must be 200-599" code))
     (response-state-status-set! (state 'set-status!) code))
 
   (define (set-header! name value)
@@ -199,7 +200,7 @@
       [(body) (response body 200 '())]
       [(body status) (response body status '())]
       [(body status headers)
-       (unless (and (fixnum? status) (<= 100 status 599)) (error 'response "status must be 100-599" status))
+       (unless (and (fixnum? status) (<= 200 status 599)) (error 'response "status must be 200-599" status))   ; chezstro-pfu.7.2
        (unless (or (string? body) (bytevector? body)) (error 'response "body must be a string or bytevector" body))
        (for-each (lambda (h)
                    (unless (and (pair? h) (string? (car h))) (error 'response "headers are (\"Name\" . \"value\") pairs" h))

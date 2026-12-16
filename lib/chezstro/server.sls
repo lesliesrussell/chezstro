@@ -139,6 +139,12 @@
   (define (int-bytes n)
     (let ([bv (make-bytevector 4 0)]) (bytevector-s32-native-set! bv 0 n) bv))
 
+  (define (timeval-ms-bytes ms)   ; chezstro-pfu.7.2
+    (let ([bv (make-bytevector 16 0)])
+      (bytevector-s64-native-set! bv 0 (quotient ms 1000))
+      (bytevector-s32-native-set! bv 8 (* 1000 (remainder ms 1000)))
+      bv))
+
   (define (timeval-bytes seconds)
     (let ([bv (make-bytevector 16 0)]) (bytevector-s64-native-set! bv 0 seconds) bv))
 
@@ -522,10 +528,12 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   ;; full server close it.
   ;; Close after telling the client we're done (FIN), and read away what it
   ;; already sent (unanswered pipelined requests): closing with unread data
-  ;; would reset the connection or leave the client hanging. At most ~2 s.
+  ;; would reset the connection or leave the client hanging. At most ~0.5 s,
+  ;; so a closing connection frees its slot quickly.
   (define (lingering-close fd)
     (c-shutdown fd 1)   ; SHUT_WR
-    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) 2000)])
+    (c-setsockopt fd SOL_SOCKET SO_RCVTIMEO (timeval-ms-bytes 250) 16)
+    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) 500)])
       (let loop ()
         (when (and (< (real-time) deadline) (> (c-recv fd buf 4096 0) 0))
           (loop))))
@@ -539,7 +547,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (let loop ([pending #vu8()] [count 0])
         (let-values ([(req leftover) (read-request-head client pending (if (= count 0) request-deadline-ms idle-ms))])
           (cond
-            [(eq? req 'bad) (respond client 400 "text/plain" "bad request: Content-Length" #f)]   ; chezstro-pfu.7.2
+            [(eq? req 'bad) (respond client 400 "text/plain" "bad request: malformed Content-Length or header name" #f)]   ; chezstro-pfu.7.2
             [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
             [(eq? req 'timeout) (respond client 408 "text/plain" "request body timed out" #f)]   ; chezstro-3kh
             [(eq? req 'chunked) (respond client 411 "text/plain" "chunked request bodies are not supported; send Content-Length" #f)]
