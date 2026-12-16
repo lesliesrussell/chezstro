@@ -84,7 +84,8 @@ for await (const line of rl) {
     out = { error: explain(e) };
   }
   // tagged with the request's id: chezstro skips anything else
-  answer('\\u0001chz ' + JSON.stringify({ id, ...out }) + '\\n');
+  // on a line of its own, even after a stray write with no newline
+  answer('\\n\\u0001chz ' + JSON.stringify({ id, ...out }) + '\\n');
 }
 // stdin closed: chezstro is done, even if a component left a timer running
 process.exit(0);
@@ -106,9 +107,11 @@ process.exit(0);
       (let ([line (get-line from)])
         (cond
           [(eof-object? line) line]
-          [(not (string-prefix? tag line)) (loop)]
+          ;; the tag can follow stray output that wrote no newline
+          [(not (string-contains line tag)) (loop)]
           [else
-           (let* ([r (guard (c [#t #f]) (string->json (substring line (string-length tag) (string-length line))))]
+           (let* ([at (+ (string-contains line tag) (string-length tag))]
+                  [r (guard (c [#t #f]) (string->json (substring line at (string-length line))))]
                   [rid (and (list? r) (assq 'id r))])
              (cond [(not rid) #f]
                    [(eqv? (cdr rid) id) r]

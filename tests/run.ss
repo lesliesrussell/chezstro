@@ -1482,7 +1482,7 @@
                        "  case \"$line\" in *Boom*) printf '\\001chz {\"id\":%s,\"error\":\"Error: kaboom\"}\\n' \"$id\";; *)\n"
                        "  fw=$(printf '%s' \"$line\" | sed 's/.*\"framework\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "  props=$(printf '%s' \"$line\" | sed 's/.*\"props\":\\(.*\\)}$/\\1/' | sed 's/\"/\\\\\"/g')\n"
-                       "  echo 'stray output'\n"
+                       "  printf 'stray output, no newline'\n"
                        "  printf '\\001chz {\"id\":%s,\"html\":\"<b>%s:%s</b>\"}\\n' \"$id\" \"$fw\" \"$props\";; esac\ndone\n"))
       (chmod fake-node #o755)
       (putenv "CHEZSTRO_NODE" fake-node)
