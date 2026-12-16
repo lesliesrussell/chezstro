@@ -244,8 +244,6 @@
   (define (css-string s)
     (string-append "\"" (string-replace-all (string-replace-all (string-replace-all s "\\" "\\\\") "\"" "\\\"") "\n" "\\A ") "\""))
 
-;; Every configured font fetched and written at build time, so a server
-  ;; rendering pages on demand never downloads (and works offline).
   ;; local font files, relative to the root, for the standalone bundle
   (define (font-source-files)
     (apply append
@@ -255,6 +253,8 @@
                  '()))
            (font-entries))))
 
+  ;; Every configured font fetched and written at build time, so a server
+  ;; rendering pages on demand never downloads (and works offline).
   (define (prepare-fonts!)
     (for-each (lambda (e) (for-each (lambda (f) (emit! e f)) (faces-of e))) (font-entries)))
 

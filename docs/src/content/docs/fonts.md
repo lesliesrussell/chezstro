@@ -61,7 +61,8 @@ them. A component of your own named `Font` replaces the built-in one.
   font cache along. So a server never downloads fonts, and it works
   offline.
 - `(preload #t)` preloads every weight and style of the first subset in
-  your `subsets` list; keep that list short.
+  your `subsets` list (put a subset the font has first), and every file of
+  a local font; keep those lists short.
 - **Font files** go to `_assets/` with hashed names, so `preview` and
   `serve` send them with a year-long immutable cache.
 - chezstro doesn't compute fallback metrics (`size-adjust`) the way Astro
