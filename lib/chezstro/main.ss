@@ -280,6 +280,7 @@ Options for dev, preview and serve:
                   (guard (c [#t (if existed?
                                     (for-each (lambda (n) (remove-tree (path-join dest n))) (directory-list dest))
                                     (remove-tree dest))
+                                (printf "  ✗ setup failed, so ~a was removed again\n" dest)   ; chezstro-r4d.9
                                 (raise c)])
                     (apply-plan! dest plan)
                     (printf "\n  ✓ created ~a from the ~a template (~a)\n" dest template (plural (length plan) "file"))
@@ -377,7 +378,9 @@ Options for dev, preview and serve:
 (define (main args)
   (let-values ([(pos opts) (parse-args args)])
     (let ([cmd (if (pair? pos) (car pos) "help")] [rest (if (pair? pos) (cdr pos) '())])
-      (guard (c [#t (die "~a" (condition->string c))])
+      ;; chezstro-r4d.9: "chezstro: Exception in chezstro: x" -> "chezstro: x"
+      (guard (c [#t (die "~a" (let ([m (condition->string c)] [p "Exception in chezstro: "])
+                                (if (string-prefix? p m) (substring m (string-length p) (string-length m)) m)))])
         (cond
           [(or (alist-ref opts 'version) (string=? cmd "version")) (printf "chezstro ~a\n" version)]
           [(or (alist-ref opts 'help) (member cmd '("help" "-h"))) (usage)]

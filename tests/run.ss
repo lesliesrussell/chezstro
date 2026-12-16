@@ -925,8 +925,10 @@
   (test "pages revalidate" (static-cache-control "/" "/about/") "public, max-age=0, must-revalidate")
   (test "not a prefix match" (static-cache-control "/" "/x/_assets/a.0123abcd.webp") "public, max-age=0, must-revalidate")
   ;; chezstro-r4d.8
-  (test "unhashed files in _assets revalidate" (static-cache-control "/" "/_assets/logo.png") "public, max-age=0, must-revalidate")
-  (test "hash shape" (map hashed-asset? '("a.3knroetu.avif" "a.3KNROETU.avif" "a.short.avif" "3knroetu.avif" "a.3knroetu")) '(#t #f #f #f #f))
+  ;; chezstro-r4d.9
+  (test-error "public/_assets is reserved"
+    (build-site (make-project "pub-assets" '(("public/_assets/logo.png" . "x") ("src/pages/index.ss" . "\"x\""))))
+    "public/_assets/ is reserved")
   (test "ip literals" (map ip-literal? '("::" "fe80::1" "::ffff:1.2.3.4" "name:80" "a:b" "1.2.3" "256.0.0.1" "10.0.0.1")) '(#t #t #t #f #f #f #f #t)))
 
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
@@ -1105,7 +1107,10 @@
           "((title . |a)b|) (integrations \"x\" \"s\"))")
     (test "empty dotted list keeps its parens" (car (edit "((integrations . [ ]))" 'integrations '("s"))) "((integrations . [\"s\" ]))")
     (test "bare key" (car (edit "((integrations))" 'integrations '("s"))) "((integrations \"s\"))")
-    (test-error "two data" (edit "((a . 1)) ((b . 2))" 'integrations '("s")) "one alist"))
+    (test-error "two data" (edit "((a . 1)) ((b . 2))" 'integrations '("s")) "one alist")
+    ;; chezstro-r4d.9
+    (test "comment-only config keeps its comments" (edit ";; my site\n#| later |#" 'integrations '("s"))
+          '(";; my site\n#| later |#\n((integrations . (\"s\")))\n" ("s"))))
   (let ([root (make-project "addp" '(("chezstro.config.ss" . "((site . \"https://x.dev\"))") ("src/integrations/l.ss" . "1")))])
     (let-values ([(what key added) (add-integration root "src/integrations/l.ss")])
       (test "add local integration" (list key added) '(integrations ("src/integrations/l.ss"))))

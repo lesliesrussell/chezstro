@@ -204,10 +204,11 @@
     (let* ([sfd (make-source-file-descriptor "chezstro.config.ss" (open-bytevector-input-port (string->utf8 text)))]
            [p (open-input-string text)])
       (let-values ([(ann pos) (get-datum/annotations p sfd 0)])
-        (let-values ([(more _) (get-datum/annotations p sfd pos)])
-          (unless (eof-object? more)
-            (error 'chezstro "chezstro.config.ss must hold one alist")))
-        ann)))
+        (unless (eof-object? ann)   ; chezstro-r4d.9: comments only -> #f
+          (let-values ([(more _) (get-datum/annotations p sfd pos)])
+            (unless (eof-object? more)
+              (error 'chezstro "chezstro.config.ss must hold one alist"))))
+        (and (not (eof-object? ann)) ann))))
 
   (define (ann-start a) (source-object-bfp (annotation-source a)))
   (define (ann-end a) (source-object-efp (annotation-source a)))
@@ -240,7 +241,10 @@
           (values new-text new)))
       (cond
         [(null? new) (values text '())]
-        [(not ann) (result (format "((~a . (~a)))\n" key (render new " ")))]
+        ;; chezstro-r4d.9: empty, or only comments: keep them, add the alist after
+        [(not ann) (result (string-append text
+                                          (if (or (string=? text "") (string-suffix? "\n" text)) "" "\n")
+                                          (format "((~a . (~a)))\n" key (render new " "))))]
         [else
          (let* ([entries (annotation-expression ann)]
                 [entry (find (lambda (e) (let ([d (annotation-stripped e)]) (and (pair? d) (eq? (car d) key)))) entries)])
@@ -267,7 +271,8 @@
   ;; config, writing the file. Returns (values description key added-items).
   (define (add-integration root name)
     (let* ([config-file (path-join root "chezstro.config.ss")]
-           [text (if (file-exists? config-file) (read-file-string config-file) "")]
+           [text (let ([t (and (file-exists? config-file) (read-file-string config-file))])
+                   (if (string? t) t ""))]   ; chezstro-r4d.9: an empty file reads as eof
            [known (assoc name known-additions)]
            [change (cond
                      [known (caddr known)]

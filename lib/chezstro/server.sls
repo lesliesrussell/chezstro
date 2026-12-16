@@ -9,7 +9,7 @@
           parse-size http-date static-cache-control  ; chezstro-r4d.4
           serve-standalone listen-address ip-literal?  ; chezstro-r4d.6
           browse-url  ; chezstro-r4d.7
-          foreground-terminal? hashed-asset?  ; chezstro-r4d.8
+          foreground-terminal?  ; chezstro-r4d.8
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware)  ; chezstro-x8u
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -221,18 +221,10 @@
   ;; immutable; everything else revalidates with ETag / Last-Modified.
   (define cache-static? #f)
 
-  ;; chezstro-r4d.8: chezstro's image names carry an 8-character hash
-  ;; (photo.3knroetu.800w.avif); other files a site puts in _assets/ don't
-  (define (hashed-asset? name)
-    (let ([parts (string-split name #\.)])
-      (and (>= (length parts) 3)
-           (exists (lambda (p) (and (= (string-length p) 8)
-                                    (for-all (lambda (c) (or (char-numeric? c) (char<=? #\a c #\z))) (string->list p))))
-                   (cdr parts)))))
-
   (define (static-cache-control base path)
-    (if (and (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
-             (hashed-asset? (let ([segs (path-split-segments path)]) (if (null? segs) "" (car (last-pair segs))))))
+    ;; chezstro-r4d.9: _assets/ holds only chezstro's hashed images (the build
+    ;; refuses a public/_assets/), so the whole directory is immutable
+    (if (string-prefix? (string-append (if (string=? base "/") "" (string-trim-right* base)) "/_assets/") path)
         "public, max-age=31536000, immutable"
         "public, max-age=0, must-revalidate"))
 

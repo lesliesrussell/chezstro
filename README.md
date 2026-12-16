@@ -305,7 +305,8 @@ on-demand routes as valid.
 
 Caching under `preview` and `serve`: the images chezstro writes to `_assets/`
 have hashed names (`photo.3knroetu.800w.avif`) and are sent with
-`Cache-Control: public, max-age=31536000, immutable`. Other
+`Cache-Control: public, max-age=31536000, immutable`. `_assets/` belongs to
+chezstro, so a build with a `public/_assets/` folder fails. Other
 files get `public, max-age=0, must-revalidate` with an `ETag` and
 `Last-Modified`, so a revalidation costs a `304`. On-demand responses are
 `no-store` unless the page calls `(set-header! "Cache-Control" ...)`. `dev`

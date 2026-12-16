@@ -485,7 +485,8 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
         (for-each (lambda (rel)
                     (unless (exists (lambda (seg) (string-prefix? "." seg)) (path-split-segments rel))
                       (copy-file (path-join src rel) (path-join bundle "project" "src" rel))))
-                  (directory-walk src)))
+                  ;; chezstro-r4d.9: links are not followed into the bundle
+                  (let-values ([(files links) (directory-walk/no-links src)]) files)))
       ;; chezstro-r4d.8: integration files may live outside src/
       (for-each (lambda (i)
                   (when (and (string? i) (string-suffix? ".ss" i)
@@ -569,6 +570,10 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                (for-each (lambda (np) (run-hook np out-dir)) (integration-procs integrations 'build-start))
                ;; public/ first; pages may not overwrite it silently
                (let ([public (path-join root "public")])
+                 ;; chezstro-r4d.9: _assets/ is only ever chezstro's hashed images,
+                 ;; which is what lets servers and hosts cache it forever
+                 (when (file-exists? (path-join public "_assets"))
+                   (fail "public/_assets/ is reserved for chezstro's processed images; move those files to another folder"))
                  (for-each (lambda (rel)
                              (copy-file (path-join public rel) (path-join out-dir rel))
                              (hashtable-set! written rel "public/"))
