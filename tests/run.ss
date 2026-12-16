@@ -1345,7 +1345,16 @@
         '(("GET /a HTTP/1.1" "") ("POST /b HTTP/1.1" "hello") ("GET /c HTTP/1.1" "") #f))
   (test "body split from the next request" (requests "POST /b HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcdefGET")
         '(("POST /b HTTP/1.1" "abc") #f))
-  (test "chunked refused" (requests "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") '(chunked)))
+  (test "chunked refused" (requests "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") '(chunked))
+  (test "content-length is strict (no smuggling)"
+        (map (lambda (cl) (requests (string-append "POST /a HTTP/1.1\r\n" cl "\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n")))
+             '("Content-Length: abc" "Content-Length: 0\r\nContent-Length: 26" "Content-Length: 26, 26"
+               "Content-Length : 26" "Content-Length: +26" "Content-Length: #x1a"))
+        '((bad) (bad) (bad) (bad) (bad) (bad)))
+  (test "repeated equal lengths are fine" (requests "POST /a HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi")
+        '(("POST /a HTTP/1.1" "hi") #f))
+  (test "blank lines before a request" (requests "GET /a HTTP/1.1\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
+        '(("GET /a HTTP/1.1" "") ("GET /b HTTP/1.1" "") #f)))
 
 ;; chezstro-r4d.8: every link target is inside tests/.tmp
 (group "symlinks"

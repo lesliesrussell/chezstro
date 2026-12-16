@@ -46,6 +46,7 @@
   (define c-read* (foreign-procedure __collect_safe "read" (int u8* size_t) ssize_t))
   (define (c-send fd bv n flags) (with-locked bv (lambda () (c-send* fd bv n flags))))
   (define c-close (foreign-procedure "close" (int) int))
+  (define c-shutdown (foreign-procedure "shutdown" (int int) int))   ; chezstro-pfu.7.2
   (define c-signal (foreign-procedure "signal" (int uptr) uptr))
 
   (define AF_INET 2)
@@ -163,15 +164,23 @@
   ;; and a whole response at most send-deadline-ms, so a client that stops
   ;; reading only costs its own thread.
   (define send-deadline-ms 30000)
+  ;; chezstro-pfu.7.2: a send that doesn't finish marks the connection
+  ;; broken, so no further response follows a truncated one.
+  (define send-failed (make-thread-parameter #f))   ; a box per connection, or #f
   (define (send-all fd bv)
     (let loop ([off 0] [deadline (+ (real-time) send-deadline-ms)])
-      (when (and (< off (bytevector-length bv)) (< (real-time) deadline))
-        (let* ([chunk (if (= off 0) bv
-                          (let ([c (make-bytevector (- (bytevector-length bv) off))])
-                            (bytevector-copy! bv off c 0 (bytevector-length c))
-                            c))]
-               [n (c-send fd chunk (bytevector-length chunk) 0)])
-          (when (> n 0) (loop (+ off n) deadline))))))
+      (cond
+        [(>= off (bytevector-length bv)) #t]
+        [(>= (real-time) deadline) (let ([b (send-failed)]) (when b (set-box! b #t))) #f]
+        [else
+         (let* ([chunk (if (= off 0) bv
+                           (let ([c (make-bytevector (- (bytevector-length bv) off))])
+                             (bytevector-copy! bv off c 0 (bytevector-length c))
+                             c))]
+                [n (c-send fd chunk (bytevector-length chunk) 0)])
+           (if (> n 0)
+               (loop (+ off n) deadline)
+               (begin (let ([b (send-failed)]) (when b (set-box! b #t))) #f)))])))
 
   ;; Read the request head (up to the blank line). #f on timeout/close or if
   ;; the client takes longer than the per-connection deadline overall.
@@ -180,7 +189,7 @@
   (define idle-ms 5000)             ; an open connection waits this long for the next request
   (define max-requests 100)         ; then closes, so no client holds a thread forever
   (define keep-alive? (make-thread-parameter #f))
-  (define (connection-header) (if (keep-alive?) "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n" "Connection: close\r\n"))
+  (define (connection-header) (if (keep-alive?) "Connection: keep-alive\r\nKeep-Alive: timeout=4\r\n" "Connection: close\r\n"))   ; below idle-ms, so a client never races the close
   (define max-head-bytes 16384)
 
   ;; Has the blank line ending the head arrived? (CRLFCRLF, or LFLF from
@@ -251,16 +260,33 @@
         (cond [(>= i n) #f]
               [(and (at i 13) (at (+ i 1) 10) (at (+ i 2) 13) (at (+ i 3) 10)) (+ i 4)]
               [(and (at i 10) (at (+ i 1) 10)) (+ i 2)]
+              [(and (at i 10) (at (+ i 1) 13) (at (+ i 2) 10)) (+ i 3)]   ; chezstro-pfu.7.2
               [else (loop (+ i 1))]))))
 
+  ;; chezstro-pfu.7.2
+  ;; -> the body length, #f without one, or 'bad. Strict, because a
+  ;; connection is reused: digits only, every copy the same, and no space
+  ;; before a header's colon (a proxy might read any of those differently,
+  ;; and the leftover body would be taken for the next request).
   (define (content-length head)
-    (let loop ([lines (cdr (string-split head #\newline))])
-      (and (pair? lines)
-           (let* ([l (string-trim (car lines))] [c (string-index l #\:)])
-             (if (and c (string=? (string-downcase (substring l 0 c)) "content-length"))
-                 (let ([n (string->number (string-trim (substring l (+ c 1) (string-length l))))])
-                   (and (integer? n) (exact? n) (>= n 0) n))
-                 (loop (cdr lines)))))))
+    (let loop ([lines (cdr (string-split (string-replace-all head "\r" "") #\newline))] [found #f])
+      (if (null? lines)
+          found
+          (let* ([l (car lines)] [c (string-index l #\:)])
+            (cond
+              [(or (string=? l "") (not c)) (loop (cdr lines) found)]
+              [(let ([name (substring l 0 c)])
+                 (or (string=? name "") (exists char-whitespace? (string->list name))))
+               'bad]
+              [(string-ci=? (substring l 0 c) "content-length")
+               (let ([v (string-trim (substring l (+ c 1) (string-length l)))])
+                 (if (and (> (string-length v) 0) (<= (string-length v) 15)
+                          (for-all char-numeric? (string->list v))
+                          (for-all (lambda (ch) (char<=? #\0 ch #\9)) (string->list v)))
+                     (let ([n (string->number v 10)])
+                       (if (and found (not (= found n))) 'bad (loop (cdr lines) n)))
+                     'bad))]
+              [else (loop (cdr lines) found)])))))
 
   ;; chezstro-pfu.7.2
   ;; Read one request from fd, starting with pending (bytes already read
@@ -275,12 +301,18 @@
                 [(= n 0) #f]
                 [else 'retry])))
       (let loop ([bv pending])
-        (let ([end (head-end bv)])
+        (let* ([bv (let skip ([i 0])   ; chezstro-pfu.7.2: blank lines before a request are ignored
+                     (if (and (< i (bytevector-length bv)) (memv (bytevector-u8-ref bv i) '(13 10)))
+                         (skip (+ i 1))
+                         (if (= i 0) bv (bytevector-slice bv i (bytevector-length bv)))))]
+               [end (head-end bv)])
           (cond
             [end
              (let* ([head (utf8->string (bytevector-slice bv 0 end))]
-                    [len (or (content-length head) 0)])
+                    [cl (content-length head)]
+                    [len (if (fixnum? cl) cl 0)])
                (cond
+                 [(eq? cl 'bad) (values 'bad #vu8())]   ; chezstro-pfu.7.2
                  [(> len max-body-bytes) (values 'too-large #vu8())]
                  ;; chezstro-hxn: the body would otherwise be silently dropped
                  [(exists (lambda (h) (string=? (car h) "transfer-encoding")) (parse-headers head)) (values 'chunked #vu8())]
@@ -396,10 +428,14 @@
 
   (define (respond fd code type body head? . extra-headers)
     (let* ([body (if (string? body) (string->utf8 body) body)]
+           ;; chezstro-pfu.7.2: these statuses have no body; sending one
+           ;; would be read as the start of the next response
+           [no-body? (or (< code 200) (= code 204) (= code 304))]
+           [head? (or head? no-body?)]
            [head (string-append
                    (format "HTTP/1.1 ~a ~a\r\n" code (status-text code))
-                   (format "Content-Type: ~a\r\n" type)
-                   (format "Content-Length: ~a\r\n" (bytevector-length body))
+                   (if no-body? "" (format "Content-Type: ~a\r\n" type))
+                   (if no-body? "" (format "Content-Length: ~a\r\n" (bytevector-length body)))
                    ;; chezstro-r4d.4: a page's own Cache-Control replaces the default
                    (if (exists (lambda (h) (string-ci=? "cache-control:" (substring h 0 (min 14 (string-length h))))) extra-headers)
                        ""
@@ -407,8 +443,10 @@
                    (connection-header)   ; chezstro-pfu.7.2
                    (apply string-append (map (lambda (h) (string-append h "\r\n")) extra-headers))
                    "\r\n")])
-      (send-all fd (string->utf8 head))
-      (unless head? (send-all fd body))))
+      ;; one send for small responses (no Nagle wait between head and body)
+      (if (or head? (> (bytevector-length body) 65536))
+          (and (send-all fd (string->utf8 head)) (or head? (send-all fd body)))
+          (send-all fd (bytevector-append* (string->utf8 head) body)))))
 
   ;; ------------------------------------------------------------ watching
 
@@ -474,7 +512,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                 (dynamic-wind
                   void
                   (lambda () (handle-connection client handler))
-                  (lambda () (c-close client) (release-slot!))))))
+                  (lambda () (lingering-close client) (release-slot!))))))
           (loop)))))
 
   ;; chezstro-pfu.7.2
@@ -482,13 +520,26 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
   ;; to keep it open: HTTP/1.1 unless "Connection: close", HTTP/1.0 only
   ;; with "Connection: keep-alive". Errors, the request limit, and a nearly
   ;; full server close it.
+  ;; Close after telling the client we're done (FIN), and read away what it
+  ;; already sent (unanswered pipelined requests): closing with unread data
+  ;; would reset the connection or leave the client hanging. At most ~2 s.
+  (define (lingering-close fd)
+    (c-shutdown fd 1)   ; SHUT_WR
+    (let ([buf (make-bytevector 4096)] [deadline (+ (real-time) 2000)])
+      (let loop ()
+        (when (and (< (real-time) deadline) (> (c-recv fd buf 4096 0) 0))
+          (loop))))
+    (c-close fd))
+
   (define (handle-connection client handler)
     (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
     (c-setsockopt client SOL_SOCKET SO_SNDTIMEO (timeval-bytes 5) 16)   ; chezstro-hxn
     (guard (c [#t (log-line (current-output-port) "  request error: ~a\n" (condition->string c))])
+      (parameterize ([send-failed (box #f)])
       (let loop ([pending #vu8()] [count 0])
         (let-values ([(req leftover) (read-request-head client pending (if (= count 0) request-deadline-ms idle-ms))])
           (cond
+            [(eq? req 'bad) (respond client 400 "text/plain" "bad request: Content-Length" #f)]   ; chezstro-pfu.7.2
             [(eq? req 'too-large) (respond client 413 "text/plain" "request body too large" #f)]
             [(eq? req 'timeout) (respond client 408 "text/plain" "request body timed out" #f)]   ; chezstro-3kh
             [(eq? req 'chunked) (respond client 411 "text/plain" "chunked request bodies are not supported; send Content-Length" #f)]
@@ -499,16 +550,19 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (if (< (length parts) 2)
                    (respond client 400 "text/plain" "bad request" #f)
                    (let* ([headers (parse-headers head)]
-                          [conn (let ([h (assoc "connection" headers)]) (if h (string-downcase (cdr h)) ""))]
+                          ;; every Connection header, as comma-separated tokens
+                          [tokens (apply append
+                                         (map (lambda (h) (map (lambda (t) (string-downcase (string-trim t))) (string-split (cdr h) #\,)))
+                                              (filter (lambda (h) (string=? (car h) "connection")) headers)))]
                           [http11? (and (= (length parts) 3) (string=? (caddr parts) "HTTP/1.1"))]
-                          [keep (and (if http11? (not (string-contains conn "close")) (and (string-contains conn "keep-alive") #t))
+                          [keep (and (if http11? (not (member "close" tokens)) (and (member "keep-alive" tokens) #t))
                                      (< (+ count 1) max-requests)
                                      (< active-connections (- max-connections 16)))])
                      ;; chezstro-px0: headers and body for on-demand pages
                      (parameterize ([keep-alive? keep])
                        (handler client (car parts) (cadr parts) headers (cdr req)))
-                     (when keep (loop leftover (+ count 1))))))]
-            [else (void)])))))   ; closed, garbage or idle: just close
+                     (when (and keep (not (unbox (send-failed)))) (loop leftover (+ count 1))))))]
+            [else (void)]))))))   ; closed, garbage or idle: just close
 
   ;; chezstro-hxn: encode the path, keep ?query and #hash as written
   (define (encode-path-part u)
