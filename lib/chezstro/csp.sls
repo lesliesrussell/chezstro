@@ -69,7 +69,10 @@
             (put-char out (if (< (+ i 1) n) (string-ref b64 (logand (ash x -6) 63)) #\=))
             (put-char out (if (< (+ i 2) n) (string-ref b64 (logand x 63)) #\=)))))))
 
-  (define (hash-source text) (string-append "'sha256-" (base64-encode (sha256 (string->utf8 text))) "'"))
+  ;; the browser hashes the text after the parser turned CRLF and CR into LF
+  (define (hash-source text)
+    (let* ([t (string-replace-all text "\r\n" "\n")] [t (string-replace-all t "\r" "\n")])
+      (string-append "'sha256-" (base64-encode (sha256 (string->utf8 t))) "'")))
 
   ;; ------------------------------------------------------------ settings
   ;; (csp . #t), or an alist:
@@ -77,30 +80,39 @@
   ;;   (script-resources . ("'self'" "https://cdn.example"))      replaces 'self'
   ;;   (style-resources . ("'self'"))
   ;;   (script-hashes . ("sha256-...")) (style-hashes . (...))   more hashes
-  ;;   (strict-dynamic . #t)
   ;; -> alist, or #f when off
-  (define keys '(directives script-resources style-resources script-hashes style-hashes strict-dynamic algorithm))
+  (define keys '(directives script-resources style-resources script-hashes style-hashes algorithm))
   (define (csp-setting c)
     (define (bad fmt . args) (raise (condition (make-error) (make-who-condition 'csp) (make-message-condition (apply format fmt args)))))
+    (define (hash? h)
+      (let ([h (if (and (string-prefix? "'" h) (string-suffix? "'" h) (> (string-length h) 1)) (substring h 1 (- (string-length h) 1)) h)])
+        (exists (lambda (a)
+                  (and (string-prefix? a h) (> (string-length h) (string-length a))
+                       (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\+ #\/ #\= #\- #\_))))
+                                (string->list (substring h (string-length a) (string-length h))))))
+                '("sha256-" "sha384-" "sha512-"))))
     (cond
       [(not c) #f]
       [(eq? c #t) '()]
       [(and (list? c) (for-all pair? c))
        (for-each
          (lambda (e)
+           (when (eq? (car e) 'strict-dynamic)
+             (bad "csp: strict-dynamic isn't supported: it turns 'self' off, and chezstro's scripts load from files"))
            (unless (memq (car e) keys) (bad "csp: unknown key ~a (there are ~a)" (car e) (string-join (map symbol->string keys) ", ")))
            (case (car e)
-             [(strict-dynamic) (void)]
              [(algorithm) (unless (member (cdr e) '("sha256" sha256 "SHA-256"))
                             (bad "csp: algorithm can only be \"sha256\""))]
              [else (unless (and (list? (cdr e)) (for-all string? (cdr e)))
                      (bad "csp: ~a is a list of strings" (car e)))])
+           (when (memq (car e) '(script-hashes style-hashes))
+             (for-each (lambda (h) (unless (hash? h) (bad "csp: ~s in ~a isn't a hash like \"sha256-...\"" h (car e)))) (cdr e)))
            (when (eq? (car e) 'directives)
              (for-each (lambda (d)
-                         (let ([name (car (string-split (string-trim d) #\space))])
-                           (when (member name '("script-src" "style-src"))
-                             (bad "csp: set ~a with ~a-resources and ~a-hashes, not in directives" name
-                                  (substring name 0 (- (string-length name) 4)) (substring name 0 (- (string-length name) 4))))
+                         (when (string-index d #\;) (bad "csp: one directive per string, without ; (~s)" d))
+                         (let ([name (string-downcase (car (string-split (string-trim d) #\space)))])
+                           (when (or (string-prefix? "script-src" name) (string-prefix? "style-src" name))
+                             (bad "csp: ~a would override chezstro's hashes: set script-resources, style-resources and their hashes instead" name))
                            (when (member name '("frame-ancestors" "report-uri" "sandbox"))
                              (bad "csp: ~a doesn't work in a <meta> policy: send it as a header" name))))
                        (cdr e))))
@@ -109,34 +121,49 @@
       [else (bad "csp must be #t or ((directives . (...)) (script-resources . (...)) ...)")]))
 
   ;; ------------------------------------------------------------ the page
-  ;; inline elements' text: (values scripts styles)
+  ;; inline elements' text: (values scripts styles). Tag names in any case,
+  ;; attributes parsed (quotes may hold >), comments skipped.
   (define (inline-texts html)
-    (let ([lower (string-downcase html)] [n (string-length html)])
-      (define (collect tag keep?)
-        (let loop ([from 0] [acc '()])
-          (let ([i (string-contains lower (string-append "<" tag) from)])
-            (if (not i)
-                (reverse acc)
-                (let* ([after (+ i 1 (string-length tag))]
-                       [ok (and (< after n) (memv (string-ref lower after) '(#\> #\space #\tab #\newline #\return #\/)))]
-                       [gt (and ok (string-contains lower ">" after))])
-                  (if (not gt)
-                      (loop after acc)
-                      (let* ([close (or (string-contains lower (string-append "</" tag) (+ gt 1)) n)]
-                             [open (substring lower i gt)])
-                        (loop close (if (keep? open) (cons (substring html (+ gt 1) close) acc) acc)))))))))
-      (values (collect "script" (lambda (open) (not (attr-present? open "src"))))
-              (collect "style" (lambda (open) #t)))))
-  (define (attr-present? open name)
-    (let ([n (string-length open)] [m (string-length name)])
-      (let loop ([from 0])
-        (let ([i (string-contains open name from)])
-          (and i
-               (or (and (char-whitespace? (string-ref open (- i 1)))
-                        (or (= (+ i m) n) (memv (string-ref open (+ i m)) '(#\= #\space #\> #\/))))
-                   (loop (+ i 1))))))))
+    (let ([n (string-length html)])
+      (define (ci-at? i s) (and (<= (+ i (string-length s)) n)
+                                (let loop ([k 0]) (or (= k (string-length s))
+                                                      (and (char=? (char-downcase (string-ref html (+ i k))) (string-ref s k)) (loop (+ k 1)))))))
+      (define (ci-find s from) (let loop ([i from]) (cond [(> (+ i (string-length s)) n) #f] [(ci-at? i s) i] [else (loop (+ i 1))])))
+      (define (name-end? i) (or (>= i n) (char-whitespace? (string-ref html i)) (memv (string-ref html i) '(#\> #\/))))
+      ;; the attributes from i: (values names index-after->)
+      (define (attrs i)
+        (let loop ([i i] [names '()])
+          (cond
+            [(>= i n) (values names n)]
+            [(or (char-whitespace? (string-ref html i)) (char=? (string-ref html i) #\/)) (loop (+ i 1) names)]
+            [(char=? (string-ref html i) #\>) (values names (+ i 1))]
+            [else
+             (let* ([e (let ne ([k i]) (if (or (>= k n) (char-whitespace? (string-ref html k)) (memv (string-ref html k) '(#\= #\> #\/))) k (ne (+ k 1))))]
+                    [name (string-downcase (substring html i e))]
+                    [k (let ws ([k e]) (if (and (< k n) (char-whitespace? (string-ref html k))) (ws (+ k 1)) k))])
+               (if (and (< k n) (char=? (string-ref html k) #\=))
+                   (let* ([v (let ws ([v (+ k 1)]) (if (and (< v n) (char-whitespace? (string-ref html v))) (ws (+ v 1)) v))]
+                          [after (cond [(>= v n) n]
+                                       [(memv (string-ref html v) '(#\" #\'))
+                                        (let ([q (string-index-from html (string-ref html v) (+ v 1))]) (if q (+ q 1) n))]
+                                       [else (let uv ([u v]) (if (or (>= u n) (char-whitespace? (string-ref html u)) (char=? (string-ref html u) #\>)) u (uv (+ u 1))))])])
+                     (loop after (cons name names)))
+                   (loop e (cons name names))))])))
+      (let loop ([i 0] [scripts '()] [styles '()])
+        (let ([lt (string-index-from html #\< i)])
+          (cond
+            [(not lt) (values (reverse scripts) (reverse styles))]
+            [(ci-at? lt "<!--") (let ([e (ci-find "-->" (+ lt 4))]) (loop (if e (+ e 3) n) scripts styles))]
+            [(exists (lambda (tag) (and (ci-at? (+ lt 1) tag) (name-end? (+ lt 1 (string-length tag))) tag)) '("script" "style"))
+             => (lambda (tag)
+                  (let-values ([(names start) (attrs (+ lt 1 (string-length tag)))])
+                    (let* ([close (or (ci-find (string-append "</" tag) start) n)]
+                           [text (substring html start close)])
+                      (if (string=? tag "script")
+                          (loop close (if (member "src" names) scripts (cons text scripts)) styles)
+                          (loop close scripts (cons text styles))))))]
+            [else (loop (+ lt 1) scripts styles)])))))
 
-  ;; the policy for a page. extra-script-origins: the import map's hosts
   ;; the islands runtime adds <style>chez-island{display:contents}</style>
   (define runtime-styles '("chez-island{display:contents}"))
   (define (csp-meta setting html extra-script-origins)
@@ -146,8 +173,7 @@
       (define (q h) (if (string-prefix? "'" h) h (string-append "'" h "'")))
       (define (uniq xs) (let loop ([xs xs] [acc '()]) (cond [(null? xs) (reverse acc)] [(member (car xs) acc) (loop (cdr xs) acc)] [else (loop (cdr xs) (cons (car xs) acc))])))
       (let* ([script (uniq (append (opt 'script-resources '("'self'")) extra-script-origins
-                                   (map hash-source scripts) (map q (opt 'script-hashes '()))
-                                   (if (opt 'strict-dynamic #f) '("'strict-dynamic'") '())))]
+                                   (map hash-source scripts) (map q (opt 'script-hashes '()))))]
              [style (uniq (append (opt 'style-resources '("'self'")) (map hash-source styles) (map q (opt 'style-hashes '()))))]
              [policy (string-join (append (opt 'directives '())
                                           (list (string-append "script-src " (string-join script " "))

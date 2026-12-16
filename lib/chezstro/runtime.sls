@@ -250,7 +250,11 @@ const managed = new WeakSet([...document.head.children].filter((el) => !el.hasAt
 window.__chzRouterManages = (el) => managed.has(el);
 window.__chzRouterAdopt = (el) => managed.add(el);
 
+// chezstro-ui2.8: a CSP <meta> can only tighten, so another page's inline
+// scripts and styles couldn't run here: links load normally
+const underCsp = !!document.querySelector('meta[http-equiv=\"content-security-policy\" i]');
 const eligible = (a) => {
+  if (underCsp) return null;
   if (!a || !a.href || a.hasAttribute('download') || a.hasAttribute('data-chz-reload')) return null;
   if (a.target && a.target !== '_self') return null;
   const url = new URL(a.href, location.href);

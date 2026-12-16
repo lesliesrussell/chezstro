@@ -745,9 +745,9 @@ has esbuild installed. `(minify . #f)` keeps everything as written.
 `<meta http-equiv="content-security-policy">`: `script-src` and `style-src`
 allow `'self'`, the import map's sites and, by SHA-256 hash, that page's
 inline scripts and styles. `directives`, `script-resources`,
-`style-resources`, `script-hashes`, `style-hashes` and `strict-dynamic`
-adjust it. `style` attributes and `onclick`-style handlers are blocked;
-`chezstro dev` sends no policy.
+`style-resources`, `script-hashes` and `style-hashes` adjust it. `style`
+attributes and `onclick`-style handlers are blocked, the client router
+loads pages normally under a policy, and `chezstro dev` sends no policy.
 
 ### Prefetch
 

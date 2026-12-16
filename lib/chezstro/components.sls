@@ -337,7 +337,11 @@
                            (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list t)))
                 (error 'transition-name "must be letters, digits, - or _" tname))))
           (let* ([tname (and tname (if (symbol? tname) (symbol->string tname) tname))]
-                 [style (cond [(and tname style) (string-append style "; view-transition-name: " tname)]
+                 ;; chezstro-ui2.8: with a CSP, a hoisted rule (style attributes are blocked)
+                 [rule? (and tname (config-ref 'csp #f) (page-styles) #t)]
+                 [_ (when rule? (note-style! (format "[data-chz-vt=\"~a\"]{view-transition-name:~a}" tname tname)))]
+                 [style (cond [rule? style]
+                              [(and tname style) (string-append style "; view-transition-name: " tname)]
                               [tname (string-append "view-transition-name: " tname)]
                               [else style])]
                  [persist-key (cond [(not persist) #f]
@@ -347,6 +351,7 @@
                                     [else (error 'transition-persist "needs a value, an id or a transition-name")])])
             (append rest
                     (if style `((style ,style)) '())
+                    (if rule? `((data-chz-vt ,tname)) '())   ; chezstro-ui2.8
                     (if persist-key `((data-chz-persist ,persist-key)) '()))))))
 
   (define (expand-plain node)

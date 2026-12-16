@@ -802,18 +802,18 @@ export const actions = new Proxy({}, {
   ;; Before </head>; failing that, right after a leading doctype (the
   ;; parser then places it in the implied head), so the doctype stays first.
   (define (inject-before-head-close html snippet)
-    (let ([i (string-contains html "</head>")])
+    (let ([i (ci-search html "</head>" 0)])   ; chezstro-ui2.8: any case; the doctype stays first
       (cond
         [i (string-append (substring html 0 i) snippet (substring html i (string-length html)))]
-        [(string-prefix? "<!DOCTYPE html>" html)
-         (string-append "<!DOCTYPE html>" snippet (substring html 15 (string-length html)))]
+        [(and (ci-search html "<!doctype" 0) (= (ci-search html "<!doctype" 0) 0) (string-index html #\>))
+         => (lambda (gt) (string-append (substring html 0 (+ gt 1)) snippet (substring html (+ gt 1) (string-length html))))]
         [else (string-append snippet html)])))
 
   ;; "</style" in any letter case would end the element early.
   (define (escape-style-close css)
-    (let ([lower (string-downcase css)])
+    (begin   ; chezstro-ui2.8: no downcased copy, whose indexes can differ
       (let loop ([start 0] [acc '()])
-        (let ([i (string-contains lower "</style" start)])
+        (let ([i (ci-search css "</style" start)])
           (if i
               (loop (+ i 2) (cons "<\\/" (cons (substring css start i) acc)))
               (apply string-append (reverse (cons (substring css start (string-length css)) acc))))))))
@@ -833,14 +833,28 @@ export const actions = new Proxy({}, {
              "</script>"))))
 
   ;; Right after <head ...> (an import map must precede module scripts).
+  ;; chezstro-ui2.8: <head> in any case, and after a <meta charset> that
+  ;; opens it (the charset belongs in the first 1024 bytes)
   (define (inject-after-head-open html snippet)
-    (let ([i (string-contains html "<head")])
-      (if (and i (< (+ i 5) (string-length html)) (memv (string-ref html (+ i 5)) '(#\> #\space)))
+    (let* ([n (string-length html)]
+           [i (ci-search html "<head" 0)])
+      (if (and i (< (+ i 5) n) (or (char=? (string-ref html (+ i 5)) #\>) (char-whitespace? (string-ref html (+ i 5)))))
           (let ([gt (string-index-from html #\> i)])
             (if gt
-                (string-append (substring html 0 (+ gt 1)) snippet (substring html (+ gt 1) (string-length html)))
+                (let* ([k (let ws ([k (+ gt 1)]) (if (and (< k n) (char-whitespace? (string-ref html k))) (ws (+ k 1)) k))]
+                       [at (or (and (ci-search html "<meta charset" k) (= (ci-search html "<meta charset" k) k)
+                                    (let ([e (string-index-from html #\> k)]) (and e (+ e 1))))
+                               (+ gt 1))])
+                  (string-append (substring html 0 at) snippet (substring html at n)))
                 (inject-before-head-close html snippet)))
           (inject-before-head-close html snippet))))
+  ;; chezstro-ui2.8: s in html from i, letter case aside -> index or #f
+  (define (ci-search html s from)
+    (let ([n (string-length html)] [m (string-length s)])
+      (let loop ([i from])
+        (cond [(> (+ i m) n) #f]
+              [(let cmp ([k 0]) (or (= k m) (and (char=? (char-downcase (string-ref html (+ i k))) (char-downcase (string-ref s k))) (cmp (+ k 1))))) i]
+              [else (loop (+ i 1))]))))
 
 ;; chezstro-2tg.4: the dev toolbar and what it says about this page
   (define (dev-toolbar-snippet)
