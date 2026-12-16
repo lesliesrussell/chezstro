@@ -295,7 +295,11 @@
                    (values (make-mdoc-tag 'var #f '() v) end)))]
               [else
                ;; name (or annotation) then attributes
-               (let-values ([(nm e) (if (memv (string-ref s j) '(#\. #\#)) (values "" j) (read-name j))])
+               (let-values ([(nm e) (if (memv (string-ref s j) '(#\. #\#))
+                                        (values "" j)
+                                        (let-values ([(nm e) (read-name j)])
+                                          ;; {% width="25%" %}: an annotation's attribute
+                                          (let ([e2 (ws e)]) (if (and (< e2 n) (char=? (string-ref s e2) #\=)) (values "" j) (values nm e)))))])
                  (let loop ([k e] [attrs '()] [primary #f])
                    (let ([k (ws k)])
                      (cond
@@ -346,11 +350,13 @@
            [(not) (not (markdoc-true? (if (pair? args) (car args) 'null)))]
            [(and) (andmap markdoc-true? args)]
            [(or) (and (exists markdoc-true? args) #t)]
-           [(default) (let loop ([as args]) (cond [(null? as) 'null] [(markdoc-true? (car as)) (car as)] [(null? (cdr as)) (car as)] [else (loop (cdr as))]))]
+           ;; the fallback only for an undefined value, as in Markdoc
+           [(default) (cond [(null? args) 'null] [(and (eq? (car args) 'null) (pair? (cdr args))) (cadr args)] [else (car args)])]
            [else (markdoc-fail "unknown function ~a (there are equals, not, and, or, default)" (cadr v))]))]
       [else v]))
 
-  (define (markdoc-true? v) (not (or (not v) (eq? v 'null) (equal? v 0) (equal? v "") (null? v))))
+  ;; Markdoc: only false, null and undefined are falsey (0 and "" are not)
+  (define (markdoc-true? v) (not (or (not v) (eq? v 'null))))
 
   ;; value -> SXML nodes
   (define (markdoc-nodes v)
@@ -416,12 +422,37 @@
                [kept (filter (lambda (a) (not (assq (car a) attrs))) old)])
           `(,(car node) (@ ,@kept ,@attrs) ,@(if has@ (cddr node) (cdr node))))))
 
-  ;; Splits if-children at a top-level {% else /%}.
-  (define (split-else items else? depth-of)
-    (let loop ([xs items] [depth 0] [before '()])
-      (cond [(null? xs) (values (reverse before) #f)]
-            [(and (= depth 0) (else? (car xs))) (values (reverse before) (cdr xs))]
-            [else (loop (cdr xs) (+ depth (depth-of (car xs))) (cons (car xs) before))])))
+  ;; The lines of an if's body, split at its own {% else %} lines (not ones
+  ;; in nested ifs or code). -> ((condition-or-#t . lines) ...) after the
+  ;; first branch's lines: (values first-lines branches)
+  (define (split-else-lines lines)
+    (let loop ([ls lines] [depth 0] [fence #f] [cur '()] [branches '()] [cond0 #f])
+      (define (finish) (reverse (cons (cons cond0 (reverse cur)) branches)))
+      (cond
+        [(null? ls) (let ([all (finish)]) (values (cdar all) (cdr all)))]
+        [fence (loop (cdr ls) depth (if (fence-end? (car ls) (car fence) (cdr fence)) #f fence) (cons (car ls) cur) branches cond0)]
+        [(fence-start (car ls)) => (lambda (f) (loop (cdr ls) depth (cons (cadr f) (caddr f)) (cons (car ls) cur) branches cond0))]
+        [(markdoc-line-tag (car ls))
+         => (lambda (t)
+              (cond
+                [(and (= depth 0) (eq? (mdoc-tag-kind t) 'self) (eq? (mdoc-tag-name t) 'else))
+                 (loop (cdr ls) depth #f '() (cons (cons cond0 (reverse cur)) branches)
+                       (let ([v (mdoc-tag-value t)]) (if v (car v) #t)))]
+                [else (loop (cdr ls)
+                            (cond [(and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) 'if)) (+ depth 1)]
+                                  [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) 'if)) (- depth 1)]
+                                  [else depth])
+                            #f (cons (car ls) cur) branches cond0)]))]
+        [else (loop (cdr ls) depth #f (cons (car ls) cur) branches cond0)])))
+
+  ;; the first branch whose condition holds: {% if a %} x {% else b /%} y {% else /%} z
+  (define (choose-branch tag first rest)
+    (if (markdoc-true? (markdoc-eval (markdoc-condition tag)))
+        first
+        (let loop ([bs rest])
+          (cond [(null? bs) #f]
+                [(or (eq? (caar bs) #t) (markdoc-true? (markdoc-eval (caar bs)))) (cdar bs)]
+                [else (loop (cdr bs))]))))
 
   ;; A block tag starting at lines. -> (values nodes rest)
   (define (markdoc-block tag lines)
@@ -445,13 +476,8 @@
                       (let ([body (reverse body)])
                         (values
                           (if (eq? name 'if)
-                              (let-values ([(yes no) (split-else body
-                                                        (lambda (l) (let ([t (markdoc-line-tag l)]) (and t (eq? (mdoc-tag-kind t) 'self) (eq? (mdoc-tag-name t) 'else))))
-                                                        (lambda (l) (let ([t (markdoc-line-tag l)])
-                                                                      (cond [(and t (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) 'if)) 1]
-                                                                            [(and t (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) 'if)) -1]
-                                                                            [else 0]))))])
-                                (parse-blocks (if (markdoc-true? (markdoc-eval (markdoc-condition tag))) yes (or no '()))))
+                              (let-values ([(first rest) (split-else-lines body)])
+                                (parse-blocks (or (choose-branch tag first rest) '())))
                               (list (markdoc-element tag (parse-blocks body))))
                           (cdr ls)))]
                      [else
@@ -482,27 +508,39 @@
             [else
              ;; find the matching close in the rest of s, splitting at a top-level else
              (let ([name (mdoc-tag-name tag)] [n (string-length s)])
-               (let scan ([k end] [depth 0] [else-at #f])
+               ;; elses: ((start end condition-or-#t) ...) newest first
+               (let scan ([k end] [depth 0] [elses '()])
                  (cond
                    [(>= k n) (markdoc-fail "{% ~a %} is never closed with {% /~a %}" name name)]
+                   ;; a code span is text: no tags in it
+                   [(char=? (string-ref s k) #\`)
+                    (let* ([run (char-run s k #\`)] [e (find-backticks s (+ k run) run)])
+                      (scan (if e (+ e run) (+ k run)) depth elses))]
                    [(and (char=? (string-ref s k) #\{) (< (+ k 1) n) (char=? (string-ref s (+ k 1)) #\%))
-                    (let-values ([(t e) (read-mdoc-tag s k)])
+                    (let-values ([(t e) (guard (c [#t (values #f #f)]) (read-mdoc-tag s k))])
                       (cond
+                        [(not t) (scan (+ k 2) depth elses)]
                         [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name) (= depth 0))
                          (let ([inner (lambda (a b) (parse (substring s a b)))])
                            (values
                              (if (eq? name 'if)
-                                 (if (markdoc-true? (markdoc-eval (markdoc-condition tag)))
-                                     (inner end (if else-at (car else-at) k))
-                                     (if else-at (inner (cdr else-at) k) '()))
+                                 ;; branches: (from to condition)
+                                 (let* ([es (reverse elses)]
+                                        [first-end (if (pair? es) (car (car es)) k)]
+                                        [rest (let loop ([es es])
+                                                (if (null? es) '()
+                                                    (cons (cons (caddr (car es)) (list (cadr (car es)) (if (pair? (cdr es)) (car (cadr es)) k)))
+                                                          (loop (cdr es)))))]
+                                        [pick (choose-branch tag (list end first-end) rest)])
+                                   (if pick (inner (car pick) (cadr pick)) '()))
                                  (list (markdoc-element tag (inner end k))))
                              e))]
-                        [(and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) name)) (scan e (+ depth 1) else-at)]
-                        [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name)) (scan e (- depth 1) else-at)]
+                        [(and (eq? (mdoc-tag-kind t) 'open) (eq? (mdoc-tag-name t) name)) (scan e (+ depth 1) elses)]
+                        [(and (eq? (mdoc-tag-kind t) 'close) (eq? (mdoc-tag-name t) name)) (scan e (- depth 1) elses)]
                         [(and (eq? name 'if) (= depth 0) (eq? (mdoc-tag-kind t) 'self) (eq? (mdoc-tag-name t) 'else))
-                         (scan e depth (cons k e))]
-                        [else (scan e depth else-at)]))]
-                   [else (scan (+ k 1) depth else-at)])))]))))
+                         (scan e depth (cons (list k e (let ([v (mdoc-tag-value t)]) (if v (car v) #t))) elses))]
+                        [else (scan e depth elses)]))]
+                   [else (scan (+ k 1) depth elses)])))]))))
 
   ;; ============================================================ blocks
 
@@ -736,7 +774,9 @@
               (let* ([tag (string->symbol (string-append "h" (number->string (car h))))]
                      [ann '()]   ; chezstro-2tg.6: {% #id .class %} at the end
                      [inl (let-values ([(text attrs) (strip-annotation (cdr h))]) (set! ann attrs) (parse-inline text))]
-                     [id (if (assq 'id ann) (cadr (assq 'id ann)) (unique-id (slugify (sxml-text inl))))])
+                     [id (if (assq 'id ann)
+                             (let ([id (cadr (assq 'id ann))]) (hashtable-set! (heading-ids) id #t) id)
+                             (unique-id (slugify (sxml-text inl))))])
                 (loop (cdr lines) (cons (annotate `(,tag (@ (id ,id)) ,@inl) ann) acc))))]
         [(thematic-break? (car lines)) (loop (cdr lines) (cons '(hr) acc))]
         [(blockquote-line? (car lines))
@@ -986,7 +1026,9 @@
             (let ([c (string-ref s i)])
               (cond
                 ;; chezstro-2tg.6: inline Markdoc tags and variables
-                [(and (char=? c #\{) (markdoc-enabled?) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\%))
+                [(and (char=? c #\{) (markdoc-enabled?) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\%)
+                      ;; a {% that nothing closes is text
+                      (string-contains (substring s (+ i 2) n) "%}"))
                  (let-values ([(nodes end) (markdoc-inline s i parse-inline)])
                    (if nodes
                        (loop end '() (append (reverse nodes) (flush)))

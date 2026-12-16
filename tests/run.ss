@@ -1389,6 +1389,25 @@
   (test-error "stray close" (mdoc "{% /callout %}") "closes nothing")
   (test-error "bare word value" (mdoc "{% callout type=tip /%}") "write strings in quotes")
   (test-error "unknown function" (mdoc "{% if nope(1) %}\nx\n{% /if %}") "unknown function")
+  (test "truthiness and default() follow Markdoc"
+        (parameterize ([markdoc-enabled? #t] [markdoc-variables '((zero . 0) (empty . "") (off . #f))] [markdown-frontmatter '()])
+          (markdown->sxml "{% if $zero %}z{% /if %}{% if $empty %}e{% /if %}{% if $nope %}n{% /if %}{% if default($off, true) %}d{% /if %}{% if default($nope, true) %}u{% /if %}"))
+        '((p "z" "e" "u")))
+  (test "else-if chains, block and inline"
+        (list (mdoc "{% if $frontmatter.draft %}\nA\n{% else equals($frontmatter.n, 3) /%}\nB\n{% else /%}\nC\n{% /if %}")
+              (mdoc "{% if $frontmatter.draft %}A{% else $frontmatter.draft /%}B{% /if %}")
+              (mdoc "{% if $frontmatter.draft %}A{% else $frontmatter.draft /%}B{% else /%}C{% /if %}"))
+        '(((p "B")) ((p)) ((p "C"))))
+  (test "an else in code isn't the if's"
+        (list (mdoc "{% if $frontmatter.draft %}\n```\n{% else /%}\n```\n{% else /%}\nE\n{% /if %}")
+              (mdoc "{% if $frontmatter.title %}`{% else /%}`{% /if %}"))
+        '(((p "E")) ((p (code "{% else /%}")))))
+  (test "annotations with values; an annotated id is taken"
+        (list (mdoc "Text {% width=\"25%\" .x %}") (mdoc "# A {% #b %}\n\n# B"))
+        '(((p (@ (class "x") (width "25%")) "Text")) ((h1 (@ (id "b")) "A") (h1 (@ (id "b-1")) "B"))))
+  (test "a stray {% inside an inline tag is text"
+        (mdoc "{% kbd %}x {% y{% /kbd %}" '((kbd . kbd)))
+        '((p (kbd "x {% y"))))
   (test "plain markdown ignores {% %}"
         (markdown->sxml "a {% b %}")
         '((p "a {% b %}")))
