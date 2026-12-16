@@ -17,7 +17,7 @@ and asks for it in a terminal.
 | `chezstro serve [dir] [options]` | the production server; the same as `preview` |
 | `chezstro add <name>... [dir]` | set up `sitemap`, `react`, `preact`, `vue`, `svelte`, `solid`, or a `src/integrations/*.ss` file |
 | `chezstro routes [dir]` | list the routes in `src/pages/` |
-| `chezstro check [dir]` | build into a scratch directory and report broken links, missing anchors and missing alt text |
+| `chezstro check [dir]` | read the source for undefined names and unknown component props, then build into a scratch directory and report broken links, missing anchors and missing alt text ([more](#what-check-reads)) |
 | `chezstro info [dir]` | versions, the install location and the project's settings |
 | `chezstro version`, `--version` | the version |
 | `chezstro help`, `-h`, `--help` | the usage text |
@@ -50,6 +50,19 @@ See [Creating a project](../creating-a-project/) for more.
 
 In a terminal, `dev` takes one-letter commands: `o` and Enter opens the
 browser, `r` rebuilds, `q` quits and `h` lists them.
+
+## What `check` reads
+
+Before building, `chezstro check` reads the `.ss` files in `src/pages/`,
+`src/components/` and `src/layouts/` without running them, and reports:
+
+- names used but never defined, which would fail only when the page
+  renders: `` `lenght` isn't defined (did you mean `length`?) ``
+- props a component doesn't declare: ``Card has no prop `titel` (did you
+  mean `title`?) (its props: title href)``. A component whose body reads
+  `props` itself may take anything, so it isn't checked.
+
+These are reported even when the mistake stops the build.
 
 ## Environment
 

@@ -30,7 +30,7 @@ bin/chezstro build my-site    # -> my-site/dist
 bin/chezstro preview my-site  # serve dist/ as-is
 bin/chezstro routes my-site   # list routes
 bin/chezstro add react sitemap my-site  # edit the config for you (see below)
-bin/chezstro check my-site    # audit links, anchors, alt text (exit 1 on problems)
+bin/chezstro check my-site    # undefined names, unknown props, links, anchors, alt text (exit 1 on problems)
 bin/chezstro info my-site     # versions, where chezstro lives, the project's settings
 bin/chezstro serve my-site    # production server: dist/ + on-demand pages
 ```
