@@ -76,8 +76,9 @@ export default function Chart({ points }: { points: number[] }) {
   action called then fails: call actions from event handlers or effects.
   Each is there only when the site serves it (`env.js` with client
   variables, `actions.js` with `src/actions.ss`, `prefetch.js` with
-  `prefetch` on), so an import the browser would get a 404 for fails the
-  build, as does one without the site's `base`. Other `_chezstro/` modules
+  `prefetch` on), so in an island rendered on the server, an import the
+  browser would get a 404 for fails, as does one without the site's `base`
+  (a `(client "only")` island or a script isn't checked). Other `_chezstro/` modules
   have no server version: an island that imports one needs `(client "only")`.
 - **JSX:** uses the automatic runtime, so the import map also needs
   `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.

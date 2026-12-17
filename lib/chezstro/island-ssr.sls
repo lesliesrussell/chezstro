@@ -57,7 +57,7 @@ function chezstroResolve(spec, ctx, next) {
       if (m[1] !== b) throw new Error(spec + \" isn't on this site: with its base, import \" + b + '_chezstro/' + m[2]);
       const url = new URL(m[2], stubs);
       if (existsSync(fileURLToPath(url))) return { url: url.href, shortCircuit: true };
-      const why = { 'env.js': 'it has no client variables (env with (client . #t))',
+      const why = { 'env.js': 'it has no client variables (mark one client in (env ...))',
                     'actions.js': 'it has no src/actions.ss',
                     'prefetch.js': 'prefetch is off in its config' }[m[2]];
       throw new Error(spec + (why ? \" isn't on this site: \" + why
