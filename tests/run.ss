@@ -3268,7 +3268,71 @@
     (test "info says what's missing" (contains? (with-chez-wasm prefix chez-wasm-describe) "has no share/chez-wasm/petite.boot") #t)
     (test-error "a Scheme island without chez-wasm says how to get it"
                 (with-chez-wasm prefix (lambda () (require-chez-wasm "Counter")))
-                "Counter is a Scheme island, which the browser runs with chez-wasm")))
+                "Counter is a Scheme island, which the browser runs with chez-wasm"))
+;; chezstro-88b.2
+  (let ()
+  ;; a fake CLI: (compile-file "src" "out") copies src to out, counts its
+  ;; runs, and fails like Chez for a source with BAD in it
+  (define cli-prefix
+    (let ([prefix (fake-chez-wasm "cw-cli")])
+      (write-file-string (path-join prefix "bin" "chez-wasm")
+        (string-append "#!/bin/sh\nfor a; do e=$a; done\n"
+                       "src=$(printf '%s' \"$e\" | sed 's/^(compile-file \"\\([^\"]*\\)\".*/\\1/')\n"
+                       "out=$(printf '%s' \"$e\" | sed 's/.*\" \"\\([^\"]*\\)\")$/\\1/')\n"
+                       "echo run >> \"$(dirname \"$0\")/runs\"\n"
+                       "echo \"compiling $src with output to $out\"\n"
+                       "if grep -q BAD \"$src\" $(sed -n 's/.*(include \"\\([^\"]*\\)\").*/\\1/p' \"$src\"); then echo 'Exception in read: unexpected end-of-file reading list'; exit 1; fi\n"
+                       "cp \"$src\" \"$out\"\n"))
+      (chmod (path-join prefix "bin" "chez-wasm") #o755)
+      prefix))
+  (define (runs) (let ([f (path-join cli-prefix "bin" "runs")]) (if (file-exists? f) (length (string-split (string-trim (read-file-string f)) #\newline)) 0)))
+  (define (in-project root thunk)
+    (with-chez-wasm cli-prefix (lambda () (parameterize ([current-root root]) (reset-scheme-islands!) (thunk)))))
+  (let ([root (make-project "si-parts" '(("src/islands/R.ss" . "(define (render props) '(p \"r\"))")
+                                         ("src/islands/M.ss" . "(define mount (lambda (root props) #f))")
+                                         ("src/islands/N.ss" . "(define (other) 1)")
+                                         ("src/islands/U.ss" . "(define (render props)")))])
+    (parameterize ([current-root root])
+      (test "an island may render, mount or both"
+            (map (lambda (n) (call-with-values (lambda () (scheme-island-parts (scheme-island-source n))) list)) '("R" "M"))
+            '((#t #f) (#f #t)))
+      (test "no source is #f" (scheme-island-source "Nope") #f)
+      (test-error "one with neither is an error" (scheme-island-parts (scheme-island-source "N")) "src/islands/N.ss defines neither render nor mount")
+      (test-error "one that doesn't read names its file" (scheme-island-parts (scheme-island-source "U")) "src/islands/U.ss:")))
+  (let ([root (make-project "si-compile" '(("src/islands/Counter.ss" . "(define (render props) '(p \"one\"))")))])
+    (define (compile) (in-project root (lambda () (compile-scheme-island "Counter"))))
+    (let* ([before (runs)] [f (compile)] [text (read-file-string f)])
+      (test "an island compiles wrapped: its definitions are its own, render registered"
+            (list (contains? text (format "(include ~s)" (path-join (current-directory) root "src/islands/Counter.ss")))
+                  (contains? text "(chezstro-island-define! \"Counter\" render #f)")
+                  (contains? (path-last f) "Counter.") (- (runs) before))
+            (list #t #t #t 1))
+      (test "a second build uses the cache" (begin (compile) (- (runs) before)) 1)
+      (write-file-string (path-join root "src/islands/Counter.ss") "(define (render props) '(p \"two\"))")
+      (let ([g (compile)])
+        (test "a change compiles anew and drops the old module" (list (string=? f g) (file-exists? f) (file-exists? g) (- (runs) before))
+              (list #f #f #t 2))))
+    (write-file-string (path-join root "src/islands/Counter.ss") "(define (render props) 'BAD)")
+    (test-error "a compile error says what chez-wasm said" (compile) "Exception in read: unexpected end-of-file")
+    (test "and adds no module (the last good one stays)" (length (filter (lambda (f) (string-suffix? ".pb" f)) (directory-list (path-join root ".chezstro-cache/scheme-islands")))) 1)
+    (test "the runtime: ffi.ss and chezstro's registry"
+          (let ([text (read-file-string (in-project root compile-scheme-support))])
+            (list (contains? text (format "(include ~s)" (path-join cli-prefix "share/chez-wasm/ffi.ss")))
+                  (contains? text "(define (chezstro-hydrate! uid)")))
+          '(#t #t)))
+  (test "the browser writes HTML as the server does"
+        (let ([env (copy-environment (scheme-environment) #t)])
+          (eval '(define (js-global) 0) env) (eval '(define (js-get o n) 0) env)
+          (for-each (lambda (f) (eval f env)) browser-forms)
+          (let ([nodes '((p (@ (class "x" "y") (hidden #t) (gone #f) (title "a\"b<")) "1<2 & 3" (br) (*raw* "<i>r</i>") 42 #\<)
+                         (ul (li "a") (li (@ (data-n 7)) sym)) (script "a<b") (style "p>i{}") (*comment* "c") ((b "x") (i "y")) "t")])
+            (map (lambda (n) (string=? ((eval 'sxml->html env) n) (sxml->html n))) nodes)))
+        '(#t #t #t #t #t #t #t))
+  (test "prop reads an alist, with a default"
+        (let ([env (copy-environment (scheme-environment) #t)])
+          (for-each (lambda (f) (eval f env)) shared-forms)
+          (list ((eval 'prop env) '((a . 1)) 'a) ((eval 'prop env) '((a . 1)) 'b) ((eval 'prop env) '((a . 1)) 'b 7)))
+        '(1 #f 7))))
 
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))

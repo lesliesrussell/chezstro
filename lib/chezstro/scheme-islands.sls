@@ -12,7 +12,10 @@
 (library (chezstro scheme-islands)
   (export chez-wasm-home chez-wasm-describe require-chez-wasm
           emit-scheme-runtime! reset-scheme-islands!
-          file-fingerprint)
+          file-fingerprint
+          ;; chezstro-88b.2
+          scheme-island-source scheme-island-parts compile-scheme-island compile-scheme-support
+          shared-forms browser-forms)
   (import (chezscheme) (chezstro util) (chezstro context)
           (only (chezstro csp) sha256))
 
@@ -88,7 +91,8 @@
     (let ([dot (let loop ([i (- (string-length f) 1)]) (cond [(< i 0) #f] [(char=? (string-ref f i) #\.) i] [else (loop (- i 1))]))])
       (string-append (substring f 0 dot) "." hash (substring f dot (string-length f)))))
 
-  (define (reset-scheme-islands!) (void))
+  (define (reset-scheme-islands!)   ; chezstro-88b.2: a build compiles afresh
+    (with-mutex compile-lock (hashtable-clear! compiled)))
 
   ;; The browser's runtime into out-dir/_chezstro/scheme/, under names that
   ;; change with their content (so they can be cached for good).
@@ -101,4 +105,263 @@
                (copy-file src (path-join dir name))
                (cons f name)))
            '("kernel.wasm" "petite.boot" "runtime.js"))))
+
+;; chezstro-88b.2
+  ;; ------------------------------------------------------------ islands' code
+  ;; What an island has on both sides: (prop props 'key [default]).
+  (define shared-forms
+    '((define prop
+        (case-lambda
+          [(props key) (prop props key #f)]
+          [(props key default) (let ([p (assq key props)]) (if p (cdr p) default))]))))
+
+  ;; What the browser has besides chez-wasm's ffi.ss (js-get, js-call, ...):
+  ;; the island registry chezstro's adapter calls, and DOM helpers.
+  (define browser-forms
+    (append
+      shared-forms
+      '((define chezstro-islands (make-hashtable string-hash string=?))   ; name -> (render . mount)
+        (define chezstro-mounted (make-hashtable string-hash string=?))   ; uid -> (root done subscriptions)
+        (define chezstro-subscriptions #f)   ; while an island mounts: its dom-on listeners
+        (define chezstro-document (js-get (js-global) "document"))
+        (define (chezstro-island-define! name render mount)
+          (hashtable-set! chezstro-islands name (cons render mount)))
+
+        ;; a JavaScript string for s, for the length of (f handle)
+        (define (chezstro-with-string s f)
+          (let ([h (js-string s)])
+            (let ([r (f h)]) (js-release! h) r)))
+        (define (chezstro-truthy? h) (let ([t (js-text h)]) (js-release! h) (string=? t "true")))
+
+        ;; ---- DOM helpers
+        (define (dom-query node selector)   ; -> handle, or #f
+          (let ([h (chezstro-with-string selector (lambda (s) (js-call node "querySelector" s)))])
+            (if (member (js-text h) '("null" "undefined")) (begin (js-release! h) #f) h)))
+        (define (dom-query-all node selector)   ; -> list of handles
+          (let* ([nl (chezstro-with-string selector (lambda (s) (js-call node "querySelectorAll" s)))]
+                 [n (let ([l (js-get nl "length")]) (let ([v (string->number (js-text l))]) (js-release! l) v))])
+            (let loop ([i (- n 1)] [acc '()])
+              (if (< i 0)
+                  (begin (js-release! nl) acc)
+                  (loop (- i 1) (cons (let ([k (js-json (number->string i))]) (let ([e (js-call nl "item" k)]) (js-release! k) e)) acc))))))
+        (define (dom-get node name)   ; a property, as a string
+          (let ([h (js-get node name)]) (let ([t (js-text h)]) (js-release! h) t)))
+        (define (dom-set! node name value)   ; a property, from a string
+          (chezstro-with-string value (lambda (v) (js-set! node name v))))
+        (define (dom-text node) (dom-get node "textContent"))
+        (define (dom-text! node s) (dom-set! node "textContent" s))
+        (define (dom-value node) (dom-get node "value"))
+        (define (dom-value! node s) (dom-set! node "value" s))
+        (define (dom-attr node name)   ; -> string, or #f when it's not there
+          (chezstro-with-string name
+            (lambda (n)
+              (and (chezstro-truthy? (js-call node "hasAttribute" n))
+                   (let ([h (js-call node "getAttribute" n)]) (let ([t (js-text h)]) (js-release! h) t))))))
+        (define (dom-attr! node name value)   ; value #f removes it
+          (chezstro-with-string name
+            (lambda (n)
+              (if value
+                  (chezstro-with-string value (lambda (v) (js-release! (js-call node "setAttribute" n v))))
+                  (js-release! (js-call node "removeAttribute" n))))))
+        ;; a listener; those added while an island mounts go when it unmounts
+        (define (dom-on node event proc)
+          (let ([sub (js-listen node event proc)])
+            (when chezstro-subscriptions (set! chezstro-subscriptions (cons sub chezstro-subscriptions)))
+            sub))
+        (define (dom-off sub) (js-unlisten! sub))
+        (define (dom-render! node sxml) (dom-set! node "innerHTML" (sxml->html sxml)))
+
+        ;; ---- SXML -> HTML, as chezstro writes it on the server
+        (define (chezstro-escape s attr?)
+          (let-values ([(out get) (open-string-output-port)])
+            (string-for-each
+              (lambda (c)
+                (case c
+                  [(#\&) (put-string out "&amp;")]
+                  [(#\<) (put-string out "&lt;")]
+                  [(#\>) (put-string out "&gt;")]
+                  [(#\") (if attr? (put-string out "&quot;") (put-char out c))]
+                  [else (put-char out c)]))
+              s)
+            (get)))
+        (define (chezstro-value->string v)
+          (cond [(string? v) v]
+                [(number? v) (number->string v)]
+                [(symbol? v) (symbol->string v)]
+                [(char? v) (string v)]
+                [(list? v) (let loop ([xs (filter (lambda (x) x) v)] [acc ""])
+                             (cond [(null? xs) acc]
+                                   [(string=? acc "") (loop (cdr xs) (chezstro-value->string (car xs)))]
+                                   [else (loop (cdr xs) (string-append acc " " (chezstro-value->string (car xs))))]))]
+                [else (format "~a" v)]))
+        (define (sxml->html node)
+          (let-values ([(out get) (open-string-output-port)])
+            (let render ([node node] [raw-text? #f])
+              (cond
+                [(or (not node) (null? node) (eq? node (void))) (void)]
+                [(string? node) (put-string out (if raw-text? node (chezstro-escape node #f)))]
+                [(number? node) (put-string out (number->string node))]
+                [(char? node) (put-string out (chezstro-escape (string node) #f))]
+                [(symbol? node) (put-string out (chezstro-escape (symbol->string node) #f))]
+                [(and (pair? node) (symbol? (car node)))
+                 (case (car node)
+                   [(*raw*) (for-each (lambda (s) (put-string out (chezstro-value->string s))) (cdr node))]
+                   [(*comment*) (put-string out "<!--")
+                                (for-each (lambda (s) (put-string out (chezstro-value->string s))) (cdr node))
+                                (put-string out "-->")]
+                   [(*doctype*) (put-string out "<!DOCTYPE ")
+                                (put-string out (if (pair? (cdr node)) (chezstro-value->string (cadr node)) "html"))
+                                (put-string out ">")]
+                   [(@) (void)]
+                   [else
+                    (let* ([tag (symbol->string (car node))]
+                           [attrs? (and (pair? (cdr node)) (pair? (cadr node)) (eq? (car (cadr node)) '@))]
+                           [children (if attrs? (cddr node) (cdr node))])
+                      (put-char out #\<) (put-string out tag)
+                      (when attrs?
+                        (for-each
+                          (lambda (a)
+                            (let ([val (if (null? (cdr a)) #t (cadr a))])
+                              (cond [(eq? val #f) (void)]
+                                    [(eq? val #t) (put-char out #\space) (put-string out (symbol->string (car a)))]
+                                    [else (put-char out #\space) (put-string out (symbol->string (car a)))
+                                          (put-string out "=\"") (put-string out (chezstro-escape (chezstro-value->string val) #t))
+                                          (put-char out #\")])))
+                          (cdr (cadr node))))
+                      (put-char out #\>)
+                      (unless (memq (car node) '(area base br col embed hr img input link meta param source track wbr))
+                        (let ([raw? (and (memq (car node) '(script style)) #t)])
+                          (for-each (lambda (c) (render c raw?)) children))
+                        (put-string out "</") (put-string out tag) (put-char out #\>)))])]
+                [(pair? node) (for-each (lambda (c) (render c raw-text?)) node)]
+                [else (put-string out (chezstro-escape (chezstro-value->string node) #f))]))
+            (get)))
+
+        ;; ---- what chezstro's adapter calls
+        ;; the element with data-chz-scheme=uid: render it when the server
+        ;; didn't (no ssr attribute), then mount
+        (define (chezstro-hydrate! uid)
+          (let ([root (dom-query chezstro-document (string-append "[data-chz-scheme=\"" uid "\"]"))])
+            (unless root (error 'chezstro "no element for island" uid))
+            (let* ([name (dom-attr root "component")]
+                   [entry (hashtable-ref chezstro-islands name #f)]
+                   [text (dom-attr root "scheme-props")]
+                   [props (if text (read (open-input-string text)) '())])
+              (unless entry (js-release! root) (error 'chezstro (format "island ~a isn't loaded" name)))
+              (when (and (car entry) (not (dom-attr root "ssr")))
+                (dom-render! root ((car entry) props)))
+              (let ([subs '()] [done #f])
+                (dynamic-wind
+                  (lambda () (set! chezstro-subscriptions '()))
+                  (lambda () (set! done (if (cdr entry) ((cdr entry) root props) #f)))
+                  (lambda () (set! subs chezstro-subscriptions) (set! chezstro-subscriptions #f)))
+                (hashtable-set! chezstro-mounted uid (list root done subs))
+                'mounted))))
+        (define (chezstro-unmount! uid)
+          (let ([m (hashtable-ref chezstro-mounted uid #f)])
+            (when m
+              (hashtable-delete! chezstro-mounted uid)
+              (when (procedure? (cadr m)) ((cadr m)))
+              (for-each js-unlisten! (caddr m))
+              (js-release! (car m)))
+            'unmounted)))))
+
+  ;; src/islands/<name>.ss, or #f
+  (define (scheme-island-source name)
+    (let ([f (src-path "islands" (string-append name ".ss"))])
+      (and (file-regular? f) f)))
+
+  (define (read-forms* file)
+    (guard (c [#t (fail "~a: ~a" (relative file) (condition->string c))])
+      (call-with-input-file file
+        (lambda (p) (let loop ([acc '()]) (let ([x (read p)]) (if (eof-object? x) (reverse acc) (loop (cons x acc)))))))))
+  (define (relative f)
+    (let ([r (string-append (absolute (current-root)) "/")] [f (absolute f)])
+      (if (string-prefix? r f) (substring f (string-length r) (string-length f)) f)))
+
+  ;; which of render and mount the island defines: (values render? mount?)
+  (define (scheme-island-parts file)
+    (let* ([forms (read-forms* file)]
+           [defines? (lambda (name)
+                       (exists (lambda (f) (and (pair? f) (eq? (car f) 'define) (pair? (cdr f))
+                                                (or (eq? (cadr f) name) (and (pair? (cadr f)) (eq? (car (cadr f)) name)))))
+                               forms))])
+      (unless (or (defines? 'render) (defines? 'mount))
+        (fail "~a defines neither render nor mount: (define (render props) sxml) renders it, (define (mount root props) ...) makes it interactive"
+              (relative file)))
+      (values (defines? 'render) (defines? 'mount))))
+
+  (define (cache-dir) (path-join (absolute (current-root)) ".chezstro-cache" "scheme-islands"))
+  (define compile-lock (make-mutex))
+  (define compiled (make-hashtable string-hash string=?))   ; key -> file, for this build
+
+  (define (forms->string forms)
+    (let-values ([(out get) (open-string-output-port)])
+      (for-each (lambda (f) (write f out) (newline out)) forms)
+      (get)))
+
+  ;; source text -> cache-dir/<stem>.<hash>.pb, compiled by chez-wasm's CLI
+  ;; unless it's there; older <stem>.*.pb go. key: what else, changed,
+  ;; recompiles (the text of the files source includes)
+  (define (compile-cached who stem key source)
+    (let* ([home (require-chez-wasm who)]
+           [hash (string-downcase
+                   (hex (sha256 (string->utf8 (string-append source "\n" key "\n" (file-fingerprint (share home "scheme.boot"))))) 5))]
+           [dir (cache-dir)]
+           [out (path-join dir (string-append stem "." hash ".pb"))])
+      (with-mutex compile-lock
+        (or (hashtable-ref compiled out #f)
+            (begin
+              (unless (file-regular? out)
+                (mkdir-p dir)
+                (let ([src (path-join dir (string-append stem "." hash ".ss"))]
+                      [log (path-join dir (string-append stem ".log"))])
+                  (write-file-string src source)
+                  (let ([status (system (format "cd ~a && exec ~a --boot ~a --boot ~a -e ~a >~a 2>&1"
+                                                (shell-quote (absolute (current-root)))
+                                                (shell-quote (path-join home "bin" "chez-wasm"))
+                                                (shell-quote (share home "petite.boot")) (shell-quote (share home "scheme.boot"))
+                                                (shell-quote (format "(compile-file ~s ~s)" src out))
+                                                (shell-quote log)))])
+                    (delete-file src)
+                    (unless (and (eqv? status 0) (file-regular? out))
+                      (when (file-exists? out) (delete-file out))
+                      (fail "~a failed to compile with chez-wasm:\n  ~a" who
+                            (string-replace-all (string-trim (compile-log log)) "\n" "\n  ")))))
+                (for-each (lambda (f)
+                            (when (and (string-prefix? (string-append stem ".") f) (string-suffix? ".pb" f)
+                                       (not (string=? (path-join dir f) out))
+                                       (= (string-length f) (string-length (path-last* out))))
+                              (guard (e [#t (void)]) (delete-file (path-join dir f)))))
+                          (directory-list dir)))
+              (hashtable-set! compiled out out)
+              out)))))
+  (define (path-last* p) (let ([s (path-split-segments p)]) (if (null? s) p (car (last-pair s)))))
+  ;; the CLI's answer without its "compiling x with output to y" line
+  (define (compile-log log)
+    (let ([s (if (file-regular? log) (read-file-string log) "")])
+      (string-join (filter (lambda (l) (not (or (string-prefix? "compiling " l) (string=? (string-trim l) ""))))
+                           (string-split (if (string? s) s "") #\newline))
+                   "\n")))
+
+  ;; island name -> its compiled module: the island's file, wrapped so its
+  ;; definitions are its own, registering render and mount
+  (define (compile-scheme-island name)
+    (let ([file (or (scheme-island-source name) (fail "no src/islands/~a.ss" name))])
+      (let-values ([(render? mount?) (scheme-island-parts file)])
+        (compile-cached
+          (format "island ~a (src/islands/~a.ss)" name name) name
+          (read-file-string file)   ; its text: a change recompiles
+          (forms->string
+            `((let ()
+                (include ,(absolute file))
+                (chezstro-island-define! ,name ,(if render? 'render #f) ,(if mount? 'mount #f)))))))))
+
+  ;; ffi.ss and the registry, compiled once for every island
+  (define (compile-scheme-support)
+    (let ([home (require-chez-wasm "the Scheme island runtime")])
+      (compile-cached "the Scheme island runtime" "chezstro"
+                      (read-file-string (share home "ffi.ss"))
+                      (string-append (format "(include ~s)\n" (share home "ffi.ss"))
+                                     (forms->string browser-forms)))))
   )
