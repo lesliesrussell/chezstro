@@ -24,6 +24,7 @@ export default defineComponent({
     // the server's counts, and this visitor's votes (kept in the session)
     onMounted(() => post('tallies', {}).catch(() => {}));
     async function vote(song) {
+      if (voted.value.includes(song)) return;   // one per song: no need to ask
       error.value = '';
       try { await post('vote', { song }); } catch (e) { error.value = e.message; }
     }

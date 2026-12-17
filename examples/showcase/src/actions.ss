@@ -21,7 +21,9 @@
       (let ([backstage (fold-left (lambda (n l) (if (equal? (alist-ref l 'tier) "backstage") (+ n (alist-ref l 'qty 0)) n)) 0 cart)])
         (when (and (string=? tier "backstage") (> (+ backstage qty) 2))
           (action-error 'unprocessable-content
-                        (format "Backstage bundles are two per visitor, and you have ~a already" backstage)
+                        (if (> backstage 0)
+                            (format "Backstage bundles are two per visitor, and you have ~a already" backstage)
+                            "Backstage bundles are two per visitor")
                         '((qty . "two at most")))))
       (session-set! 'cart (append cart (list `((tier . ,tier) (qty . ,qty)))))
       (session-set! 'name (alist-ref input 'name))   ; the cart's heading uses it

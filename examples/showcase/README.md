@@ -21,10 +21,12 @@ Google fonts into `.chezstro-cache/fonts/`; later builds work offline.
 
 The site needs a server: the ticket shop, the live page, backstage and the
 cart badge are rendered per request. Try them with `chezstro dev`, or after a
-build with `chezstro preview examples/showcase`, or `sh dist/_server/run`.
+build with `chezstro preview examples/showcase`.
 Backstage's password is `BACKSTAGE_PASSWORD` in `.env`. It has no default,
 so the server won't start without it: `just showcase-install` writes a `.env`
-from `.env.example` with a random password and prints it.
+from `.env.example` with a random password and prints it. The standalone
+server reads the environment, not `.env`, as a production server would:
+`BACKSTAGE_PASSWORD=... sh dist/_server/run`.
 
 ## Where each feature lives
 
@@ -59,7 +61,7 @@ from `.env.example` with a random password and prints it.
 | Typed environment variables, a client one, a secret | `env` in the config; `.env.example` |
 | An integration with every hook and a dev toolbar app | `src/integrations/festival.ss`, `src/toolbar/lineup/` |
 | The Container API | `tools/ticket-email.ss` |
-| A standalone production server | `(adapter . standalone)`: `sh dist/_server/run` |
+| A standalone production server | `(adapter . standalone)`: `BACKSTAGE_PASSWORD=... sh dist/_server/run` |
 
 ## Notes
 
