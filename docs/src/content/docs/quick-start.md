@@ -6,11 +6,21 @@ order: 1
 ---
 ## Install
 
-chezstro needs Chez Scheme 10 and nothing else:
+With Homebrew:
+
+```sh
+brew install lesliesrussell/chezstro/chezstro
+chezstro --version
+```
+
+The formula installs Chez Scheme 10 along with chezstro, plus libsodium (for
+[server islands](../server-islands/)) and webp (for [images](../images/)).
+
+From source, chezstro needs Chez Scheme 10 and nothing else:
 
 ```sh
 brew install chezscheme          # or your package manager; the binary may be chez or scheme
-git clone <the chezstro repository> chezstro
+git clone https://github.com/lesliesrussell/chezstro.git
 ln -s "$PWD/chezstro/bin/chezstro" ~/.local/bin/chezstro   # any directory on PATH
 chezstro --version
 ```

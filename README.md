@@ -5,8 +5,10 @@ An [Astro](https://astro.build)-style static site generator written in
 components are procedures, and pages ship **zero JavaScript** unless they use an
 interactive island.
 
-The full documentation is a chezstro site in [`docs/`](docs/): run
-`just docs-dev` to read it locally.
+[![CI](https://github.com/lesliesrussell/chezstro/actions/workflows/ci.yml/badge.svg)](https://github.com/lesliesrussell/chezstro/actions/workflows/ci.yml)
+
+The documentation is at **https://lesliesrussell.github.io/chezstro/**. It is a
+chezstro site in [`docs/`](docs/); run `just docs-dev` to read it locally.
 
 ```scheme
 ;; src/pages/index.ss
@@ -20,8 +22,16 @@ The full documentation is a chezstro site in [`docs/`](docs/): run
 
 ## Quick start
 
-Requires Chez Scheme 10 (`brew install chezscheme`; the binary may be called
-`chez` or `scheme`; set `CHEZ=` to override). There are no other dependencies.
+Install with Homebrew. The formula brings Chez Scheme 10, plus libsodium for
+server islands and webp for image optimization:
+
+```sh
+brew install lesliesrussell/chezstro/chezstro
+```
+
+Or run it from a clone. That needs only Chez Scheme 10 (`brew install
+chezscheme`; the binary may be called `chez` or `scheme`; set `CHEZ=` to
+override). Link `bin/chezstro` onto your PATH, or run it from the clone as below:
 
 ```sh
 bin/chezstro new my-site      # asks for a template; --template blog -y to skip
