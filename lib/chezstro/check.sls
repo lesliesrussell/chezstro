@@ -99,9 +99,9 @@
         [else (loop (cdr segs) (cons (car segs) out))])))
 
   ;; page-url: the URL path of the page (e.g. "/blog/a/"); u: an attribute
-  ;; value. -> (values path fragment doubled?) for internal links, or
-  ;; (values #f #f #f). chezstro-drk: doubled?, its path has an empty
-  ;; segment (//), which normalizing would hide
+  ;; value. -> (values path fragment raw) for internal links, or
+  ;; (values #f #f #f). chezstro-drk: raw, the path before normalizing
+  ;; when it has an empty segment (//), which normalizing would hide; else #f
   (define (internal-target page-url u site)
     (let* ([u (string-trim u)]
            [u (if (and site (> (string-length site) 0) (string-prefix? (strip-trailing-slash site) u)
@@ -122,7 +122,7 @@
                             [(string-prefix? "/" u) u]
                             [else (string-append (page-dir page-url) u)])])
            (values (normalize-path (percent-decode path)) (and frag (percent-decode frag))
-                   (and (string-contains (percent-decode path) "//") #t)))])))   ; chezstro-drk
+                   (and (string-contains (percent-decode path) "//") (percent-decode path))))])))   ; chezstro-drk, chezstro-zeh
 
   (define (strip-trailing-slash s)
     (if (and (> (string-length s) 1) (string-suffix? "/" s)) (substring s 0 (- (string-length s) 1)) s))
@@ -198,21 +198,25 @@
                     (problem! f "<img src=\"~a\"> has no alt attribute" (alist-ref attrs 'src "")))
                   (for-each
                     (lambda (u)
-                      (let-values ([(path frag doubled?) (internal-target page-url u site)])
+                      (let-values ([(path frag raw) (internal-target page-url u site)])
                         ;; chezstro-hxn: a base-less link to one of our pages is a mistake
                         (when (and path (not (under-base? path)) (resolve (string-append base path)))
                           (problem! f "link ~a is missing the base ~a (did you mean ~a?)" u base (string-append base path)))
                         (when (and path (under-base? path))   ; chezstro-xm6: other paths are not ours
                           (let ([target (resolve path)])
                             (cond
-                              ;; chezstro-drk: a built file answers //, but the server
-                              ;; refuses it for a page rendered on demand or a fallback
-                              [(and (not target) doubled?) (problem! f "broken link ~a (write it with one /)" u)]
+                              ;; chezstro-drk, chezstro-zeh: a built file answers //; the
+                              ;; on-demand predicate gets it as written (routes collapse
+                              ;; //, locale fallbacks refuse it, as the server does)
                               [(and (not target) (pair? maybe-on-demand)
-                                    ((car maybe-on-demand) (if (string=? base "/") path
-                                                               (let ([r (substring path (string-length base) (string-length path))])
-                                                                 (if (string=? r "") "/" r)))))
+                                    (let ([p (if (and raw (under-base? raw)
+                                                       (not (exists (lambda (s) (member s '("." ".."))) (string-split raw #\/))))
+                                                  raw path)])
+                                      ((car maybe-on-demand) (if (string=? base "/") p
+                                                                 (let ([r (substring p (string-length base) (string-length p))])
+                                                                   (if (string=? r "") "/" r))))))
                                (void)]
+                              [(and (not target) raw) (problem! f "broken link ~a (write it with one /)" u)]
                               [(not target) (problem! f "broken link ~a" u)]
                               [(and frag (not (string=? frag "")) (not (string=? frag "top"))
                                     (hashtable-ref ids-of target #f)

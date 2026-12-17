@@ -276,7 +276,8 @@
       (with-mutex (kind-lock k)
         (or (hashtable-ref (kind-done k) rel #f)
             ;; a page rendered per request, by a server that didn't build
-            (and (current-request) (from-manifest k rel))
+            ;; chezstro-zeh: not dev, which built and whose manifest isn't written
+            (and (current-request) (not (current-dev?)) (from-manifest k rel))
             (emit! k rel)))))
 
   (define (src-of k props)

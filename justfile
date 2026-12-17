@@ -137,6 +137,7 @@ clean:
     rm -rf examples/blog/dist templates/*/dist tests/.tmp # chezstro-r4d.1
     rm -rf docs/dist # chezstro-vcg.2
     rm -rf examples/showcase/dist examples/showcase/ticket-email.html # chezstro-i45
+    rm -rf examples/blog/.chezstro-cache/dev docs/.chezstro-cache/dev examples/showcase/.chezstro-cache/dev # chezstro-zeh
 
 # chezstro-7n4
 # Remove build artifacts AND the caches (and the showcase's node_modules and .chez-wasm/)

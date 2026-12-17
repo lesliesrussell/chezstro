@@ -103,6 +103,11 @@
         [(string=? (car ps) (car ss)) (loop (cdr ps) (cdr ss) acc)]
         [else #f])))
 
+;; chezstro-zeh
+  ;; A capture is decoded text (paths are matched decoded): its % is a
+  ;; character, so /b/%2541 -> /p/%2541, the page "%41", not "A"
+  (define (encode-capture v) (encode-path (string-replace-all v "%" "%25")))
+
   ;; Substitute params into a pattern, keeping its trailing-slash style.
   (define (fill-pattern pattern params)
     (if (external? pattern)
@@ -113,9 +118,9 @@
                                       ;; chezstro-xm6: only captured values are encoded;
                                       ;; the pattern's own text (? and #) is kept
                                       [(and (string-prefix? "[..." seg) (string-suffix? "]" seg))
-                                       (encode-path (or (alist-ref params (substring seg 4 (- (string-length seg) 1))) ""))]
+                                       (encode-capture (or (alist-ref params (substring seg 4 (- (string-length seg) 1))) ""))]   ; chezstro-zeh
                                       [(and (string-prefix? "[" seg) (string-suffix? "]" seg))
-                                       (encode-path (or (alist-ref params (substring seg 1 (- (string-length seg) 1))) ""))]
+                                       (encode-capture (or (alist-ref params (substring seg 1 (- (string-length seg) 1))) ""))]   ; chezstro-zeh
                                       [else seg]))
                                   (path-split-segments pattern)))]
                [p (string-append "/" (string-join segs "/"))])

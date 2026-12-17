@@ -413,6 +413,10 @@
     (test "nor anywhere in a rest param"
           (list (match-pattern "/d/[...p]" "/d/a/../../x") (match-pattern "/d/[...p]" "/d/a/%2E/x") (match-pattern "/d/[...p]" "/d/a/b"))
           '(#f #f (("p" . "a/b"))))
+    ;; chezstro-zeh: paths are matched decoded, so a captured % is text
+    (test "a captured % stays a %"
+          (map (lambda (p) (call-with-values (lambda () (find-redirect rs p)) list)) (list (decode-url-path "/b/%2541") "/b/a b"))
+          '(("/p/%2541" 308) ("/p/a%20b" 308)))
     (test "find none" (call-with-values (lambda () (find-redirect rs "/zzz")) list) '(#f #f)))
   (test "encoded captures" (fill-pattern "/[...p]" '(("p" . "\\evil.com/a b/\"é"))) "/%5Cevil.com/a%20b/%22%C3%A9")
   (test "existing escapes kept" (encode-path "/a%20b") "/a%20b")
@@ -967,9 +971,12 @@
                                                    (a (@ (href \"/es/live/\")) \"fallback\") (a (@ (href \"/es//live/\")) \"fallback, refused\")))")
                   ("src/pages/a.ss" . "'(p \"a\")")
                   ("src/pages/es/index.ss" . "'(p \"es\")")
-                  ("src/pages/live.ss" . "(define prerender #f)\n'(p \"live\")")))])
+                  ("src/pages/live.ss" . "(define prerender #f)\n'(p \"live\")")
+                  ;; chezstro-zeh: on-demand routes answer //, as the server does
+                  ("src/pages/blog/[slug].ss" . "(define prerender #f)\n'(p \"post\")")
+                  ("src/pages/links.ss" . "'(p (a (@ (href \"/blog//x/\")) \"x\") (a (@ (href \"/live//\")) \"y\"))")))])
     (let-values ([(problems pages) (check-site root)])
-      (test "check reports a // link that only an on-demand page or a fallback would answer (the server refuses //)"
+      (test "check reports a // link that only a locale fallback would answer (the server refuses // there)"
             (map problem-message problems)
             '("broken link /es//live/ (write it with one /)"))))
   ;; chezstro-2tg.7

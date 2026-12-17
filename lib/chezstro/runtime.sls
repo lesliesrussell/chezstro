@@ -57,6 +57,9 @@ class ChezIsland extends HTMLElement {
     this.unmount = null;
     this.hydrated = false;
     this.removeAttribute('hydrated');
+    // chezstro-zeh: its server HTML back (the framework emptied it), so an
+    // island put back later hydrates that again
+    this.innerHTML = this.initialHTML ?? '';
   }
   hydrate() {
     if (!this.isConnected) return;   // chezstro-hm4: an idle or media wait outlived the page
@@ -79,8 +82,10 @@ class ChezIsland extends HTMLElement {
       if (framework) {
         // chezstro-apz: a framework component, mounted by its adapter
         const adapter = await import(new URL(`./frameworks/${framework}.js`, import.meta.url));
+        if (!this.isConnected) { this.hydrated = false; return; }   // chezstro-zeh: it left while loading
         unmount = await adapter.default(this, mod.default, props);
       } else {
+        if (!this.isConnected) { this.hydrated = false; return; }   // chezstro-zeh
         unmount = await mod.default(this, props);
       }
       this.unmount = typeof unmount === 'function' ? unmount : null;   // chezstro-ui2.4
