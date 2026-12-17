@@ -4,7 +4,7 @@ description: React, Preact, Vue, Svelte and Solid components as islands.
 section: Guides
 order: 11
 ---
-Islands can also be written in Scheme: see [Scheme islands](/docs/scheme-islands/).
+Islands can also be written in Scheme: see [Scheme islands](../scheme-islands/).
 
 You can use React, Preact, Vue, Svelte or Solid components as islands, and
 they work as in Astro: React, Preact and Vue components render to HTML on

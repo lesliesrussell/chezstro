@@ -137,12 +137,12 @@ milliseconds.
 ## Content-Security-Policy
 
 WebAssembly compiles only where the policy allows `'wasm-unsafe-eval'`.
-With [`(csp . #t)`](/docs/content-security-policy/), chezstro adds it to the
+With [`(csp . #t)`](../content-security-policy/), chezstro adds it to the
 pages that hydrate a Scheme island, and to no others.
 
 ## Limits
 
 - An island is one file. Share code between islands by copying it for now.
-- Under a policy, a Scheme island inside a [server island](/docs/server-islands/)
+- Under a policy, a Scheme island inside a [server island](../server-islands/)
   can't hydrate: its HTML arrives after the page's policy was written, so the
   policy doesn't allow WebAssembly.
