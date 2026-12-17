@@ -366,6 +366,12 @@
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  ;; chezstro-n6c
+  (test "request threads get their own random seeds"
+        (let ([seeds (map (lambda (i) (fresh-random-seed)) (iota 8))])
+          (list (for-all (lambda (s) (<= 1 s 4294967295)) seeds)
+                (> (length (fold-left (lambda (acc s) (if (memv s acc) acc (cons s acc))) '() seeds)) 1)))
+        '(#t #t))
   ;; chezstro-a7o
   (test "an on-demand page's canonical URL stays on the site"
         (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")

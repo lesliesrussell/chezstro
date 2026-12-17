@@ -20,7 +20,8 @@
           accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
           send-stream client-http11?  ; chezstro-2tg.8
           toolbar-module  ; chezstro-ui2.9
-          canonical-page-path)  ; chezstro-a7o
+          canonical-page-path  ; chezstro-a7o
+          fresh-random-seed)  ; chezstro-n6c
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -680,6 +681,14 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (set! active-connections (- active-connections 1))
       (condition-signal slots-free)))
 
+;; chezstro-n6c
+  ;; A seed for random from /dev/urandom (1 .. 2^32-1), or the clock without it.
+  (define (fresh-random-seed)
+    (let ([n (guard (c [#t (+ (time-nanosecond (current-time)) (* 1000000000 (modulo (time-second (current-time)) 4)))])
+               (call-with-port (open-file-input-port "/dev/urandom")
+                 (lambda (p) (bytevector-u32-ref (get-bytevector-n p 4) 0 (endianness little)))))])
+      (+ 1 (modulo n 4294967295))))
+
   (define (serve-loop host port handler banner)
     (let-values ([(fd port) (open-listener host port)])
       (banner port)
@@ -689,6 +698,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (acquire-slot!)
             (fork-thread
               (lambda ()
+                (random-seed (fresh-random-seed))   ; chezstro-n6c: a thread starts with the same state as every other
                 (dynamic-wind
                   void
                   (lambda () (handle-connection client handler))
