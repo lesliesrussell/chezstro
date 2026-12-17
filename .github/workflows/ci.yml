@@ -1,6 +1,7 @@
 # chezstro-vcg.3
 # Every push and pull request: lint, tests, site checks and builds (just check)
-# on macOS, with Homebrew's Chez Scheme 10. Ubuntu's apt only has Chez 9.5.
+# on Ubuntu, with Chez Scheme 10 from the runners' preinstalled Homebrew
+# (apt only has Chez 9.5; macOS runners can queue for a long time).
 name: CI
 
 on:
@@ -17,13 +18,16 @@ concurrency:
 
 jobs:
   check:
-    name: just check (macOS arm64)
-    runs-on: macos-15
+    name: just check (Ubuntu)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Chez Scheme, just and libsodium
+      - name: Install Chez Scheme, just, libsodium and image tools
         run: |
-          brew install chezscheme just libsodium
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install chezscheme just libsodium webp imagemagick
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "CHEZSTRO_LIBSODIUM=$(brew --prefix libsodium)/lib/libsodium.so" >> "$GITHUB_ENV"
           chez --version
       - name: just check
         run: just check
