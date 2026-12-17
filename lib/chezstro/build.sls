@@ -41,6 +41,7 @@
           (chezstro deploy)  ; chezstro-r4d.5
           (only (chezstro css) minify-css)  ; chezstro-ui2.3
           (only (chezstro csp) csp-meta csp-setting)  ; chezstro-ui2.8
+          (only (chezstro scheme-islands) scheme-island-source emit-scheme-islands! wasm-script-sources reset-scheme-islands!)  ; chezstro-88b.4
           (chezstro i18n) (chezstro integrations)
           (chezstro request) (chezstro json)  ; chezstro-apz: json
           (chezstro session)  ; chezstro-pfu.3
@@ -1087,8 +1088,9 @@ export const actions = new Proxy({}, {
                      html)]
            [html (let ([im (import-map-script)]) (if im (inject-after-head-open html im) html))]  ; chezstro-apz
            ;; chezstro-ui2.8: last, and first in <head>, so it covers everything
+           ;; chezstro-88b.4: and WebAssembly for Scheme islands
            [html (let ([c (and (not (current-dev?)) (csp-setting (config-ref 'csp #f)))])
-                   (if c (inject-after-head-open html (csp-meta c html (import-map-origins))) html))])
+                   (if c (inject-after-head-open html (csp-meta c html (append (import-map-origins) (wasm-script-sources html)))) html))])
       html))
 
   ;; chezstro-ui2.8: https://esm.sh and the like, which islands load from
@@ -1405,6 +1407,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
              (reset-content!) (reset-server-islands-used!)   ; chezstro-pfu.4
              (reset-island-ssr!)   ; chezstro-2tg.1
              (reset-island-modules!)   ; chezstro-ui2.2
+             (reset-scheme-islands!)   ; chezstro-88b.4
              (reset-fonts!)   ; chezstro-2tg.5
              (reset-assets!)   ; chezstro-ui2.1, chezstro-ui2.2
              ;; chezstro-7n4
@@ -1576,13 +1579,13 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                (let ([islands-dir (src-path "islands")])
                  (vector-for-each
                    (lambda (name)
-                     (unless (island-source name)   ; chezstro-ui2.2: or .ts, .tsx, .jsx
-                       (fail "island ~a is used by ~a but src/islands/~a.js (or .ts, .tsx, .jsx) does not exist"
+                     (unless (or (island-source name) (scheme-island-source name))   ; chezstro-ui2.2: or .ts, .tsx, .jsx; chezstro-88b.4: .ss
+                       (fail "island ~a is used by ~a but src/islands/~a.js (or .ts, .tsx, .jsx, .ss) does not exist"
                              name (hashtable-ref islands-used name "?") name)))
                    (hashtable-keys islands-used))
                  (for-each (lambda (rel)
                              ;; chezstro-ui2.2: TypeScript and JSX are served compiled
-                             (unless (compiled-island-ext? rel)
+                             (unless (or (compiled-island-ext? rel) (string-suffix? ".ss" (string-downcase rel)))   ; chezstro-88b.4: Scheme goes compiled
                                ;; chezstro-ui2.3: plain JavaScript minified when esbuild is there
                                (if (let ([r (string-downcase rel)]) (or (string-suffix? ".js" r) (string-suffix? ".mjs" r)))
                                    (write-file-string (path-join out-dir "_islands" rel)
@@ -1591,6 +1594,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                    (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))))
                            (directory-walk islands-dir))
                  (emit-island-modules! out-dir)   ; chezstro-ui2.2
+                 (emit-scheme-islands! out-dir island-source)   ; chezstro-88b.4
                  ;; chezstro-px0: on-demand pages may use either runtime
                  (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project))
                            (server-islands-used))   ; chezstro-pfu.4: islands inside server islands

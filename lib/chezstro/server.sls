@@ -622,7 +622,7 @@
            [plain? (lambda (f) (let ([f (string-downcase f)]) (or (string-suffix? ".js" f) (string-suffix? ".mjs" f))))]
            ;; scripts only: CSS under src/islands/ reloads the page
            [script? (lambda (f) (let ([f (string-downcase f)])
-                                  (exists (lambda (x) (string-suffix? x f)) '(".js" ".mjs" ".ts" ".tsx" ".jsx" ".svelte"))))]
+                                  (exists (lambda (x) (string-suffix? x f)) '(".js" ".mjs" ".ts" ".tsx" ".jsx" ".svelte" ".ss"))))]   ; chezstro-88b.4: .ss
            ;; a plain file another plain file imports ("./util.js") is a helper the
            ;; browser keeps in its module map: the page reloads
            [imported? (lambda (f)

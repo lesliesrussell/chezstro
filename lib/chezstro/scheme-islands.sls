@@ -16,7 +16,8 @@
           ;; chezstro-88b.2
           scheme-island-source scheme-island-parts compile-scheme-island compile-scheme-support
           shared-forms browser-forms
-          render-scheme-island scheme-props->string)   ; chezstro-88b.3
+          render-scheme-island scheme-props->string   ; chezstro-88b.3
+          scheme-island-names emit-scheme-islands! scheme-adapter-js wasm-script-sources)   ; chezstro-88b.4
   (import (chezscheme) (chezstro util) (chezstro context)
           (only (chezstro csp) sha256))
 
@@ -402,6 +403,102 @@
     (unless (and (list? props) (datum? props))
       (fail "a Scheme island's props are a list of Scheme data (an alist like ((start . 5))), not ~s" props))
     (format "~s" props))
+
+;; chezstro-88b.4
+  ;; ------------------------------------------------------------ the build
+  ;; Scheme islands: src/islands/<Name>.ss at the top of the folder
+  (define (scheme-island-names)
+    (let ([dir (src-path "islands")])
+      (if (file-directory? dir)
+          (map path-root (filter (lambda (f) (and (string-suffix? ".ss" f) (file-regular? (path-join dir f))))
+                                 (directory-list dir)))
+          '())))
+
+  ;; End of a build: each island as _islands/<Name>.js, whose default export
+  ;; is the URL of its compiled module beside it, and the runtime with the
+  ;; adapter that boots it. Without chez-wasm nothing is written: pages that
+  ;; hydrate a Scheme island have already said they need it.
+  ;; other-source: name -> the island's JavaScript source, or #f
+  (define (emit-scheme-islands! out-dir other-source)
+    (let ([names (scheme-island-names)] [home (chez-wasm-home)])
+      (for-each (lambda (n)
+                  (let ([other (other-source n)])
+                    (when other
+                      (fail "island ~a has more than one source: ~a.ss and ~a; keep one" n n (path-last* other)))))
+                names)
+      (when (and home (pair? names))
+        (let ([support (compile-scheme-support)] [runtime (emit-scheme-runtime! out-dir home)])
+          (let ([support-name (string-append "chezstro." (hash-of support) ".pb")])
+            (copy-file support (path-join out-dir "_chezstro" "scheme" support-name))
+            (write-file-string (path-join out-dir "_chezstro" "frameworks" "scheme.js")
+                               (scheme-adapter-js (cons (cons "chezstro.pb" support-name) runtime))))
+          (for-each
+            (lambda (n)
+              (let* ([pb (compile-scheme-island n)] [pb-name (path-last* pb)])
+                (copy-file pb (path-join out-dir "_islands" pb-name))
+                (write-file-string (path-join out-dir "_islands" (string-append n ".js"))
+                                   (format "export default new URL('./~a', import.meta.url).href;\n" pb-name))))
+            names)))))
+  ;; cache-dir/<stem>.<hash>.pb -> hash
+  (define (hash-of pb) (let* ([f (path-last* pb)] [parts (string-split f #\.)]) (list-ref parts (- (length parts) 2))))
+
+  ;; _chezstro/frameworks/scheme.js: one Petite session for the page, booted
+  ;; when its first Scheme island hydrates; an island's module loads once,
+  ;; and again when dev hot reload brings another (an older one included:
+  ;; the last loaded is the one registered)
+  (define (scheme-adapter-js names)
+    (define (at f) (string-append "../scheme/" (cdr (assoc f names))))
+    (string-append
+      "// chezstro: Scheme islands, hydrated by chez-wasm (Chez Scheme in WebAssembly)\n"
+      "const at = (f) => new URL(f, import.meta.url).href;\n"
+      "const check = (r, what) => { if (!r.ok) throw new Error(`${what}: ${r.value ?? r.diagnostic}`); return r; };\n"
+      "let session;\n"
+      "const boot = () => (session ??= (async () => {\n"
+      "  const { bootSession } = await import(at('" (at "runtime.js") "'));\n"
+      "  const s = await bootSession({ wasm: at('" (at "kernel.wasm") "'), petite: at('" (at "petite.boot") "'),\n"
+      "    onCallback: (r) => { if (!r.ok) console.error('[chezstro] Scheme island:', r.value); } });\n"
+      "  check(s.boot, 'chez-wasm did not boot');\n"
+      "  check(await s.loadCompiled(at('" (at "chezstro.pb") "')), 'the Scheme island runtime');\n"
+      "  return { s, modules: new Map() };   // island name -> [url, loading]\n"
+      "})().catch((e) => { session = undefined; throw e; }));\n"
+      "let next = 0;\n"
+      "export default async (el, url) => {\n"
+      "  const name = el.getAttribute('component');\n"
+      "  const { s, modules } = await boot();\n"
+      "  if (modules.get(name)?.[0] !== url) {\n"
+      "    const loading = s.loadCompiled(url).then((r) => check(r, `island ${name}`));\n"
+      "    modules.set(name, [url, loading]);\n"
+      "    loading.catch(() => { if (modules.get(name)?.[1] === loading) modules.delete(name); });\n"
+      "  }\n"
+      "  await modules.get(name)[1];\n"
+      "  const uid = String(++next);\n"
+      "  el.setAttribute('data-chz-scheme', uid);\n"
+      "  check(s.evaluate(`(chezstro-hydrate! \"${uid}\")`), `island ${name}`);\n"
+      "  return () => { s.evaluate(`(chezstro-unmount! \"${uid}\")`); el.removeAttribute('data-chz-scheme'); };\n"
+      "};\n"))
+
+  ;; The page's extra script-src for its content-security policy: WebAssembly
+  ;; compiles only with 'wasm-unsafe-eval'. A page that hydrates a Scheme
+  ;; island needs it, and so does one with the client router in a site that
+  ;; has them (the router keeps the first page's policy).
+  (define (wasm-script-sources html)
+    (if (or (hydrates-scheme? html)
+            (and (string-contains html "_chezstro/router.js") (pair? (scheme-island-names))))
+        '("'wasm-unsafe-eval'")
+        '()))
+  (define (hydrates-scheme? html)
+    (let loop ([from 0])
+      (let ([i (string-contains-from html "<chez-island " from)])
+        (and i
+             (let ([end (or (string-index-from html #\> i) (string-length html))])
+               (or (and (string-contains (substring html i end) " framework=\"scheme\"") #t)
+                   (loop end)))))))
+  (define (string-contains-from s sub from)
+    (let ([n (string-length s)] [m (string-length sub)])
+      (let loop ([i from])
+        (cond [(> (+ i m) n) #f]
+              [(string=? (substring s i (+ i m)) sub) i]
+              [else (loop (+ i 1))]))))
 
   ;; ffi.ss and the registry, compiled once for every island
   (define (compile-scheme-support)

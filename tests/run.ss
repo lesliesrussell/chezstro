@@ -1001,7 +1001,7 @@
   (test-error "missing island js"
     (build-site (make-project "no-island"
                   '(("src/pages/index.ss" . "'(island (@ (component \"Nope\")))"))))
-    "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
+    "src/islands/Nope.js (or .ts, .tsx, .jsx, .ss) does not exist")
   (test-error "dynamic route without paths"
     (build-site (make-project "nopaths" '(("src/pages/[x].ss" . "\"x\""))))
     "get-static-paths")
@@ -2137,7 +2137,7 @@
 
   (test-error "a compiled island sits in src/islands/ itself"
               (site "im-sub" '(("src/islands/lib/S.tsx" . "x")) "`(p (island (@ (component \"lib/S\") (client \"load\"))))")
-              "src/islands/lib/S.js (or .ts, .tsx, .jsx) does not exist")
+              "src/islands/lib/S.js (or .ts, .tsx, .jsx, .ss) does not exist")
   (test-error "JSX needs its runtime in the import map"
               (site "im-jsxrt" '(("src/islands/J.tsx" . "x")) "`(p (island (@ (component \"J\") (client \"load\"))))"
                     "((import-map . ((\"react\" . \"https://esm.sh/react@19\"))))")
@@ -2187,7 +2187,7 @@
               "island C has more than one source: C.js, C.tsx; keep one")
   (test-error "a missing island names the extensions"
               (site "im-none" '() "`(p (island (@ (component \"Nope\") (client \"load\"))))")
-              "src/islands/Nope.js (or .ts, .tsx, .jsx) does not exist")
+              "src/islands/Nope.js (or .ts, .tsx, .jsx, .ss) does not exist")
   (putenv "CHEZSTRO_NODE" ""))
 
 ;; chezstro-ui2.3
@@ -3359,6 +3359,51 @@
                 "a Scheme island's props are a list of Scheme data")
     (test-error "a missing island says which file" (page '(island (@ (component "Gone") (framework "scheme"))))
                 "no src/islands/Gone.ss"))
+;; chezstro-88b.4
+  (let ()
+    (define counter '("src/islands/Counter.ss" . "(define (render props) '(p \"c\"))\n(define (mount root props) #f)"))
+    (define (build files page . config)
+      (let ([root (make-project (car page) (append (list (cons "src/pages/index.ss" (cdr page)))
+                                                   (if (pair? config) (list (cons "chezstro.config.ss" (car config))) '())
+                                                   files))])
+        (with-chez-wasm cli-prefix (lambda () (build-site root)))
+        root))
+    (define (out root f) (let ([p (path-join root "dist" f)]) (and (file-exists? p) (read-file-string p))))
+    (define (dist root dir) (let ([d (path-join root "dist" dir)]) (if (file-directory? d) (sort string<? (directory-list d)) '())))
+    (define hydrated "`(html (head) (body (island (@ (component \"Counter\") (framework \"scheme\") (client \"load\")))))")
+    (let ([root (build (list counter '("src/islands/lib/util.ss" . "(define x 1)") '("src/pages/plain.ss" . "`(html (head) (body (p \"x\")))"))
+                       (cons "si-build" hydrated) "((csp . #t))")])
+      (test "the island goes out compiled, its source doesn't"
+            (map (lambda (f) (cond [(string-suffix? ".pb" f) "Counter.<hash>.pb"] [else f])) (dist root "_islands"))
+            '("Counter.<hash>.pb" "Counter.js"))
+      (test "its module's default export is the compiled module's URL"
+            (let ([pb (car (filter (lambda (f) (string-suffix? ".pb" f)) (dist root "_islands")))])
+              (string=? (out root "_islands/Counter.js") (format "export default new URL('./~a', import.meta.url).href;\n" pb)))
+            #t)
+      (test "the runtime goes with it, under hashed names"
+            (map (lambda (f) (car (string-split f #\.))) (dist root "_chezstro/scheme"))
+            '("chezstro" "kernel" "petite" "runtime"))
+      (test "the adapter boots those files"
+            (let ([js (out root "_chezstro/frameworks/scheme.js")])
+              (for-all (lambda (f) (contains? js (string-append "'../scheme/" f "'"))) (dist root "_chezstro/scheme")))
+            #t)
+      (test "a page hydrating a Scheme island allows WebAssembly" (contains? (out root "index.html") "script-src 'self' 'wasm-unsafe-eval'") #t)
+      (test "a page without one doesn't" (contains? (out root "plain/index.html") "wasm-unsafe-eval") #f))
+    (let ([root (build (list counter '("src/pages/two.ss" . "`(html (head) (body (p \"x\")))"))
+                       (cons "si-router" "`(html (head (ViewTransitions (@ (router #t)))) (body (p \"x\")))") "((csp . #t))")])
+      (test "with the client router every page allows it (the first page's policy stays)"
+            (list (contains? (out root "index.html") "wasm-unsafe-eval") (contains? (out root "two/index.html") "wasm-unsafe-eval"))
+            '(#t #f)))
+    (let ([root (make-project "si-static" (list counter (cons "src/pages/index.ss" "`(p (island (@ (component \"Counter\") (framework \"scheme\"))))")))])
+      (with-chez-wasm "/nope" (lambda () (build-site root)))
+      (test "a site with HTML-only Scheme islands builds without chez-wasm"
+            (list (out root "index.html") (dist root "_chezstro") (dist root "_islands"))
+            '("<p><p>c</p></p>" () ())))
+    (test-error "an island with both a .js and a .ss source says to keep one"
+                (build (list counter '("src/islands/Counter.js" . "export default () => {}")) (cons "si-both" hydrated))
+                "island Counter has more than one source: Counter.ss and Counter.js")
+    (test "a Scheme island's change remounts islands in dev"
+          (islands-only-change? '(("i/Counter.ss" . 1)) '(("i/Counter.ss" . 2)) "i") #t))
   (test "prop reads an alist, with a default"
         (let ([env (copy-environment (scheme-environment) #t)])
           (for-each (lambda (f) (eval f env)) shared-forms)
