@@ -1,0 +1,29 @@
+# chezstro-vcg.3
+# Every push and pull request: lint, tests, site checks and builds (just check)
+# on macOS, with Homebrew's Chez Scheme 10. Ubuntu's apt only has Chez 9.5.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: just check (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chez Scheme, just and libsodium
+        run: |
+          brew install chezscheme just libsodium
+          chez --version
+      - name: just check
+        run: just check
