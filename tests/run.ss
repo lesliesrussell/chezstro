@@ -364,6 +364,11 @@
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  ;; chezstro-a7o
+  (test "an on-demand page's canonical URL stays on the site"
+        (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
+              (canonical-page-path "/b" "/a//b") (canonical-page-path "/" "/x") (canonical-page-path "/" "//"))
+        '("/evil.com/" "/b/evil.com/" "/b/a/b/" "/x/" "/"))
   (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
   (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))

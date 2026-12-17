@@ -18,7 +18,8 @@
           read-request-head  ; chezstro-pfu.7.2
           accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
           send-stream client-http11?  ; chezstro-2tg.8
-          toolbar-module)  ; chezstro-ui2.9
+          toolbar-module  ; chezstro-ui2.9
+          canonical-page-path)  ; chezstro-a7o
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -842,13 +843,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     ;; chezstro-hxn: one canonical URL per page, like static pages
                     (let ([q (let ([i (string-index raw-path #\?)]) (if i (substring raw-path i (string-length raw-path)) ""))])
                       (respond client 301 "text/plain" "" (string=? method "HEAD")
-                               (string-append "Location: " (encode-path (string-append (if (string=? base "/") "" (string-trim-right* base)) (caddr m) "/")) q))
+                               (string-append "Location: " (encode-path (canonical-page-path base (caddr m))) q))   ; chezstro-a7o
                       (log-request method raw-path 301 start))
                     (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start
                                      (rewrite-matcher project out-dir base)))))]   ; chezstro-pfu.1
         [get? (serve-static client method raw-path headers out-dir base start redirects)]
         [else (respond client 405 "text/plain" "method not allowed" #f)
               (log-request method raw-path 405 start)])))
+
+;; chezstro-a7o
+  ;; A page's URL with its trailing slash and base, from its segments: //evil.com
+  ;; is /evil.com/, never another host.
+  (define (canonical-page-path base path)
+    (let ([segs (path-split-segments path)])
+      (string-append (if (string=? base "/") "" (string-trim-right* base))
+                     (if (null? segs) "/" (string-append "/" (string-join segs "/") "/")))))
 
   ;; -> (route params base-less-path) or #f
   (define (on-demand-match project path base)
