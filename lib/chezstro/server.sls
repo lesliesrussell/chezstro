@@ -21,6 +21,7 @@
           send-stream client-http11?  ; chezstro-2tg.8
           toolbar-module  ; chezstro-ui2.9
           canonical-page-path  ; chezstro-a7o
+          encode-decoded-path  ; chezstro-b7m
           fresh-random-seed  ; chezstro-n6c
           bad-request-target? method-token?)  ; chezstro-u94
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -428,7 +429,7 @@
            (cond
              [(and (file-directory? full) (not (string-suffix? "/" path)))
               ;; chezstro-hxn: rebuilt from segments, so "//host" cannot become a host
-              (cons 'redirect (encode-path (string-append (if (string=? base "/") "" (string-trim-right* base)) "/" rel "/")))]
+              (cons 'redirect (encode-decoded-path (string-append (if (string=? base "/") "" (string-trim-right* base)) "/" rel "/")))]   ; chezstro-b7m
              [(file-directory? full)
               (let ([index (path-join full "index.html")])
                 (if (file-exists? index) (cons 'file index) '(not-found . #f)))]
@@ -778,6 +779,11 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             [else (void)]))))))   ; closed, garbage or idle: just close
 
   ;; chezstro-hxn: encode the path, keep ?query and #hash as written
+  ;; chezstro-b7m
+  ;; A decoded path, encoded again: its % is a character now, not an
+  ;; escape (/%2541 is the page "%41", not "A")
+  (define (encode-decoded-path p) (encode-path (string-replace-all p "%" "%25")))
+
   (define (encode-path-part u)
     (let ([cut (let ([q (string-index u #\?)] [h (string-index u #\#)])
                  (cond [(and q h) (min q h)] [else (or q h)]))])
@@ -872,7 +878,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     ;; chezstro-hxn: one canonical URL per page, like static pages
                     (let ([q (let ([i (string-index raw-path #\?)]) (if i (substring raw-path i (string-length raw-path)) ""))])
                       (respond client 301 "text/plain" "" (string=? method "HEAD")
-                               (string-append "Location: " (encode-path (canonical-page-path base (caddr m))) q))   ; chezstro-a7o
+                               (string-append "Location: " (encode-decoded-path (canonical-page-path base (caddr m))) q))   ; chezstro-a7o, chezstro-b7m
                       (log-request method raw-path 301 start))
                     (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start
                                      (rewrite-matcher project out-dir base)))))]   ; chezstro-pfu.1
@@ -880,7 +886,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         [(and project get? (on-demand-fallback project path base))
          => (lambda (dest)
               (let ([q (let ([i (string-index raw-path #\?)]) (if i (substring raw-path i (string-length raw-path)) ""))])
-                (respond client 302 "text/plain" "" (string=? method "HEAD") (string-append "Location: " (encode-path dest) q))
+                (respond client 302 "text/plain" "" (string=? method "HEAD") (string-append "Location: " (encode-decoded-path dest) q))   ; chezstro-b7m
                 (log-request method raw-path 302 start)))]
         [get? (serve-static client method raw-path headers out-dir base start redirects)]
         [else (respond client 405 "text/plain" "method not allowed" #f)

@@ -385,6 +385,15 @@
         (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
               (canonical-page-path "/b" "/a//b") (canonical-page-path "/" "/x") (canonical-page-path "/" "//"))
         '("/evil.com/" "/b/evil.com/" "/b/a/b/" "/x/" "/"))
+;; chezstro-b7m
+  (test "a decoded path's % is encoded again, not taken for an escape"
+        (map encode-decoded-path '("/%41/" "/a b/" "/%2F/" "/é/"))
+        '("/%2541/" "/a%20b/" "/%252F/" "/%C3%A9/"))
+  (let ([out "tests/.tmp/b7m-dist"])
+    (write-file-string (path-join out "%41" "index.html") "x")
+    (test "a directory's redirect keeps its % (the page /%2541 is the folder %41)"
+          (resolve-request-path out (decode-url-path "/%2541") "/")
+          '(redirect . "/%2541/")))
   (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
   (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))
