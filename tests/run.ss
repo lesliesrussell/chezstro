@@ -1995,17 +1995,28 @@
         (let* ([root (site "im-rt" '(("src/islands/Rt.tsx" . "x"))
                           "`(p (island (@ (component \"Rt\") (framework \"react\") (client \"load\"))))"
                           "((base . \"/b/\") (import-map . ((\"react\" . \"u\"))) (env . ((PUBLIC_X string client public (default . \"hi\")))))")]
-              [stub (lambda (f) (read-file-string (path-join root ".chezstro-cache/ssr/_chezstro" f)))])
+              [stub (lambda (f) (let ([f (path-join root ".chezstro-cache/ssr/_chezstro" f)]) (and (file-exists? f) (read-file-string f))))])
           (list (and (contains? (out root "index.html") "<b>imported:islands/Rt.js</b>") #t)
                 (contains? (stub "env.js") "\"hi\"")
-                (contains? (stub "actions.js") "called while rendering on the server")
-                (stub "prefetch.js")))
-        '(#t #t #t "export function prefetch() {}\n"))
+                ;; chezstro-qww: only what the site serves, and its base
+                (stub "actions.js") (stub "prefetch.js") (stub ".base")))
+        '(#t #t #f #f "/b/"))
+  (test "with actions and prefetch, their stand-ins too; an action fails as it's called"
+        (let* ([root (site "im-rt2" '(("src/islands/Rt.tsx" . "x") ("src/actions.ss" . ""))
+                          "`(p (island (@ (component \"Rt\") (framework \"react\") (client \"load\"))))"
+                          "((prefetch . #t) (import-map . ((\"react\" . \"u\"))))")]
+               [stub (lambda (f) (let ([f (path-join root ".chezstro-cache/ssr/_chezstro" f)]) (and (file-exists? f) (read-file-string f))))])
+          (list (contains? (stub "actions.js") "called while rendering on the server")
+                (contains? (stub "actions.js") "async")
+                (stub "prefetch.js") (stub "env.js") (stub ".base")))
+        '(#t #f "export function prefetch() {}\n" #f "/"))
   (test "esbuild leaves chezstro's modules as imports; Node resolves them while rendering"
         (list (contains? island-ssr-script "name: 'chezstro-runtime'")
               (contains? island-ssr-script ".chezstro-cache/ssr/_chezstro/")
-              (contains? island-ssr-script "register('data:text/javascript,'"))
-        '(#t #t #t))
+              ;; chezstro-qww: in this thread where Node can; not the entry point
+              (contains? island-ssr-script "mod.registerHooks({ resolve: chezstroResolve })")
+              (contains? island-ssr-script "a.kind === 'entry-point' ? undefined"))
+        '(#t #t #t #t))
   (test "JSX for Preact when the import map has Preact and not React, or as configured"
         (list (out (site "im-preact" '(("src/islands/C.tsx" . "x")) "`(p (island (@ (component \"C\") (client \"load\"))))"
                          "((import-map . ((\"preact\" . \"u\"))))")

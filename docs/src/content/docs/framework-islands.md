@@ -74,8 +74,11 @@ export default function Chart({ points }: { points: number[] }) {
   stay imports, as on the site. While an island renders on the server,
   `env.js` gives the same client variables, `prefetch` does nothing, and an
   action called then fails: call actions from event handlers or effects.
-  Other `_chezstro/` modules have no server version: an island that imports
-  one needs `(client "only")`.
+  Each is there only when the site serves it (`env.js` with client
+  variables, `actions.js` with `src/actions.ss`, `prefetch.js` with
+  `prefetch` on), so an import the browser would get a 404 for fails the
+  build, as does one without the site's `base`. Other `_chezstro/` modules
+  have no server version: an island that imports one needs `(client "only")`.
 - **JSX:** uses the automatic runtime, so the import map also needs
   `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.
   JSX is React's unless the import map has Preact and not React. Set
