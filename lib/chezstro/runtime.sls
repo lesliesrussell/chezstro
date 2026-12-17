@@ -28,6 +28,7 @@ class ChezIsland extends HTMLElement {
       const io = new IntersectionObserver((entries) => {
         if (entries.some((e) => e.isIntersecting)) { io.disconnect(); run(); }
       }, { rootMargin: '200px' });
+      this.io?.disconnect(); this.io = io;   // chezstro-hm4
       // display:contents has no box: observe what it holds (chezstro-ui2.5: not
       // a script, as Solid's hydration script is), or a sentinel
       const boxes = [...this.children].filter((c) => !['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META'].includes(c.tagName));
@@ -41,7 +42,24 @@ class ChezIsland extends HTMLElement {
       run();
     }
   }
+  // chezstro-hm4: gone from the page (a client-router swap): unmounted, as
+  // Astro does. A persisted island leaves and comes back in the same swap,
+  // so it's still connected when this looks, and stays mounted.
+  disconnectedCallback() {
+    queueMicrotask(() => { if (!this.isConnected) this.teardown(); });
+  }
+  async teardown() {
+    this.io?.disconnect(); this.io = null;
+    if (!this.hydrated) return;
+    await this.loading;
+    if (this.isConnected || !this.hydrated) return;   // back, or remounted, meanwhile
+    try { this.unmount?.(); } catch (err) { console.error(`[chezstro] island ${this.getAttribute('component')} failed to unmount`, err); }
+    this.unmount = null;
+    this.hydrated = false;
+    this.removeAttribute('hydrated');
+  }
   hydrate() {
+    if (!this.isConnected) return;   // chezstro-hm4: an idle or media wait outlived the page
     // chezstro-ui2.4: one at a time, so a remount waits for a first hydrate
     if (this.hydrated) return this.loading;
     this.hydrated = true;

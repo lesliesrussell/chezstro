@@ -12,7 +12,7 @@
         (only (chezstro container) open-container render-component render-page render-page-html container-request)   ; chezstro-ui2.12
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
-        (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
+        (only (chezstro runtime) livereload-js framework-adapters prefetch-js islands-runtime-js)  ; chezstro-2tg.2, chezstro-2tg.1, chezstro-hm4
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
         (only (chezstro island-modules) ssr-styles)  ; chezstro-l56
         (only (chezstro island-ssr) island-ssr-script)  ; chezstro-qww
@@ -3282,6 +3282,13 @@
           '((site . "https://x.dev") (integrations . ("src/integrations/l.ss" "sitemap"))))
     (test-error "unknown addition" (add-integration root "bogus") "don't know how to add")
     (test-error "missing file" (add-integration root "src/nope.ss") "not found")))
+
+;; chezstro-hm4
+(group "island runtime"
+  (test "an island that leaves the page is unmounted, unless it comes back in the same swap (persist)"
+        (map (lambda (s) (contains? islands-runtime-js s))
+             '("disconnectedCallback()" "queueMicrotask(() => { if (!this.isConnected) this.teardown(); })" "this.unmount?.()"))
+        '(#t #t #t)))
 
 ;; chezstro-88b.1
 ;; ------------------------------------------------------------ scheme islands

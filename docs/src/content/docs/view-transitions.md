@@ -23,6 +23,9 @@ view transitions then animate between pages, with no JavaScript.
 - **Prefetch:** links are fetched on hover or focus.
 - **Persistence:** elements with `transition-persist` move into the new page
   intact.
+- **Islands:** those the new page doesn't keep are unmounted (React's root,
+  Vue's app, a Solid island's effects, a Scheme island's listeners, or what
+  a plain island's function returned); persisted islands stay mounted.
 - **Fallback:** it does a normal page load for non-HTML targets, other
   origins, `data-chz-reload` links, errors, or pages that don't include the
   router.
