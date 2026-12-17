@@ -1152,8 +1152,17 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
   ;; -> (status content-type body) or #f
-  (define (dev-middleware method raw-path)
-    (let loop ([hooks (integration-procs (active-integrations) 'dev-request)])
+  ;; chezstro-ase: with the open project, hooks see what pages see (dev
+  ;; mode, so drafts; the env; components)
+  (define dev-middleware
+    (case-lambda
+      [(method raw-path) (dev-middleware* method raw-path (active-integrations))]
+      [(method raw-path project)
+       (if project
+           (with-project project (lambda () (dev-middleware* method raw-path (project-integrations project))))
+           (dev-middleware* method raw-path (active-integrations)))]))
+  (define (dev-middleware* method raw-path integrations)
+    (let loop ([hooks (integration-procs integrations 'dev-request)])
       (if (null? hooks)
           #f
           (let ([r (guard (c [#t (list 500 "text/html; charset=utf-8"
@@ -1264,7 +1273,10 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                  (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                  (log-request method raw-path (car r) start))]
               ;; chezstro-x8u
-              [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
+              [(begin (maybe-rebuild!)
+                      (and (not last-error)
+                           (with-mutex render-lock
+                             (dev-middleware method raw-path project))))   ; chezstro-ase
                => (lambda (r)
                     (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                     (log-request method raw-path (car r) start))]
