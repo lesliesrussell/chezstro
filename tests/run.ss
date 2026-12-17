@@ -3526,6 +3526,46 @@
           (list ((eval 'prop env) '((a . 1)) 'a) ((eval 'prop env) '((a . 1)) 'b) ((eval 'prop env) '((a . 1)) 'b 7)))
         '(1 #f 7))))
 
+;; chezstro-599
+;; Real Node, esbuild and React (the showcase's node_modules), so what the
+;; fake Node scripts can't see is tested: esbuild leaving chezstro's modules
+;; as imports but not an entry point under a folder named _chezstro, and
+;; Node resolving them. Skipped without node or the showcase's packages.
+(group "real node"
+  (define modules (path-join (current-directory) "examples/showcase/node_modules"))
+  (define ready?
+    (and (zero? (system "command -v node >/dev/null 2>&1"))
+         (for-all (lambda (p) (file-exists? (path-join modules p "package.json"))) '("esbuild" "react" "react-dom"))))
+  (define (site name island)
+    (let ([root (make-project (string-append "real-node/_chezstro/" name)
+                  `(("chezstro.config.ss" . "((import-map . ((\"react\" . \"https://esm.sh/react@19\") (\"react/jsx-runtime\" . \"https://esm.sh/react@19/jsx-runtime\") (\"react-dom/\" . \"https://esm.sh/react-dom@19/\"))) (env . ((PUBLIC_X string client public (default . \"from env\")))))")
+                    ("src/actions.ss" . "(define-action 'save #f (lambda (input) \"ok\"))")
+                    ("src/islands/C.tsx" . ,island)
+                    ("src/pages/index.ss" . "`(p (island (@ (component \"C\") (framework \"react\") (client \"load\"))))")))])
+      (system (format "ln -s '~a' '~a'" modules (path-join root "node_modules")))
+      root))
+  (if (not ready?)
+      (printf "  (skipped: needs node and just showcase-install)\n")
+      (dynamic-wind
+        (lambda () (putenv "CHEZSTRO_NODE" ""))
+        (lambda ()
+          (test "a .tsx island importing env.js and actions.js renders in Node, under a folder named _chezstro"
+                (let ([root (site "ok" "import { PUBLIC_X } from '/_chezstro/env.js';\nimport { actions } from '/_chezstro/actions.js';\nexport default function C() { return <b>{PUBLIC_X}:{typeof actions.save}</b>; }\n")])
+                  (build-site root)
+                  (let ([html (read-file-string (path-join root "dist/index.html"))])
+                    (list (contains? html "<b>from env<!-- -->:<!-- -->function</b>")
+                          (contains? (read-file-string (path-join root "dist/_islands/C.js")) "/_chezstro/env.js"))))
+                '(#t #t))
+          (test-error "an action called while rendering fails the build, and Node lives on"
+                (build-site (site "call" "import { actions } from '/_chezstro/actions.js';\nexport default function C() { actions.save(); return <b>x</b>; }\n"))
+                "actions.save was called while rendering on the server")
+          (test "the next render still works"
+                (let ([root (site "after" "export default function C() { return <b>again</b>; }\n")])
+                  (build-site root)
+                  (contains? (read-file-string (path-join root "dist/index.html")) "<b>again</b>"))
+                #t))
+        (lambda () (putenv "CHEZSTRO_NODE" "")))))
+
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))
 (printf "\n~a passed, ~a failed\n" passed (length failed))
