@@ -798,7 +798,11 @@
          [p (open-project root #t)])
     (test "dev-request hooks run as pages do in dev: drafts included"
           (caddr (dev-middleware "GET" "/x" p))
-          "#t 2"))
+          "#t 2")
+    ;; chezstro-ase
+    (test "a project without dev-request hooks answers nothing"
+          (dev-middleware "GET" "/x" (open-project (make-project "devhook-none" '(("src/pages/index.ss" . "\"x\""))) #t))
+          #f))
   (let ([root (make-project "nositemap" '(("chezstro.config.ss" . "((site . \"https://e.x\") (sitemap . #f))")
                                           ("src/pages/index.ss" . "\"x\"")))])
     (build-site root)
