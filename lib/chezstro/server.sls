@@ -716,7 +716,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
 ;; chezstro-u94
   (define (bad-request-target? target)
-    (exists (lambda (c) (or (char<? c #\x21) (char=? c #\x7f))) (string->list target)))
+    (or (string=? target "")   ; two spaces in the request line
+        (exists (lambda (c) (or (char<? c #\x21) (char=? c #\x7f))) (string->list target))))
   ;; RFC 9110's tchar
   (define (method-token? m)
     (and (> (string-length m) 0)

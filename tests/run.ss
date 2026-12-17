@@ -366,8 +366,8 @@
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
   ;; chezstro-u94
   (test "control bytes in a request target"
-        (map bad-request-target? (list "/x?a=1&b=%0d" "/x?a\rSet-Cookie:\tp=1" "/x?a\x1b;]0" "/x\x7f;" "/caf\xe9;?q=\xe9;"))
-        '(#f #t #t #t #f))
+        (map bad-request-target? (list "/x?a=1&b=%0d" "/x?a\rSet-Cookie:\tp=1" "/x?a\x1b;]0" "/x\x7f;" "/caf\xe9;?q=\xe9;" ""))
+        '(#f #t #t #t #f #t))
   (test "request methods are tokens"
         (map method-token? (list "GET" "M-SEARCH" "PO\rST" "G\x1b;ET" "GET\t/x" "" "G\xe9;T"))
         '(#t #t #f #f #f #f #f))
