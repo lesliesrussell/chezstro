@@ -16,6 +16,7 @@
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
         (only (chezstro island-modules) ssr-styles)  ; chezstro-l56
         (only (chezstro island-ssr) island-ssr-script)  ; chezstro-qww
+        (chezstro scheme-islands)  ; chezstro-88b.1
         (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -3229,6 +3230,45 @@
           '((site . "https://x.dev") (integrations . ("src/integrations/l.ss" "sitemap"))))
     (test-error "unknown addition" (add-integration root "bogus") "don't know how to add")
     (test-error "missing file" (add-integration root "src/nope.ss") "not found")))
+
+;; chezstro-88b.1
+;; ------------------------------------------------------------ scheme islands
+(group "scheme islands"
+  ;; a chez-wasm install laid out as its preview archive is
+  (define (fake-chez-wasm name . leave-out)
+    (let ([prefix (path-join (current-directory) tmp name)])
+      (for-each (lambda (f) (unless (member f leave-out) (write-file-string (path-join prefix f) (string-append "fake " f))))
+                '("bin/chez-wasm" "share/chez-wasm/kernel.wasm" "share/chez-wasm/petite.boot" "share/chez-wasm/scheme.boot"
+                  "share/chez-wasm/runtime.js" "share/chez-wasm/ffi.ss"))
+      prefix))
+  (define (with-chez-wasm prefix thunk)
+    (let ([old (getenv "CHEZSTRO_CHEZ_WASM")])
+      (dynamic-wind (lambda () (putenv "CHEZSTRO_CHEZ_WASM" prefix)) thunk
+                    (lambda () (putenv "CHEZSTRO_CHEZ_WASM" (or old ""))))))
+  (let ([prefix (fake-chez-wasm "cw-full")])
+    (test "CHEZSTRO_CHEZ_WASM names the install" (with-chez-wasm prefix chez-wasm-home) prefix)
+    (test "info shows it" (with-chez-wasm prefix chez-wasm-describe) prefix)
+    (test "the runtime goes out under hashed names"
+          (with-chez-wasm prefix
+            (lambda ()
+              (let* ([out (path-join tmp "cw-out")] [names (emit-scheme-runtime! out (chez-wasm-home))])
+                (list (map car names)
+                      (for-all (lambda (n) (and (file-exists? (path-join out "_chezstro" "scheme" (cdr n)))
+                                                (= (string-length (cdr n)) (+ (string-length (car n)) 11))))
+                               names)
+                      (read-file-string (path-join out "_chezstro" "scheme" (cdr (assoc "runtime.js" names))))))))
+          '(("kernel.wasm" "petite.boot" "runtime.js") #t "fake share/chez-wasm/runtime.js"))
+    (test "the hash follows the content"
+          (let ([f (path-join tmp "cw-fp")])
+            (write-file-string f "one") (let ([a (file-fingerprint f)])
+              (write-file-string f "two!") (list (string=? a (file-fingerprint f)) a)))
+          '(#f "7692c3ad35")))
+  (let ([prefix (fake-chez-wasm "cw-part" "share/chez-wasm/petite.boot")])
+    (test "an install missing a file doesn't count" (with-chez-wasm prefix chez-wasm-home) #f)
+    (test "info says what's missing" (contains? (with-chez-wasm prefix chez-wasm-describe) "has no share/chez-wasm/petite.boot") #t)
+    (test-error "a Scheme island without chez-wasm says how to get it"
+                (with-chez-wasm prefix (lambda () (require-chez-wasm "Counter")))
+                "Counter is a Scheme island, which the browser runs with chez-wasm")))
 
 ;; ------------------------------------------------------------ report
 (for-each (lambda (f) (printf "FAIL ~a\n" f)) (reverse failed))

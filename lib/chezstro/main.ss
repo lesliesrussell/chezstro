@@ -2,7 +2,8 @@
 ;; chezstro command line: new | build | dev | preview | routes
 (import (chezscheme)
         (chezstro util) (chezstro build) (chezstro router) (chezstro server) (chezstro check)
-        (chezstro scaffold))  ; chezstro-r4d.2
+        (chezstro scaffold)  ; chezstro-r4d.2
+        (only (chezstro scheme-islands) chez-wasm-describe))  ; chezstro-88b.1
 
 (define version "0.1.0")
 
@@ -369,6 +370,7 @@ Options for dev, preview and serve:
     (show "chezstro" version)
     (show "Chez Scheme" (format "~a (~a)" chez (machine-type)))
     (show "installed at" home)
+    (show "chez-wasm" (chez-wasm-describe))   ; chezstro-88b.1: Scheme islands' browser runtime
     (show "reference" (path-join home "README.md"))
     (printf "\n")
     (show "project" dir)
