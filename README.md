@@ -248,8 +248,10 @@ imports (`react` and so on) resolve from `node_modules`, in the browser
 through the import map, so keep the versions the same. Plain JS works as
 is, e.g. `htm` or `h()` calls. An island written as `Chart.tsx` (or `.ts`,
 `.jsx`) is compiled with esbuild (`npm install esbuild`) in the same Node
-process. Its own imports are bundled in, and npm packages stay on the import
-map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
+process. Its own imports are bundled in. `/_chezstro/actions.js`, `env.js`
+and `prefetch.js` stay imports, and work while the island renders on the
+server too. npm packages stay on the import map, which then needs
+`react/jsx-runtime` (`chezstro add react` adds it).
 JSX is React's unless the import map has only Preact, or
 `(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
 aren't checked. `.svelte` files and `.jsx`/`.tsx` islands that import
@@ -737,7 +739,13 @@ export default {
 ```
 
 Put translated pages under `src/pages/<locale>/`; the default locale lives at
-the root. In pages, layouts and components:
+the root. With a `fallback`, a page the locale doesn't have redirects to the
+fallback locale's: the build writes the redirects for prerendered pages, and
+the server (`dev`, `preview`, `serve` and the standalone server) sends a GET
+for `/fr/live/` to an on-demand `/live/` (302, keeping the query string).
+Only pages fall back, not endpoints, and one step only: with `fr` falling back
+to `es` and `es` to `en`, a page only English has is missing in French. In
+pages, layouts and components:
 
 - `(current-locale)` is the locale of the page being rendered, e.g. for
   `(html (@ (lang ,(current-locale))))`.

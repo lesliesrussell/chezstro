@@ -68,6 +68,18 @@ export default function Chart({ points }: { points: number[] }) {
 - **Imports:** the island's own imports (`./lib/scale.ts`) are bundled in.
   npm packages stay imports, resolved by the import map and `node_modules`
   as above, so every island shares one copy of the framework.
+- **chezstro's own modules:** an island (or a script) can import
+  `/_chezstro/actions.js`, `/_chezstro/env.js` and `/_chezstro/prefetch.js`,
+  with `base` in front when there is one (`/docs/_chezstro/env.js`); they
+  stay imports, as on the site. While an island renders on the server,
+  `env.js` gives the same client variables, `prefetch` does nothing, and an
+  action called then fails: call actions from event handlers or effects.
+  Each is there only when the site serves it (`env.js` with client
+  variables, `actions.js` with `src/actions.ss`, `prefetch.js` with
+  `prefetch` on), so in an island rendered on the server, an import the
+  browser would get a 404 for fails, as does one without the site's `base`
+  (a `(client "only")` island or a script isn't checked). Other `_chezstro/` modules
+  have no server version: an island that imports one needs `(client "only")`.
 - **JSX:** uses the automatic runtime, so the import map also needs
   `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.
   JSX is React's unless the import map has Preact and not React. Set

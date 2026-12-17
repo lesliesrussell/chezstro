@@ -14,15 +14,18 @@
           foreground-terminal? controlling-terminal?  ; chezstro-r4d.8, chezstro-e11
           parse-ipv6 host-for-url  ; chezstro-c8s
           dev-middleware  ; chezstro-x8u
+          on-demand-fallback  ; chezstro-cgd
           rewrite-matcher  ; chezstro-pfu.1
           read-request-head  ; chezstro-pfu.7.2
           accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
           send-stream client-http11?  ; chezstro-2tg.8
-          toolbar-module)  ; chezstro-ui2.9
+          toolbar-module  ; chezstro-ui2.9
+          canonical-page-path)  ; chezstro-a7o
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
           (chezstro gzip)  ; chezstro-pfu.7.3
+          (only (chezstro i18n) i18n-fallback-path)  ; chezstro-cgd
           (chezstro env)  ; chezstro-pfu.5
           (only (chezstro content) loader-watch-paths loader-walk)  ; chezstro-pfu.6
           (only (chezstro server-islands) valid-island-name? islands-key-file islands-key-mismatch))  ; chezstro-pfu.4, chezstro-2tg.9
@@ -842,13 +845,45 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                     ;; chezstro-hxn: one canonical URL per page, like static pages
                     (let ([q (let ([i (string-index raw-path #\?)]) (if i (substring raw-path i (string-length raw-path)) ""))])
                       (respond client 301 "text/plain" "" (string=? method "HEAD")
-                               (string-append "Location: " (encode-path (string-append (if (string=? base "/") "" (string-trim-right* base)) (caddr m) "/")) q))
+                               (string-append "Location: " (encode-path (canonical-page-path base (caddr m))) q))   ; chezstro-a7o
                       (log-request method raw-path 301 start))
                     (serve-on-demand client method raw-path headers body project (car m) (cadr m) (caddr m) start
                                      (rewrite-matcher project out-dir base)))))]   ; chezstro-pfu.1
+        ;; chezstro-cgd: a locale's page that only the fallback locale has, on demand
+        [(and project get? (on-demand-fallback project path base))
+         => (lambda (dest)
+              (let ([q (let ([i (string-index raw-path #\?)]) (if i (substring raw-path i (string-length raw-path)) ""))])
+                (respond client 302 "text/plain" "" (string=? method "HEAD") (string-append "Location: " (encode-path dest) q))
+                (log-request method raw-path 302 start)))]
         [get? (serve-static client method raw-path headers out-dir base start redirects)]
         [else (respond client 405 "text/plain" "method not allowed" #f)
               (log-request method raw-path 405 start)])))
+
+;; chezstro-a7o
+  ;; A page's URL with its trailing slash and base, from its segments: //evil.com
+  ;; is /evil.com/, never another host.
+  (define (canonical-page-path base path)
+    (let ([segs (path-split-segments path)])
+      (string-append (if (string=? base "/") "" (string-trim-right* base))
+                     (if (null? segs) "/" (string-append "/" (string-join segs "/") "/")))))
+
+;; chezstro-cgd
+  ;; /fr/live/ when only /live/ renders on demand and fr falls back to en ->
+  ;; "/live/" with base, or #f. Pages only, as the build's fallbacks: not
+  ;; endpoints. The target is the page's canonical URL (its trailing slash).
+  (define (on-demand-fallback project path base)
+    (let ([prefix (if (string=? base "/") "" (string-trim-right* base))]
+          [dir? (not (member (alist-ref (project-config project) 'format 'directory) '(file "file")))])
+      (and (or (string=? prefix "") (under-base? base path))
+           (let ([target (parameterize ([current-config (project-config project)])
+                           (i18n-fallback-path
+                             (let ([rest (substring path (string-length prefix) (string-length path))]) (if (string=? rest "") "/" rest))
+                             (lambda (target)
+                               (let ([m (on-demand-match project (string-append prefix target) base)])
+                                 (and m (eq? (route-kind (car m)) 'page))))))])
+             (and target
+                  (let ([dest (string-append prefix target (if (and dir? (not (string-suffix? "/" target))) "/" ""))])
+                    (and (not (string-prefix? "//" dest)) dest)))))))
 
   ;; -> (route params base-less-path) or #f
   (define (on-demand-match project path base)
@@ -1118,12 +1153,18 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 ;; chezstro-ui2.9
   ;; /__chezstro/toolbar/<id>/<file>: a file in the folder of app id's entry
   ;; (its entry, and what it imports). -> (status content-type body)
-  (define (toolbar-module root raw-path)
+  (define toolbar-module
+    (case-lambda
+      [(root raw-path) (toolbar-module* root raw-path (active-integrations))]
+      ;; chezstro-ase: the dev server's project, as dev-request hooks use
+      [(root raw-path project)
+       (toolbar-module* root raw-path (if project (project-integrations project) (active-integrations)))]))
+  (define (toolbar-module* root raw-path integrations)
     (let* ([rest (substring raw-path (string-length "/__chezstro/toolbar/") (string-length raw-path))]
            [rest (let ([q (string-index rest #\?)]) (if q (substring rest 0 q) rest))]
            [segs (string-split (url-decode rest) #\/)]
            [app (and (pair? segs)
-                     (let ([a (find (lambda (na) (equal? (cdr (assq 'id (cdr na))) (car segs))) (dev-toolbar-apps (active-integrations)))])
+                     (let ([a (find (lambda (na) (equal? (cdr (assq 'id (cdr na))) (car segs))) (dev-toolbar-apps integrations))])
                        (and a (cdr a))))]
            [not-found (list 404 "text/plain; charset=utf-8" "no such toolbar file")])
       (cond
@@ -1152,8 +1193,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
   ;; -> (status content-type body) or #f
-  (define (dev-middleware method raw-path)
-    (let loop ([hooks (integration-procs (active-integrations) 'dev-request)])
+  ;; chezstro-ase: with the open project, hooks see what pages see (dev
+  ;; mode, so drafts; the env; components)
+  (define dev-middleware
+    (case-lambda
+      ;; without a project, hooks run outside the page context (no dev mode,
+      ;; env or components): the dev server passes its project
+      [(method raw-path) (dev-middleware* method raw-path (active-integrations))]
+      [(method raw-path project)
+       (cond
+         [(not project) (dev-middleware* method raw-path (active-integrations))]
+         ;; no hooks, no context to set up
+         [(null? (integration-procs (project-integrations project) 'dev-request)) #f]
+         [else (with-project project (lambda () (dev-middleware* method raw-path (project-integrations project))))])]))
+  (define (dev-middleware* method raw-path integrations)
+    (let loop ([hooks (integration-procs integrations 'dev-request)])
       (if (null? hooks)
           #f
           (let ([r (guard (c [#t (list 500 "text/html; charset=utf-8"
@@ -1260,11 +1314,14 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (maybe-rebuild!)
                (let ([r (if (and project (not (alist-ref (project-config project) 'dev-toolbar #t)))
                             (list 404 "text/plain; charset=utf-8" "the dev toolbar is off")
-                            (toolbar-module root raw-path))])
+                            (toolbar-module root raw-path project))])   ; chezstro-ase
                  (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                  (log-request method raw-path (car r) start))]
               ;; chezstro-x8u
-              [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
+              [(begin (maybe-rebuild!)
+                      (and (not last-error)
+                           (with-mutex render-lock
+                             (dev-middleware method raw-path project))))   ; chezstro-ase
                => (lambda (r)
                     (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                     (log-request method raw-path (car r) start))]

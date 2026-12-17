@@ -29,6 +29,7 @@
           render-server-island  ; chezstro-pfu.4
           render-component-in render-path-in project-with-out-dir project-root   ; chezstro-ui2.12
           styles-html   ; chezstro-l56
+          project-integrations   ; chezstro-ase
           static-problems  ; chezstro-2tg.7
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)

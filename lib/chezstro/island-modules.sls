@@ -204,7 +204,8 @@
       (let* ([m (let ([m (config-ref 'import-map '())]) (if (list? m) m '()))]
              [keys (map (lambda (p) (let ([k (car p)]) (if (symbol? k) (symbol->string k) k))) (filter pair? m))]
              [mapped? (lambda (s) (exists (lambda (k) (or (string=? k s) (and (string-suffix? "/" k) (string-prefix? k s)))) keys))]
-             [missing (filter (lambda (s) (not (or (mapped? s) (string-contains s ":")))) imports)])
+             ;; chezstro-qww: a path is the site's own (/_chezstro/actions.js)
+             [missing (filter (lambda (s) (not (or (mapped? s) (string-contains s ":") (string-prefix? "/" s)))) imports)])
         (when (pair? missing)
           (let* ([pkg (lambda (s) (let ([parts (string-split s #\/)])
                                     (if (and (string-prefix? "@" s) (pair? (cdr parts))) (string-append (car parts) "/" (cadr parts)) (car parts))))]

@@ -15,6 +15,7 @@
         (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
         (only (chezstro island-modules) ssr-styles)  ; chezstro-l56
+        (only (chezstro island-ssr) island-ssr-script)  ; chezstro-qww
         (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -365,6 +366,11 @@
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  ;; chezstro-a7o
+  (test "an on-demand page's canonical URL stays on the site"
+        (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
+              (canonical-page-path "/b" "/a//b") (canonical-page-path "/" "/x") (canonical-page-path "/" "//"))
+        '("/evil.com/" "/b/evil.com/" "/b/a/b/" "/x/" "/"))
   (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
   (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))
@@ -732,7 +738,36 @@
     (test "headers kept with redirect" (response-headers (go "POST" "/sub/" "sub.ss"))
           '(("Set-Cookie" . "s=1; Path=/") ("X-A" . "a") ("Location" . "/thanks/")))
     (test-error "framing headers rejected" (go "GET" "/frame/" "frame.ss") "sets this header itself")
-    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b="))
+    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b=")
+    ;; chezstro-cgd
+    (test "a locale's missing on-demand page falls back to the fallback locale's"
+          (map (lambda (path) (on-demand-fallback p path "/")) '("/fr/cookie/" "/fr/nope/" "/cookie/" "/fr/dash/" "/fr/"))
+          '("/cookie/" #f #f #f #f)))
+  ;; chezstro-cgd
+  (let* ([root (make-project "i18n-od-base"
+                 '(("chezstro.config.ss" . "((base . \"/b/\") (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))")
+                   ("src/pages/index.ss" . "`(p (a (@ (href \"/b/fr/live/\")) \"live\") (a (@ (href \"/b/fr/gone/deep/\")) \"gone\"))")
+                   ("src/pages/fr/index.ss" . "\"fr\"")
+                   ("src/pages/live.ss" . "(define prerender #f)\n\"live\"")
+                   ;; chezstro-cgd: review fixes
+                   ("src/pages/[slug].ss" . "(define prerender #f)\n\"slug\"")
+                   ("src/pages/api/[id].json.ss" . "(define prerender #f)\n(define (GET) \"{}\")")
+                   ("src/pages/about.ss" . "`(p (a (@ (href \"/b/fr/api/3.json\")) \"api\"))")))]
+         [p (build-result-project (build-site root))])
+    (test "with a base, the fallback keeps it, straight to the canonical URL"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr/live/" "/fr/live/" "/b/fr/live"))
+          '("/b/live/" #f "/b/live/"))
+    ;; chezstro-cgd: //evil.com would be another host
+    (test "no fallback for a path with an empty segment"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr//evil.com/" "/b/fr//live/" "/b/fr/evil.com/"))
+          '(#f #f "/b/evil.com/"))
+    (test "endpoints don't fall back"
+          (on-demand-fallback p "/b/fr/api/3.json" "/b/")
+          #f)
+    (let-values ([(problems pages) (check-site root)])
+      (test "check: a link to a fallback locale's on-demand page is fine, not to an endpoint"
+            (map problem-message problems)
+            '("broken link /b/fr/api/3.json" "broken link /b/fr/gone/deep/"))))
   (let ([root (make-project "i18n-file"
                 '(("chezstro.config.ss" . "((format . file) (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (prefix-default-locale . #t))))")
                   ("src/pages/en/index.ss" . "(locale-url \"fr\")")))])
@@ -789,6 +824,21 @@
     (test "transform-html only on html" (out "data.json") "{}")
     (test "dev-request middleware" (list (dev-middleware "GET" "/api/ping") (dev-middleware "GET" "/x"))
           '((200 "application/json" "{}") #f)))
+;; chezstro-ase
+  (let* ([root (make-project "devhook"
+                 '(("chezstro.config.ss" . "((integrations . (\"src/integrations/h.ss\")))")
+                   ("src/integrations/h.ss" . "(integration \"h\" 'dev-request (lambda (m p) (list 200 \"text/plain\" (format \"~a ~a\" (dev-mode?) (length (get-collection \"notes\"))))))")
+                   ("src/content/notes/a.md" . "---\ntitle: A\n---\nx")
+                   ("src/content/notes/b.md" . "---\ntitle: B\ndraft: true\n---\nx")
+                   ("src/pages/index.ss" . "\"x\"")))]
+         [p (open-project root #t)])
+    (test "dev-request hooks run as pages do in dev: drafts included"
+          (caddr (dev-middleware "GET" "/x" p))
+          "#t 2")
+    ;; chezstro-ase
+    (test "a project without dev-request hooks answers nothing"
+          (dev-middleware "GET" "/x" (open-project (make-project "devhook-none" '(("src/pages/index.ss" . "\"x\""))) #t))
+          #f))
   (let ([root (make-project "nositemap" '(("chezstro.config.ss" . "((site . \"https://e.x\") (sitemap . #f))")
                                           ("src/pages/index.ss" . "\"x\"")))])
     (build-site root)
@@ -1960,6 +2010,8 @@
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
                        ;; chezstro-ui2.5
                        "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\",\"styles\":[{\"id\":\"svelte-abc\",\"code\":\"b{x:y}\"}],\"imports\":[\"svelte/internal/client\"]}\\n' \"$id\";;\n"
+                       ;; chezstro-qww
+                       "  *Rt.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{actions}from\\\\\"/b/_chezstro/actions.js\\\\\";export default 1;\",\"imports\":[\"/b/_chezstro/actions.js\"]}\\n' \"$id\";;\n"
                        "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
@@ -1988,6 +2040,33 @@
                                                 "dist/index.html"))
                    "<b>imported:islands/C.js</b>")
         #t)
+;; chezstro-qww
+  (test "an island may import chezstro's modules; Node gets server versions of them"
+        (let* ([root (site "im-rt" '(("src/islands/Rt.tsx" . "x"))
+                          "`(p (island (@ (component \"Rt\") (framework \"react\") (client \"load\"))))"
+                          "((base . \"/b/\") (import-map . ((\"react\" . \"u\"))) (env . ((PUBLIC_X string client public (default . \"hi\")))))")]
+              [stub (lambda (f) (let ([f (path-join root ".chezstro-cache/ssr/_chezstro" f)]) (and (file-exists? f) (read-file-string f))))])
+          (list (and (contains? (out root "index.html") "<b>imported:islands/Rt.js</b>") #t)
+                (contains? (stub "env.js") "\"hi\"")
+                ;; chezstro-qww: only what the site serves, and its base
+                (stub "actions.js") (stub "prefetch.js") (stub ".base")))
+        '(#t #t #f #f "/b/"))
+  (test "with actions and prefetch, their stand-ins too; an action fails as it's called"
+        (let* ([root (site "im-rt2" '(("src/islands/Rt.tsx" . "x") ("src/actions.ss" . ""))
+                          "`(p (island (@ (component \"Rt\") (framework \"react\") (client \"load\"))))"
+                          "((prefetch . #t) (import-map . ((\"react\" . \"u\"))))")]
+               [stub (lambda (f) (let ([f (path-join root ".chezstro-cache/ssr/_chezstro" f)]) (and (file-exists? f) (read-file-string f))))])
+          (list (contains? (stub "actions.js") "called while rendering on the server")
+                (contains? (stub "actions.js") "async")
+                (stub "prefetch.js") (stub "env.js") (stub ".base")))
+        '(#t #f "export function prefetch() {}\n" #f "/"))
+  (test "esbuild leaves chezstro's modules as imports; Node resolves them while rendering"
+        (list (contains? island-ssr-script "name: 'chezstro-runtime'")
+              (contains? island-ssr-script ".chezstro-cache/ssr/_chezstro/")
+              ;; chezstro-qww: in this thread where Node can; not the entry point
+              (contains? island-ssr-script "mod.registerHooks({ resolve: chezstroResolve })")
+              (contains? island-ssr-script "a.kind === 'entry-point' ? undefined"))
+        '(#t #t #t #t))
   (test "JSX for Preact when the import map has Preact and not React, or as configured"
         (list (out (site "im-preact" '(("src/islands/C.tsx" . "x")) "`(p (island (@ (component \"C\") (client \"load\"))))"
                          "((import-map . ((\"preact\" . \"u\"))))")

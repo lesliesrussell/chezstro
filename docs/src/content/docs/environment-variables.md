@@ -68,6 +68,10 @@ scripts import the client ones:
 import { API_URL } from "/_chezstro/env.js";
 ```
 
+With a `base`, the path starts with it (`/docs/_chezstro/env.js`). An island
+rendered on the server gets the same values there (see
+[framework islands](../framework-islands/)).
+
 ## Secrets
 
 A secret can be used while building, for example to fetch data, but it must

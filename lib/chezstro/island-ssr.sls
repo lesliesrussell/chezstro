@@ -8,14 +8,15 @@
   (export render-framework-island reset-island-ssr! ssr-frameworks island-ssr-script
           node-call)   ; chezstro-ui2.1
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
-          (only (chezstro request) current-request))
+          (only (chezstro request) current-request)
+          (only (chezstro env) current-env env-client-js))   ; chezstro-qww
 
   (define ssr-frameworks '("react" "preact" "vue" "svelte" "solid"))   ; chezstro-ui2.5
 
   (define island-ssr-script
     "// chezstro framework-island renderer: one JSON request per line on stdin,
 // one JSON answer per line on stdout. Started by chezstro; exits on EOF.
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { statSync, readFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -38,6 +39,44 @@ const load = async (name) => {
     throw e;
   }
 };
+
+// chezstro-qww
+// Islands may import chezstro's browser modules (/_chezstro/env.js and the
+// like, base included). While rendering on the server those resolve to the
+// project's .chezstro-cache/ssr/_chezstro/, which chezstro writes first.
+// A module is there only when the site serves it; .base holds the site's
+// base, which the import must start with.
+function chezstroResolve(spec, ctx, next) {
+  const m = /^(\\/(?:[^?#]*\\/)?)_chezstro\\/([\\w.-]+\\.js)(?:[?#].*)?$/.exec(spec);
+  if (!m || !ctx.parentURL || !ctx.parentURL.startsWith('file:')) return next(spec, ctx);
+  for (let dir = new URL('.', ctx.parentURL); ;) {
+    const stubs = new URL('.chezstro-cache/ssr/_chezstro/', dir);
+    const base = fileURLToPath(new URL('.base', stubs));
+    if (existsSync(base)) {
+      const b = readFileSync(base, 'utf8');
+      if (m[1] !== b) throw new Error(spec + \" isn't on this site: with its base, import \" + b + '_chezstro/' + m[2]);
+      const url = new URL(m[2], stubs);
+      if (existsSync(fileURLToPath(url))) return { url: url.href, shortCircuit: true };
+      const why = { 'env.js': 'it has no client variables (mark one client in (env ...))',
+                    'actions.js': 'it has no src/actions.ss',
+                    'prefetch.js': 'prefetch is off in its config' }[m[2]];
+      throw new Error(spec + (why ? \" isn't on this site: \" + why
+        : \" is one of chezstro's browser modules, with no server version: import it from a script, or give the island (client \\\"only\\\")\"));
+    }
+    const up = new URL('..', dir);
+    if (up.href === dir.href) break;
+    dir = up;
+  }
+  return next(spec, ctx);
+}
+// in this thread when Node can (a hook on another thread slows every import)
+try {
+  const mod = await import('node:module');
+  if (mod.registerHooks) mod.registerHooks({ resolve: chezstroResolve });
+  else if (mod.register) mod.register('data:text/javascript,' + encodeURIComponent(
+    \"import { existsSync, readFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';\\n\" +
+    'export ' + chezstroResolve.toString().replace('function chezstroResolve', 'function resolve')));
+} catch {}
 
 const servers = {
   async react(C, props, prefix) {
@@ -208,8 +247,14 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production') },
   };
   if (!bundlePackages) opts.packages = 'external';
+  // chezstro-qww: chezstro's own modules (/_chezstro/actions.js) are URLs on the site
+  const runtime = { name: 'chezstro-runtime', setup(b) {
+    b.onResolve({ filter: /^\\/(?:[^?#]*\\/)?_chezstro\\/[\\w.-]+\\.js(?:[?#].*)?$/ },
+      (a) => a.kind === 'entry-point' ? undefined : { path: a.path, external: true });
+  } };
   if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css,
     /\\.[jt]sx$/.test(file) && solidSource(readFileSync(file, 'utf8')))];   // chezstro-ui2.5
+  opts.plugins = [runtime, ...(opts.plugins || [])];   // chezstro-qww
   const own = ownJsx(root);
   if (!own.jsx) opts.jsx = 'automatic';
   if (!own.jsxImportSource) opts.jsxImportSource = jsxImportSource || 'react';
@@ -250,6 +295,8 @@ function explain(e) {
     const name = pkg[1].startsWith('@') ? pkg[1].split('/').slice(0, 2).join('/') : pkg[1].split('/')[0];
     return `can't find the package ${name}: install it in the project (npm install ${name})`;
   }
+  // chezstro-qww: from the resolve hook, whose stack is its own source
+  if (/is one of chezstro's browser modules|_chezstro\\/[\\w.-]+\\.js isn't on this site/.test(msg)) return msg.split('\\n')[0];
   const stack = String((e && e.stack) || msg).split('\\n');
   return stack.slice(0, 6).join('\\n') + (stack.length > 6 ? '\\n    ...' : '');
 }
@@ -425,6 +472,43 @@ process.exit(0);
     '(island "framework islands render on the server with Node.js, as in Astro" .
       ", or give the island (client \"only\") to render it in the browser only."))
 
+;; chezstro-qww
+  ;; What an island's import of /_chezstro/<name>.js finds while Node renders
+  ;; it: the client variables, and stand-ins for modules that only make
+  ;; sense in a browser, only those the site serves, and .base, the base
+  ;; an import must use. Written before a render, when they changed.
+  (define server-actions-js
+    "// chezstro: actions are called in the browser; these stand-ins only fail
+const reserved = new Set(['then', 'toJSON', 'constructor', 'toString', 'valueOf', 'inspect']);
+// the names the browser's actions have, as there
+export const actions = new Proxy({}, {
+  get: (target, name) =>
+    typeof name === 'string' && /^[A-Za-z0-9_-]+$/.test(name) && !reserved.has(name)
+      ? () => {
+          throw new Error('actions.' + name + ' was called while rendering on the server: call actions from event handlers or effects');
+        }
+      : target[name],
+});
+")
+  (define stubs-written (make-hashtable string-hash string=?))
+  (define (write-runtime-stubs!)
+    (let ([dir (path-join (absolute (current-root)) ".chezstro-cache" "ssr" "_chezstro")]
+          [base (let ([b (config-ref 'base "/")]) (if (string-suffix? "/" b) b (string-append b "/")))]
+          [env-js (env-client-js (current-env))])
+      (for-each (lambda (f)
+                  (let ([file (path-join dir (car f))])
+                    (if (cdr f)
+                        (unless (and (equal? (hashtable-ref stubs-written file #f) (cdr f)) (file-exists? file))
+                          (write-file-string file (cdr f))
+                          (hashtable-set! stubs-written file (cdr f)))
+                        (begin
+                          (hashtable-delete! stubs-written file)
+                          (when (file-exists? file) (delete-file file))))))
+                `((".base" . ,base)
+                  ("env.js" . ,env-js)
+                  ("actions.js" . ,(and (file-exists? (src-path "actions.ss")) server-actions-js))
+                  ("prefetch.js" . ,(and (config-ref 'prefetch #f) "export function prefetch() {}\n"))))))
+
   ;; -> HTML string
   (define render-framework-island
     (case-lambda
@@ -439,10 +523,12 @@ process.exit(0);
     (let ([key (string-append framework "\x0;" file "\x0;" (format "~a" (file-mtime file)) "\x0;" props-json "\x0;" (or prefix ""))])
       (with-mutex lock
         (or (hashtable-ref cache key #f)
-            (let ([r (node-call (string-append "island " name) island-why
+            (let ([r (begin
+                       (write-runtime-stubs!)   ; chezstro-qww
+                       (node-call (string-append "island " name) island-why
                                 (string-append "\"file\":" (json->string file) ",\"framework\":" (json->string framework)
                                                (if prefix (string-append ",\"prefix\":" (json->string prefix)) "")
-                                               ",\"props\":" props-json))])
+                                               ",\"props\":" props-json)))])
                 (let* ([html (assq 'html r)]
                        [err (assq 'error r)])
                   (cond
