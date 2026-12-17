@@ -261,7 +261,8 @@
                                          name (if (string=? framework "svelte") "Svelte" "Solid")
                                          (if (string=? framework "svelte") (format "src/islands/~a.svelte" name)
                                              (format "src/islands/~a.jsx or .tsx (importing solid-js)" name)))))]
-             [_ (when (and ssr-module (> (string-length (cdr ssr-module)) 0)) (note-style! (cdr ssr-module)))]
+             ;; chezstro-l56: each component's CSS under its id
+             [_ (when ssr-module (for-each note-style! (cdr ssr-module)))]
              [server-html (and framework (not (string=? client "only"))
                               (render-framework-island name framework
                                                        ;; chezstro-ui2.2: a TypeScript or JSX island, compiled

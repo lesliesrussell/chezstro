@@ -14,6 +14,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
+        (only (chezstro island-modules) ssr-styles)  ; chezstro-l56
         (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -1958,7 +1959,7 @@
                        "  *J.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{jsx}from\\\\\"react/jsx-runtime\\\\\";export default 1;\"}\\n' \"$id\";;\n"
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
                        ;; chezstro-ui2.5
-                       "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\",\"imports\":[\"svelte/internal/client\"]}\\n' \"$id\";;\n"
+                       "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\",\"styles\":[{\"id\":\"svelte-abc\",\"code\":\"b{x:y}\"}],\"imports\":[\"svelte/internal/client\"]}\\n' \"$id\";;\n"
                        "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
@@ -2065,9 +2066,20 @@
                            "((import-map . ((\"svelte\" . \"https://esm.sh/svelte@5\") (\"svelte/\" . \"https://esm.sh/svelte@5/\"))))")]
                [html (out root "index.html")])
           (list (contains? html "<b>imported:islands-ssr/Sv.js</b>") (contains? html "<b>imported:islands-ssr/O.js</b>")
-                (contains? html "<style>b{x:y}</style>") (contains? html "framework=\"svelte\" ssr=\"\" prefix=\"r")
+                ;; chezstro-l56: under its id, so hydrating doesn't add it again
+                (contains? html "<style id=\"svelte-abc\">b{x:y}</style>") (contains? html "framework=\"svelte\" ssr=\"\" prefix=\"r")
                 (and (out root "_islands/Sv.js") #t) (and (out root "_islands/O.js") #t)))
         '(#t #t #t #t #t #t))
+;; chezstro-l56
+  (test "a server build's styles: ids kept when safe, plain CSS otherwise"
+        (map (lambda (r) (ssr-styles r))
+             (list '((styles ((id . "svelte-a1") (code . "a{}")) ((id . "x\" y") (code . "b{}")) ((code . "c{}")) ((id . "svelte-e") (code . ""))))
+                   '((css . "d{}"))
+                   '((css . ""))))
+        '((("svelte-a1" . "a{}") "b{}" "c{}") ("d{}") ()))
+  (test "styles-html: plain CSS together, each id'd entry alone"
+        (styles-html '("a{x:y}" ("svelte-b" . "b{x:y}") "c{x:y}"))
+        "<style>a{x:y}c{x:y}</style><style id=\"svelte-b\">b{x:y}</style>")
   (test-error "a plain .js Svelte island is browser-only"
               (site "im-sv-js" '(("src/islands/P.js" . "export default 1;"))
                     "`(p (island (@ (component \"P\") (framework \"svelte\") (client \"load\"))))")

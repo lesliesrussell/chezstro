@@ -156,16 +156,17 @@ function frameworkPlugin(esbuild, ssr, css, solidAll) {
       const { compile } = await load('svelte/compiler');
       const src = readFileSync(a.path, 'utf8');
       let out;
+      let id = null;   // chezstro-l56: the class hash, which the browser looks for as an id
       try {
         out = compile(src, {
           generate: ssr ? 'server' : 'client', filename: a.path,
           // the server's CSS goes in the page's <head>; a browser-only island injects its own
           css: ssr ? 'external' : 'injected',
           // classes from the CSS itself, so an edited style is new to the page
-          cssHash: ({ hash, css: text }) => 'svelte-' + hash(text),
+          cssHash: ({ hash, css: text }) => (id = 'svelte-' + hash(text)),
         });
       } catch (e) { return svelteError(e, a.path, src); }
-      if (ssr && out.css && out.css.code) css.push(out.css.code);
+      if (ssr && out.css && out.css.code) css.push({ id, code: out.css.code });   // chezstro-l56
       return { contents: out.js.code, loader: 'js' };
     });
     // runes in .svelte.js / .svelte.ts modules
@@ -213,7 +214,8 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
   try {
     const r = await esbuild.build(opts);
     const imports = [...new Set(Object.values(r.metafile.outputs).flatMap((o) => o.imports.filter((i) => i.external).map((i) => i.path)))];
-    return { js: r.outputFiles[0].text, css: css.join('\\n'), imports };
+    // chezstro-l56: each component's CSS with its id (Svelte's hash)
+    return { js: r.outputFiles[0].text, css: css.map((c) => c.code).join('\\n'), styles: css, imports };
   } catch (e) {
     if (e && Array.isArray(e.errors) && e.errors.length) {
       throw { message: e.errors.slice(0, 5).map((x) => (x.location

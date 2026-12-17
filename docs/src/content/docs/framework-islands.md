@@ -86,8 +86,9 @@ export default function Chart({ points }: { points: number[] }) {
   island that imports `solid-js`, is compiled twice in Node: for the
   browser, hydrating, and for the server, which renders it as for React.
   Svelte needs `npm install svelte esbuild`; Solid needs `npm install
-  solid-js babel-preset-solid @babel/core@7 esbuild`. A component's
-  `<style>` goes in the page's `<head>`. The import map needs `svelte/` (or
+  solid-js babel-preset-solid @babel/core@7 esbuild`. A Svelte component's
+  `<style>` goes in the page's `<head>`, in a `<style>` with Svelte's id
+  for it, so hydrating finds it there and doesn't add it again. The import map needs `svelte/` (or
   `solid-js/`) as well, for the subpaths their compilers import, and its
   versions should match `node_modules`: `chezstro add svelte` adds both
   entries, and a build names any import the map lacks. Prefixes reach
