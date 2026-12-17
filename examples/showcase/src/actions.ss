@@ -42,10 +42,20 @@
         (set-cdr! pair (+ (cdr pair) 1))
         `((tallies . ,(map (lambda (v) (cons (string->symbol (car v)) (cdr v))) votes)))))))
 
+;; compares every character, so the time taken doesn't say how much matched
+(define (same-secret? a b)
+  (let ([n (max (string-length a) (string-length b))])
+    (let loop ([i 0] [diff (if (= (string-length a) (string-length b)) 0 1)])
+      (if (= i n)
+          (= diff 0)
+          (loop (+ i 1)
+                (fxlogor diff (fxlogxor (if (< i (string-length a)) (char->integer (string-ref a i)) 0)
+                                        (if (< i (string-length b)) (char->integer (string-ref b i)) 0))))))))
+
 (define-action 'login
   '((password string (min . 1)))
   (lambda (input)
-    (unless (string=? (alist-ref input 'password) (env-get 'BACKSTAGE_PASSWORD))
+    (unless (same-secret? (alist-ref input 'password) (env-get 'BACKSTAGE_PASSWORD))
       (action-error 'unauthorized "That's not the password" '((password . "wrong"))))
     (session-regenerate!)          ; a fresh id at login, so a planted one is useless
     (session-set! 'crew "crew")

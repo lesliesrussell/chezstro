@@ -22,8 +22,9 @@ Google fonts into `.chezstro-cache/fonts/`; later builds work offline.
 The site needs a server: the ticket shop, the live page, backstage and the
 cart badge are rendered per request. Try them with `chezstro dev`, or after a
 build with `chezstro preview examples/showcase`, or `sh dist/_server/run`.
-Backstage's password is `BACKSTAGE_PASSWORD` in `.env` (see `.env.example`),
-or the config's default, `turn-it-up-to-eleven`.
+Backstage's password is `BACKSTAGE_PASSWORD` in `.env`. It has no default,
+so the server won't start without it: `just showcase-install` writes a `.env`
+from `.env.example` with a random password and prints it.
 
 ## Where each feature lives
 

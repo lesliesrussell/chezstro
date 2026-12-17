@@ -6,10 +6,12 @@ import confetti from 'canvas-confetti';
 import { onEveryPage, $$ } from '../lib/dom.ts';
 
 const palette = ['#ff2e97', '#c4ff2e', '#2ee6ff', '#ffc83d'];
+// on the page's thread: a worker would come from a blob: URL, which the CSP refuses
+const fire = confetti.create(undefined, { resize: true, useWorker: false });
 
 function boom(origin = { x: 0.5, y: 0.4 }) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  confetti({ particleCount: 140, spread: 80, origin, colors: palette, disableForReducedMotion: true });
+  fire({ particleCount: 140, spread: 80, origin, colors: palette, disableForReducedMotion: true });
 }
 
 onEveryPage(() => {

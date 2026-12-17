@@ -36,7 +36,8 @@
  (env . ((FESTIVAL_START string public (default . "2027-07-16T14:00:00+02:00"))
          (PUBLIC_STREAM_URL string client public (default . "https://radio.slambang.example/live"))
          (CAPACITY integer (default . 12000))
-         (BACKSTAGE_PASSWORD string secret (default . "turn-it-up-to-eleven"))))
+         ;; no default: without it in .env the server won't start
+         (BACKSTAGE_PASSWORD string secret)))
 
  ;; one copy of each framework, shared by every island (versions match node_modules)
  (import-map . (("react" . "https://esm.sh/react@19.3.1")

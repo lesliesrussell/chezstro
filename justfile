@@ -82,10 +82,11 @@ check-site site=example:
 check: lint test check-site docs-check build # chezstro-vcg.2
 
 # chezstro-i45
-# Install the showcase's npm packages (frameworks, esbuild, Tailwind, Sass)
+# Install the showcase's npm packages and make its .env (a random backstage password)
 [group('showcase')]
 showcase-install:
     cd examples/showcase && npm ci
+    cd examples/showcase && if [ ! -f .env ]; then pw=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 20); sed "s/^BACKSTAGE_PASSWORD=.*/BACKSTAGE_PASSWORD=$pw/" .env.example > .env; echo "backstage password (in examples/showcase/.env): $pw"; fi
 
 # chezstro-i45
 # Serve the showcase with live reload (after showcase-install)

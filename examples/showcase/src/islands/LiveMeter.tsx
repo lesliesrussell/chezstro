@@ -19,6 +19,8 @@ export default function LiveMeter(props: { stages: Reading[]; feed: string }) {
     });
     source.onerror = () => setStatus('reconnecting…');
     onCleanup(() => source.close());
+    // the client router swaps pages without unmounting islands: close then too
+    document.addEventListener('chezstro:before-navigate', () => source.close(), { once: true });
   });
   return (
     <div class="card p-6">
