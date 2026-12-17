@@ -10,7 +10,8 @@
 ;;            (fallback . (("fr" . "en")))))   ; optional: missing fr pages
 ;;                                             ; redirect to the en page
 (library (chezstro i18n)
-  (export i18n-enabled? i18n-locales i18n-default-locale i18n-prefix-default?
+  (export i18n-fallback-path   ; chezstro-cgd
+          i18n-enabled? i18n-locales i18n-default-locale i18n-prefix-default?
           i18n-fallbacks validate-i18n!
           url-locale strip-locale localize-path)
   (import (chezscheme) (chezstro util) (chezstro context))
@@ -102,6 +103,20 @@
                                ;; chezstro-hxn: src/pages/fr/index.ss is /fr.html in file format
                                [(file-format?) ".html"]
                                [else "/"])))))
+
+;; chezstro-cgd
+  ;; A base-less path in a locale that falls back (/fr/live/) -> the same page
+  ;; in the fallback locale (/live/) when has-page? accepts it, else #f.
+  ;; A path with an empty segment (/fr//x/) has none: its target would start
+  ;; with //, another host to a browser.
+  (define (i18n-fallback-path path has-page?)
+    (and (i18n-enabled?) (not (string-contains path "//"))
+         (let* ([loc (url-locale path)]
+                [fb (and loc (prefix-of path) (assoc loc (i18n-fallbacks)))])
+           (and fb
+                (let ([target (localize-path (cdr fb) (strip-locale path))])
+                  (and (not (string=? target path)) (not (string-prefix? "//" target))
+                       (has-page? target) target))))))
 
   (define (file-format?)
     (let* ([c (current-config)] [f (and (list? c) (let ([p (assq 'format c)]) (and p (cdr p))))])

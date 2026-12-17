@@ -10,7 +10,8 @@
 (library (chezstro check)
   (export check-site check-output-dir problem-file problem-message
           scan-tags decode-entities)
-  (import (chezscheme) (chezstro util) (chezstro build) (chezstro context) (chezstro router))
+  (import (chezscheme) (chezstro util) (chezstro build) (chezstro context) (chezstro router)
+          (only (chezstro i18n) i18n-fallback-path))   ; chezstro-cgd
 
   (define-record-type problem (fields file message))
 
@@ -287,7 +288,14 @@
                                       ;; chezstro-px0
                                       (let ([fmt (let ([f (alist-ref config 'format 'directory)]) (if (string? f) (string->symbol f) f))])
                                         (lambda (path)
-                                          (exists (lambda (rt) (route-match rt path fmt)) (build-result-on-demand r))))))
+                                          (let ([on-demand? (lambda (p) (exists (lambda (rt) (route-match rt p fmt)) (build-result-on-demand r)))])
+                                            (or (on-demand? path)
+                                                ;; chezstro-cgd: the server sends it to the fallback locale's page
+                                                ;; (pages only, as the server's fallback)
+                                                (and (parameterize ([current-config config])
+                                                       (i18n-fallback-path path (lambda (p) (exists (lambda (rt) (and (eq? (route-kind rt) 'page) (route-match rt p fmt)))
+                                                                                                    (build-result-on-demand r)))))
+                                                     #t)))))))
                     (length (build-result-pages r)))))
         ;; chezstro-xm6: only delete what a build created (marker present)
         (lambda () (when (file-exists? (path-join scratch ".chezstro-output")) (remove-tree scratch)))))))
