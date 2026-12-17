@@ -74,8 +74,12 @@ export default function Chart({ points }: { points: number[] }) {
   stay imports, as on the site. While an island renders on the server,
   `env.js` gives the same client variables, `prefetch` does nothing, and an
   action called then fails: call actions from event handlers or effects.
-  Other `_chezstro/` modules have no server version: an island that imports
-  one needs `(client "only")`.
+  Each is there only when the site serves it (`env.js` with client
+  variables, `actions.js` with `src/actions.ss`, `prefetch.js` with
+  `prefetch` on), so in an island rendered on the server, an import the
+  browser would get a 404 for fails, as does one without the site's `base`
+  (a `(client "only")` island or a script isn't checked). Other `_chezstro/` modules
+  have no server version: an island that imports one needs `(client "only")`.
 - **JSX:** uses the automatic runtime, so the import map also needs
   `react/jsx-runtime` (`chezstro add react` adds it) or `preact/jsx-runtime`.
   JSX is React's unless the import map has Preact and not React. Set
@@ -94,8 +98,11 @@ export default function Chart({ points }: { points: number[] }) {
   island that imports `solid-js`, is compiled twice in Node: for the
   browser, hydrating, and for the server, which renders it as for React.
   Svelte needs `npm install svelte esbuild`; Solid needs `npm install
-  solid-js babel-preset-solid @babel/core@7 esbuild`. A component's
-  `<style>` goes in the page's `<head>`. The import map needs `svelte/` (or
+  solid-js babel-preset-solid @babel/core@7 esbuild`. A Svelte component's
+  `<style>` goes in the page's `<head>`, in a `<style>` with Svelte's id
+  for it, so hydrating finds it there and doesn't add it again (from a
+  [server island](../server-islands/) too, whose loader moves it to the
+  head). These come after the page's other component styles. The import map needs `svelte/` (or
   `solid-js/`) as well, for the subpaths their compilers import, and its
   versions should match `node_modules`: `chezstro add svelte` adds both
   entries, and a build names any import the map lacks. Prefixes reach

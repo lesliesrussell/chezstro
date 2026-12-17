@@ -11,7 +11,8 @@
   (export island-source island-module reset-island-modules! emit-island-modules!
           island-ssr-module   ; chezstro-ui2.5
           compiled-island-ext? jsx-import-source
-          maybe-minify-js)   ; chezstro-ui2.3
+          maybe-minify-js   ; chezstro-ui2.3
+          ssr-styles)   ; chezstro-l56
   (import (chezscheme) (chezstro util) (chezstro json) (chezstro context)
           (only (chezstro island-ssr) node-call)
           (only (chezstro request) current-request))
@@ -87,9 +88,30 @@
            (unless ssr?
              (hashtable-set! island-imports name
                              (filter string? (if (and i (vector? (cdr i))) (vector->list (cdr i)) (if (and i (list? (cdr i))) (cdr i) '()))))))
-         (if ssr? (cons (cdr out) (let ([c (assq 'css r)]) (if (and c (string? (cdr c))) (cdr c) ""))) (cdr out))]
+         (if ssr? (cons (cdr out) (ssr-styles r)) (cdr out))]
         [err (fail "island ~a failed to compile:\n  ~a" name (string-replace-all (format "~a" (cdr err)) "\n" "\n  "))]
         [else (fail "island ~a: Node's answer had no JavaScript" name)])))
+
+;; chezstro-l56
+  ;; A server build's CSS, from Node's answer: a list of entries for
+  ;; note-style!, (id . css) for a Svelte component (its id is safe for an
+  ;; attribute: svelte-<hash>), plain CSS otherwise.
+  (define (ssr-styles r)
+    (let* ([s (assq 'styles r)] [c (assq 'css r)]
+           [s (and s (cond [(vector? (cdr s)) (vector->list (cdr s))] [(list? (cdr s)) (cdr s)] [else #f]))])
+      (cond
+        [(pair? s)
+         (filter (lambda (e) (not (equal? e "")))
+                 (map (lambda (e)
+                        (let ([id (and (list? e) (alist-ref e 'id #f))] [code (and (list? e) (alist-ref e 'code ""))])
+                          (cond [(or (not (string? code)) (string=? code "")) ""]
+                                [(and (string? id) (> (string-length id) 0)
+                                      (for-all (lambda (ch) (or (char-alphabetic? ch) (char-numeric? ch) (memv ch '(#\- #\_)))) (string->list id)))
+                                 (cons id code)]
+                                [else code])))
+                      s))]
+        [(and c (string? (cdr c)) (> (string-length (cdr c)) 0)) (list (cdr c))]
+        [else '()])))
 
   ;; The module for island name: its source when that is plain JavaScript,
   ;; else the compiled file. -> path, or #f with no source
@@ -123,14 +145,17 @@
                         (and (string? text)   ; as Node asks: a quoted solid-js
                              (or (string-contains text "'solid-js") (string-contains text "\"solid-js")))))))
            (let ([out (path-join (ssr-cache-dir) (string-append name ".js"))]
-                 [css (path-join (ssr-cache-dir) (string-append name ".css"))])
+                 [css (path-join (ssr-cache-dir) (string-append name ".styles"))])   ; chezstro-l56: a datum
              (with-mutex lock
                (or (hashtable-ref ssr-done name #f)
-                   (and (current-request) (file-regular? out)
-                        (cons out (let ([c (read-file-string css)]) (if (string? c) c ""))))
+                   (and (current-request) (file-regular? out) (file-regular? css)   ; chezstro-l56: an old cache recompiles
+                        (cons out (guard (e [#t '()]) (let ([d (call-with-input-file css read)]) (if (list? d) d '())))))
                    (let ([r (compile-island name src #t)])
                      (write-file-string out (car r))
-                     (write-file-string css (cdr r))
+                     (write-file-string css (format "~s\n" (cdr r)))
+                     ;; chezstro-l56: the format before, plain CSS
+                     (let ([old (path-join (ssr-cache-dir) (string-append name ".css"))])
+                       (when (file-exists? old) (delete-file old)))
                      (hashtable-set! ssr-done name (cons out (cdr r)))
                      (cons out (cdr r)))))))))
 

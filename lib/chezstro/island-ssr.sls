@@ -16,7 +16,7 @@
   (define island-ssr-script
     "// chezstro framework-island renderer: one JSON request per line on stdin,
 // one JSON answer per line on stdout. Started by chezstro; exits on EOF.
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { statSync, readFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -44,24 +44,38 @@ const load = async (name) => {
 // Islands may import chezstro's browser modules (/_chezstro/env.js and the
 // like, base included). While rendering on the server those resolve to the
 // project's .chezstro-cache/ssr/_chezstro/, which chezstro writes first.
-async function chezstroResolve(spec, ctx, next) {
-  const m = /^\\/(?:[^?#]*\\/)?_chezstro\\/([\\w.-]+\\.js)$/.exec(spec);
+// A module is there only when the site serves it; .base holds the site's
+// base, which the import must start with.
+function chezstroResolve(spec, ctx, next) {
+  const m = /^(\\/(?:[^?#]*\\/)?)_chezstro\\/([\\w.-]+\\.js)(?:[?#].*)?$/.exec(spec);
   if (!m || !ctx.parentURL || !ctx.parentURL.startsWith('file:')) return next(spec, ctx);
-  const { existsSync } = await import('node:fs');
-  const { fileURLToPath } = await import('node:url');
   for (let dir = new URL('.', ctx.parentURL); ;) {
-    const url = new URL('.chezstro-cache/ssr/_chezstro/' + m[1], dir);
-    if (existsSync(fileURLToPath(url))) return { url: url.href, shortCircuit: true };
+    const stubs = new URL('.chezstro-cache/ssr/_chezstro/', dir);
+    const base = fileURLToPath(new URL('.base', stubs));
+    if (existsSync(base)) {
+      const b = readFileSync(base, 'utf8');
+      if (m[1] !== b) throw new Error(spec + \" isn't on this site: with its base, import \" + b + '_chezstro/' + m[2]);
+      const url = new URL(m[2], stubs);
+      if (existsSync(fileURLToPath(url))) return { url: url.href, shortCircuit: true };
+      const why = { 'env.js': 'it has no client variables (mark one client in (env ...))',
+                    'actions.js': 'it has no src/actions.ss',
+                    'prefetch.js': 'prefetch is off in its config' }[m[2]];
+      throw new Error(spec + (why ? \" isn't on this site: \" + why
+        : \" is one of chezstro's browser modules, with no server version: import it from a script, or give the island (client \\\"only\\\")\"));
+    }
     const up = new URL('..', dir);
     if (up.href === dir.href) break;
     dir = up;
   }
-  throw new Error(spec + \" is one of chezstro's browser modules, with no server version: import it from a script, or give the island (client \\\"only\\\")\");
+  return next(spec, ctx);
 }
+// in this thread when Node can (a hook on another thread slows every import)
 try {
-  const { register } = await import('node:module');
-  if (register) register('data:text/javascript,' + encodeURIComponent(
-    'export ' + chezstroResolve.toString().replace('async function chezstroResolve', 'async function resolve')));
+  const mod = await import('node:module');
+  if (mod.registerHooks) mod.registerHooks({ resolve: chezstroResolve });
+  else if (mod.register) mod.register('data:text/javascript,' + encodeURIComponent(
+    \"import { existsSync, readFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';\\n\" +
+    'export ' + chezstroResolve.toString().replace('function chezstroResolve', 'function resolve')));
 } catch {}
 
 const servers = {
@@ -181,16 +195,19 @@ function frameworkPlugin(esbuild, ssr, css, solidAll) {
       const { compile } = await load('svelte/compiler');
       const src = readFileSync(a.path, 'utf8');
       let out;
+      let id = null;   // chezstro-l56: the class hash, which the browser looks for as an id
       try {
         out = compile(src, {
           generate: ssr ? 'server' : 'client', filename: a.path,
           // the server's CSS goes in the page's <head>; a browser-only island injects its own
           css: ssr ? 'external' : 'injected',
-          // classes from the CSS itself, so an edited style is new to the page
-          cssHash: ({ hash, css: text }) => 'svelte-' + hash(text),
+          // classes from the CSS itself, so an edited style is new to the page,
+          // and the file (chezstro-l56: two components' same <style> differ)
+          cssHash: ({ hash, css: text }) =>
+            (id = 'svelte-' + hash(relative(b.initialOptions.absWorkingDir || '', a.path) + '\\n' + text)),
         });
       } catch (e) { return svelteError(e, a.path, src); }
-      if (ssr && out.css && out.css.code) css.push(out.css.code);
+      if (ssr && out.css && out.css.code) css.push({ id, code: out.css.code });   // chezstro-l56
       return { contents: out.js.code, loader: 'js' };
     });
     // runes in .svelte.js / .svelte.ts modules
@@ -232,7 +249,8 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
   if (!bundlePackages) opts.packages = 'external';
   // chezstro-qww: chezstro's own modules (/_chezstro/actions.js) are URLs on the site
   const runtime = { name: 'chezstro-runtime', setup(b) {
-    b.onResolve({ filter: /^\\/(?:[^?#]*\\/)?_chezstro\\// }, (a) => ({ path: a.path, external: true }));
+    b.onResolve({ filter: /^\\/(?:[^?#]*\\/)?_chezstro\\/[\\w.-]+\\.js(?:[?#].*)?$/ },
+      (a) => a.kind === 'entry-point' ? undefined : { path: a.path, external: true });
   } };
   if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css,
     /\\.[jt]sx$/.test(file) && solidSource(readFileSync(file, 'utf8')))];   // chezstro-ui2.5
@@ -243,7 +261,8 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
   try {
     const r = await esbuild.build(opts);
     const imports = [...new Set(Object.values(r.metafile.outputs).flatMap((o) => o.imports.filter((i) => i.external).map((i) => i.path)))];
-    return { js: r.outputFiles[0].text, css: css.join('\\n'), imports };
+    // chezstro-l56: each component's CSS with its id (Svelte's hash)
+    return { js: r.outputFiles[0].text, css: css.map((c) => c.code).join('\\n'), styles: css, imports };
   } catch (e) {
     if (e && Array.isArray(e.errors) && e.errors.length) {
       throw { message: e.errors.slice(0, 5).map((x) => (x.location
@@ -277,7 +296,7 @@ function explain(e) {
     return `can't find the package ${name}: install it in the project (npm install ${name})`;
   }
   // chezstro-qww: from the resolve hook, whose stack is its own source
-  if (msg.includes(\"is one of chezstro's browser modules\")) return msg.split('\\n')[0];
+  if (/is one of chezstro's browser modules|_chezstro\\/[\\w.-]+\\.js isn't on this site/.test(msg)) return msg.split('\\n')[0];
   const stack = String((e && e.stack) || msg).split('\\n');
   return stack.slice(0, 6).join('\\n') + (stack.length > 6 ? '\\n    ...' : '');
 }
@@ -456,26 +475,39 @@ process.exit(0);
 ;; chezstro-qww
   ;; What an island's import of /_chezstro/<name>.js finds while Node renders
   ;; it: the client variables, and stand-ins for modules that only make
-  ;; sense in a browser. Written before a render, when they changed.
+  ;; sense in a browser, only those the site serves, and .base, the base
+  ;; an import must use. Written before a render, when they changed.
   (define server-actions-js
     "// chezstro: actions are called in the browser; these stand-ins only fail
+const reserved = new Set(['then', 'toJSON', 'constructor', 'toString', 'valueOf', 'inspect']);
+// the names the browser's actions have, as there
 export const actions = new Proxy({}, {
-  get: (_, name) => typeof name !== 'string' || name === 'then' ? undefined : async () => {
-    throw new Error('actions.' + name + ' was called while rendering on the server: call actions from event handlers or effects');
-  },
+  get: (target, name) =>
+    typeof name === 'string' && /^[A-Za-z0-9_-]+$/.test(name) && !reserved.has(name)
+      ? () => {
+          throw new Error('actions.' + name + ' was called while rendering on the server: call actions from event handlers or effects');
+        }
+      : target[name],
 });
 ")
   (define stubs-written (make-hashtable string-hash string=?))
   (define (write-runtime-stubs!)
-    (let ([dir (path-join (absolute (current-root)) ".chezstro-cache" "ssr" "_chezstro")])
+    (let ([dir (path-join (absolute (current-root)) ".chezstro-cache" "ssr" "_chezstro")]
+          [base (let ([b (config-ref 'base "/")]) (if (string-suffix? "/" b) b (string-append b "/")))]
+          [env-js (env-client-js (current-env))])
       (for-each (lambda (f)
                   (let ([file (path-join dir (car f))])
-                    (unless (and (equal? (hashtable-ref stubs-written file #f) (cdr f)) (file-exists? file))
-                      (write-file-string file (cdr f))
-                      (hashtable-set! stubs-written file (cdr f)))))
-                `(("env.js" . ,(or (env-client-js (current-env)) ""))
-                  ("actions.js" . ,server-actions-js)
-                  ("prefetch.js" . "export function prefetch() {}\n")))))
+                    (if (cdr f)
+                        (unless (and (equal? (hashtable-ref stubs-written file #f) (cdr f)) (file-exists? file))
+                          (write-file-string file (cdr f))
+                          (hashtable-set! stubs-written file (cdr f)))
+                        (begin
+                          (hashtable-delete! stubs-written file)
+                          (when (file-exists? file) (delete-file file))))))
+                `((".base" . ,base)
+                  ("env.js" . ,env-js)
+                  ("actions.js" . ,(and (file-exists? (src-path "actions.ss")) server-actions-js))
+                  ("prefetch.js" . ,(and (config-ref 'prefetch #f) "export function prefetch() {}\n"))))))
 
   ;; -> HTML string
   (define render-framework-island

@@ -63,7 +63,8 @@
   ;; in first-use order, injected into <head> by the builder.
   (define page-styles (make-thread-parameter #f))   ; chezstro-pfu.7.1: per thread
 
-  (define (make-style-collector) (cons (make-hashtable string-hash string=?) '()))
+  ;; chezstro-l56: an entry is CSS, or (id . css) for a <style> of its own
+  (define (make-style-collector) (cons (make-hashtable equal-hash equal?) '()))
 
   (define (note-style! css)
     (let ([c (page-styles)])

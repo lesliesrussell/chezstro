@@ -28,6 +28,8 @@
           project-actions render-action  ; chezstro-pfu.2
           render-server-island  ; chezstro-pfu.4
           render-component-in render-path-in project-with-out-dir project-root   ; chezstro-ui2.12
+          styles-html   ; chezstro-l56
+          project-integrations   ; chezstro-ase
           static-problems  ; chezstro-2tg.7
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)
@@ -201,7 +203,7 @@
                      (let* ([out (sxml->html (expand-sxml `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)))))]
                             [css (collected-styles styles)]
                             [out (string-append
-                                   (if (null? css) "" (string-append "<style>" (style-text css) "</style>"))   ; chezstro-ui2.3
+                                   (styles-html css)   ; chezstro-ui2.3, chezstro-l56
                                    (if (> (hashtable-size islands) 0)
                                        (format "<script type=\"module\" src=\"~a\"></script>"
                                                (path-join (config-ref 'base "/") "_chezstro/islands.js"))
@@ -230,7 +232,7 @@
                            (let* ([out (sxml->html (expand-sxml `(,name (@ ,@(map (lambda (p) (list (car p) (cdr p))) props)) ,@children)))]
                                   [css (collected-styles styles)])
                              (response (string-append
-                                         (if (null? css) "" (string-append "<style>" (style-text css) "</style>"))
+                                         (styles-html css)   ; chezstro-l56
                                          (if (> (hashtable-size islands) 0)
                                              (format "<script type=\"module\" src=\"~a\"></script>"
                                                      (path-join (config-ref 'base "/") "_chezstro/islands.js"))
@@ -1020,6 +1022,17 @@ export const actions = new Proxy({}, {
                          dev-toolbar-js "</script>"))))
 
   ;; chezstro-ui2.3: a page's <style> text, minified in builds
+;; chezstro-l56
+  ;; Hoisted styles as <style> elements: the plain CSS in one, and each
+  ;; (id . css) entry in its own with that id (a hydrating Svelte island
+  ;; looks for its CSS by id, and adds it again if it's missing).
+  (define (styles-html css)
+    (let ([plain (filter string? css)])
+      (apply string-append
+             (if (null? plain) "" (string-append "<style>" (style-text plain) "</style>"))
+             (map (lambda (e) (string-append "<style id=\"" (car e) "\">" (style-text (list (cdr e))) "</style>"))
+                  (filter pair? css)))))
+
   (define (style-text css)
     (let ([s (string-join css "\n")])
       (escape-style-close (if (minify-output?) (minify-css s) s))))
@@ -1052,7 +1065,7 @@ export const actions = new Proxy({}, {
                      ;; chezstro-7ua: hoisted component styles
                      (inject-before-head-close
                        html
-                       (string-append "<style>" (style-text styles) "</style>")))]   ; chezstro-ui2.3
+                       (styles-html styles)))]   ; chezstro-ui2.3, chezstro-l56
            [html (if islands?
                      (inject-before-head-close
                        html

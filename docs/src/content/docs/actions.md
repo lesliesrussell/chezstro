@@ -46,6 +46,11 @@ const { data, error } = await actions.subscribe({ email: "ada@example.com", agre
 // error: { code: "bad-request", message: "invalid input", fields: { email: "required" } }
 ```
 
+With a `base`, the path starts with it (`/docs/_chezstro/actions.js`). An
+island may import it too; while the island renders on the server, an action
+called then fails, so call actions from event handlers or effects (see
+[framework islands](../framework-islands/)).
+
 A result is `((data . value))` or `((error . ((code . "...") (message .
 "...") (fields . ((email . "required"))))))`; over HTTP it's the same as
 JSON, with the error's status. `(action-error code message)` stops an

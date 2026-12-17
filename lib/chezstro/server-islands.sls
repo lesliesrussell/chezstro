@@ -169,10 +169,12 @@
                (and (list? v) v))))))
 
   ;; Fetches the island and swaps it in; on an error the fallback stays.
+  ;; chezstro-l56: a <style id> (a Svelte island's CSS) goes in <head>, where
+  ;; Svelte looks for it, once.
   ;; Classic (not module) script, so document.currentScript finds its
   ;; placeholder.
   (define loader-js
-    "(function(s){var el=s.previousElementSibling;fetch(el.getAttribute('data-src'),{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.text()}).then(function(h){var t=document.createElement('template');t.innerHTML=h;var f=t.content;f.querySelectorAll('script').forEach(function(o){var n=document.createElement('script');for(var i=0;i<o.attributes.length;i++)n.setAttribute(o.attributes[i].name,o.attributes[i].value);n.textContent=o.textContent;o.replaceWith(n)});el.replaceWith(f);s.remove()}).catch(function(e){console.warn('server island '+el.getAttribute('data-component')+' failed to load:',e)})})(document.currentScript)")
+    "(function(s){var el=s.previousElementSibling;fetch(el.getAttribute('data-src'),{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.text()}).then(function(h){var t=document.createElement('template');t.innerHTML=h;var f=t.content;f.querySelectorAll('script').forEach(function(o){var n=document.createElement('script');for(var i=0;i<o.attributes.length;i++)n.setAttribute(o.attributes[i].name,o.attributes[i].value);n.textContent=o.textContent;o.replaceWith(n)});f.querySelectorAll('style[id]').forEach(function(st){if(document.getElementById(st.id))st.remove();else document.head.appendChild(st)});el.replaceWith(f);s.remove()}).catch(function(e){console.warn('server island '+el.getAttribute('data-component')+' failed to load:',e)})})(document.currentScript)")
 
   ;; -> SXML nodes for the page: the placeholder and its script
   (define server-island-placeholder
