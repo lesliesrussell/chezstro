@@ -1144,12 +1144,18 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 ;; chezstro-ui2.9
   ;; /__chezstro/toolbar/<id>/<file>: a file in the folder of app id's entry
   ;; (its entry, and what it imports). -> (status content-type body)
-  (define (toolbar-module root raw-path)
+  (define toolbar-module
+    (case-lambda
+      [(root raw-path) (toolbar-module* root raw-path (active-integrations))]
+      ;; chezstro-ase: the dev server's project, as dev-request hooks use
+      [(root raw-path project)
+       (toolbar-module* root raw-path (if project (project-integrations project) (active-integrations)))]))
+  (define (toolbar-module* root raw-path integrations)
     (let* ([rest (substring raw-path (string-length "/__chezstro/toolbar/") (string-length raw-path))]
            [rest (let ([q (string-index rest #\?)]) (if q (substring rest 0 q) rest))]
            [segs (string-split (url-decode rest) #\/)]
            [app (and (pair? segs)
-                     (let ([a (find (lambda (na) (equal? (cdr (assq 'id (cdr na))) (car segs))) (dev-toolbar-apps (active-integrations)))])
+                     (let ([a (find (lambda (na) (equal? (cdr (assq 'id (cdr na))) (car segs))) (dev-toolbar-apps integrations))])
                        (and a (cdr a))))]
            [not-found (list 404 "text/plain; charset=utf-8" "no such toolbar file")])
       (cond
@@ -1178,8 +1184,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
   ;; chezstro-x8u: dev-request hooks; the first non-#f answer wins.
   ;; -> (status content-type body) or #f
-  (define (dev-middleware method raw-path)
-    (let loop ([hooks (integration-procs (active-integrations) 'dev-request)])
+  ;; chezstro-ase: with the open project, hooks see what pages see (dev
+  ;; mode, so drafts; the env; components)
+  (define dev-middleware
+    (case-lambda
+      ;; without a project, hooks run outside the page context (no dev mode,
+      ;; env or components): the dev server passes its project
+      [(method raw-path) (dev-middleware* method raw-path (active-integrations))]
+      [(method raw-path project)
+       (cond
+         [(not project) (dev-middleware* method raw-path (active-integrations))]
+         ;; no hooks, no context to set up
+         [(null? (integration-procs (project-integrations project) 'dev-request)) #f]
+         [else (with-project project (lambda () (dev-middleware* method raw-path (project-integrations project))))])]))
+  (define (dev-middleware* method raw-path integrations)
+    (let loop ([hooks (integration-procs integrations 'dev-request)])
       (if (null? hooks)
           #f
           (let ([r (guard (c [#t (list 500 "text/html; charset=utf-8"
@@ -1286,11 +1305,14 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (maybe-rebuild!)
                (let ([r (if (and project (not (alist-ref (project-config project) 'dev-toolbar #t)))
                             (list 404 "text/plain; charset=utf-8" "the dev toolbar is off")
-                            (toolbar-module root raw-path))])
+                            (toolbar-module root raw-path project))])   ; chezstro-ase
                  (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                  (log-request method raw-path (car r) start))]
               ;; chezstro-x8u
-              [(begin (maybe-rebuild!) (and (not last-error) (with-mutex render-lock (dev-middleware method raw-path))))
+              [(begin (maybe-rebuild!)
+                      (and (not last-error)
+                           (with-mutex render-lock
+                             (dev-middleware method raw-path project))))   ; chezstro-ase
                => (lambda (r)
                     (respond client (car r) (cadr r) (caddr r) (string=? method "HEAD"))
                     (log-request method raw-path (car r) start))]

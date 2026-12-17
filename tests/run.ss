@@ -817,6 +817,21 @@
     (test "transform-html only on html" (out "data.json") "{}")
     (test "dev-request middleware" (list (dev-middleware "GET" "/api/ping") (dev-middleware "GET" "/x"))
           '((200 "application/json" "{}") #f)))
+;; chezstro-ase
+  (let* ([root (make-project "devhook"
+                 '(("chezstro.config.ss" . "((integrations . (\"src/integrations/h.ss\")))")
+                   ("src/integrations/h.ss" . "(integration \"h\" 'dev-request (lambda (m p) (list 200 \"text/plain\" (format \"~a ~a\" (dev-mode?) (length (get-collection \"notes\"))))))")
+                   ("src/content/notes/a.md" . "---\ntitle: A\n---\nx")
+                   ("src/content/notes/b.md" . "---\ntitle: B\ndraft: true\n---\nx")
+                   ("src/pages/index.ss" . "\"x\"")))]
+         [p (open-project root #t)])
+    (test "dev-request hooks run as pages do in dev: drafts included"
+          (caddr (dev-middleware "GET" "/x" p))
+          "#t 2")
+    ;; chezstro-ase
+    (test "a project without dev-request hooks answers nothing"
+          (dev-middleware "GET" "/x" (open-project (make-project "devhook-none" '(("src/pages/index.ss" . "\"x\""))) #t))
+          #f))
   (let ([root (make-project "nositemap" '(("chezstro.config.ss" . "((site . \"https://e.x\") (sitemap . #f))")
                                           ("src/pages/index.ss" . "\"x\"")))])
     (build-site root)

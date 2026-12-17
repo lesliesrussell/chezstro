@@ -28,6 +28,7 @@
           project-actions render-action  ; chezstro-pfu.2
           render-server-island  ; chezstro-pfu.4
           render-component-in render-path-in project-with-out-dir project-root   ; chezstro-ui2.12
+          project-integrations   ; chezstro-ase
           static-problems  ; chezstro-2tg.7
           project-components  ; chezstro-pfu.7.1
           on-demand-page?)
