@@ -731,7 +731,25 @@
     (test "headers kept with redirect" (response-headers (go "POST" "/sub/" "sub.ss"))
           '(("Set-Cookie" . "s=1; Path=/") ("X-A" . "a") ("Location" . "/thanks/")))
     (test-error "framing headers rejected" (go "GET" "/frame/" "frame.ss") "sets this header itself")
-    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b="))
+    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b=")
+    ;; chezstro-cgd
+    (test "a locale's missing on-demand page falls back to the fallback locale's"
+          (map (lambda (path) (on-demand-fallback p path "/")) '("/fr/cookie/" "/fr/nope/" "/cookie/" "/fr/dash/" "/fr/"))
+          '("/cookie/" #f #f #f #f)))
+  ;; chezstro-cgd
+  (let* ([root (make-project "i18n-od-base"
+                 '(("chezstro.config.ss" . "((base . \"/b/\") (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))")
+                   ("src/pages/index.ss" . "`(p (a (@ (href \"/b/fr/live/\")) \"live\") (a (@ (href \"/b/fr/gone/\")) \"gone\"))")
+                   ("src/pages/fr/index.ss" . "\"fr\"")
+                   ("src/pages/live.ss" . "(define prerender #f)\n\"live\"")))]
+         [p (build-result-project (build-site root))])
+    (test "with a base, the fallback keeps it"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr/live/" "/fr/live/" "/b/fr/live"))
+          '("/b/live/" #f "/b/live"))
+    (let-values ([(problems pages) (check-site root)])
+      (test "check: a link to a fallback locale's on-demand page is fine"
+            (map problem-message problems)
+            '("broken link /b/fr/gone/"))))
   (let ([root (make-project "i18n-file"
                 '(("chezstro.config.ss" . "((format . file) (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (prefix-default-locale . #t))))")
                   ("src/pages/en/index.ss" . "(locale-url \"fr\")")))])

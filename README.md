@@ -737,7 +737,10 @@ export default {
 ```
 
 Put translated pages under `src/pages/<locale>/`; the default locale lives at
-the root. In pages, layouts and components:
+the root. With a `fallback`, a page the locale doesn't have redirects to the
+fallback locale's: the build writes the redirects for prerendered pages, and
+the server (`dev`, `preview`, `serve`) sends `/fr/live/` to an on-demand
+`/live/` (302, keeping the query string). In pages, layouts and components:
 
 - `(current-locale)` is the locale of the page being rendered, e.g. for
   `(html (@ (lang ,(current-locale))))`.
