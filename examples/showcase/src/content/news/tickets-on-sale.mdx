@@ -1,0 +1,20 @@
+---
+title: Tickets on sale now
+date: 2026-11-20
+summary: Day passes, weekend passes and the very limited Backstage Bundle.
+author: ada
+tags: [tickets, announcements]
+---
+Tickets went on sale at noon on {,(format-date (alist-ref frontmatter 'date) 'long)}.
+Give it a click; it cheers back.
+
+{(island (@ (component "Applause") (framework "preact") (client "visible") (props ((label . "Hype it")))))}
+
+:::(Callout (@ (type "tip")))
+Weekend passes are the best value: **three days for the price of two**. Head to the
+[tickets page](/tickets/) and pick yours.
+:::
+
+:::(Callout (@ (type "warning")))
+Resale is only allowed through the official exchange. Screenshots of QR codes don't count.
+:::

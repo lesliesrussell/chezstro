@@ -1,0 +1,6 @@
+// chezstro-i45
+// A Sass partial: only used through @use, never built alone.
+$ink: #000;
+$paper: #fff;
+$gutter: 1.5cm;
+@mixin hide { display: none !important; }

@@ -1,0 +1,7 @@
+# chezstro-i45
+dist/
+.chezstro-cache/
+node_modules/
+ticket-email.html
+# environment variables, secrets included
+.env

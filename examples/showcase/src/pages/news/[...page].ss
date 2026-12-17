@@ -1,0 +1,25 @@
+;; chezstro-i45
+;; The news index, three posts a page: /news/, /news/2/, ...
+(define (get-static-paths)
+  (paginate (sort-by 'date (get-collection "news") string>?) 3))
+
+(define page (prop 'page))
+(define links (alist-ref page 'url))
+
+`(Base (@ (title ,(if (= (alist-ref page 'current-page) 1) "News" (format "News, page ~a" (alist-ref page 'current-page)))))
+   (section (@ (class "mx-auto max-w-4xl px-5 py-16"))
+     (h1 (@ (class "shout text-8xl md:text-[9rem]")) "News")
+     (p (@ (class "mt-3 text-white/60")) ,(format "Posts ~a–~a of ~a · " (+ 1 (alist-ref page 'start)) (+ 1 (alist-ref page 'end)) (alist-ref page 'total))
+        (a (@ (href ,(href "/rss.xml")) (class "text-lime underline")) "RSS"))
+     (ol (@ (class "mt-10 space-y-6"))
+       ,@(map (lambda (n)
+                (let ([author (get-entry (entry-ref n 'author))])
+                  `(li (a (@ (href ,(href (string-append "/news/" (entry-slug n) "/"))) (class "card block p-7 hover:border-hot"))
+                          (p (@ (class "text-sm text-lime")) ,(format-date (entry-ref n 'date) 'long) " · " ,(entry-ref author 'name))
+                          (h2 (@ (class "display mt-2 text-4xl") (transition-name ,(string-append "title-" (slugify (entry-ref n 'title))))) ,(entry-ref n 'title))
+                          (p (@ (class "mt-2 text-white/70")) ,(entry-ref n 'summary))
+                          ,(if (entry-draft? n) '(p (@ (class "chip mt-3")) "Draft: dev only") '())))))
+              (alist-ref page 'data)))
+     (nav (@ (class "mt-12 flex justify-between") (aria-label "Pages"))
+       ,(if (alist-ref links 'prev) `(a (@ (href ,(alist-ref links 'prev)) (class "btn btn-ghost")) "← Newer") '(span))
+       ,(if (alist-ref links 'next) `(a (@ (href ,(alist-ref links 'next)) (class "btn btn-ghost")) "Older →") '(span)))))

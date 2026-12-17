@@ -1,0 +1,10 @@
+// chezstro-i45
+// Printing a page (the travel guide, say) keeps the words and drops the show.
+@use "tokens" as t;
+
+@media print {
+  html, body { background: t.$paper !important; color: t.$ink !important; }
+  header, footer, nav, chez-island, .marquee, .no-print { @include t.hide; }
+  main { margin: 0 t.$gutter; }
+  a::after { content: " (" attr(href) ")"; font-size: 0.8em; }
+}

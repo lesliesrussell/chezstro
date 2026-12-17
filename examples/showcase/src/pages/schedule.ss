@@ -1,0 +1,32 @@
+;; chezstro-i45
+;; The timetable, from a Scheme-file loader, handed to a Svelte island.
+(define days '("friday" "saturday" "sunday"))
+(define sets
+  (map (lambda (s)
+         (let ([act (get-entry (entry-ref s 'artist))]
+               [stage (get-entry (entry-ref s 'stage))])
+           `((id . ,(entry-id s))
+             (day . ,(entry-ref s 'day))
+             (start . ,(entry-ref s 'start))
+             (end . ,(entry-ref s 'end))
+             (artist . ,(entry-ref act 'name))
+             (stage . ,(entry-ref stage 'name))
+             (href . ,(href (string-append "/lineup/" (entry-slug act) "/"))))))
+       (get-collection "sets")))
+
+`(Base (@ (title "Schedule") (description "Who plays when, on which stage."))
+   (section (@ (class "mx-auto max-w-4xl px-5 py-16"))
+     (h1 (@ (class "shout text-8xl md:text-[9rem]")) "Schedule")
+     (p (@ (class "mt-4 text-lg text-white/75")) "Star the sets you want to see. Clashes light up pink; your picks stay on this device.")
+     (div (@ (class "mt-10"))
+       (island (@ (component "SetPlanner") (framework "svelte") (client "load")
+                  (props ((sets . ,(list->vector sets)) (days . ,(list->vector days)))))))
+     (h2 (@ (class "display mt-16 text-5xl")) "The stages")
+     (Image (@ (src "stages.png") (alt "") (width 900) (widths (450 900)) (class "mt-6 w-full rounded-3xl")))
+     (ul (@ (class "mt-6 grid gap-4 md:grid-cols-3"))
+       ,@(map (lambda (st)
+                `(li (@ (class "card p-5"))
+                   (h3 (@ (class "display text-2xl text-lime")) ,(entry-ref st 'name))
+                   (p (@ (class "mt-1 text-sm text-white/60")) ,(number->string (entry-ref st 'capacity)) " capacity")
+                   (p (@ (class "mt-3")) ,(entry-ref st 'vibe))))
+              (get-collection "stages")))))

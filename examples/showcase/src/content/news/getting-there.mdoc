@@ -1,0 +1,37 @@
+---
+title: Getting to Port Chez
+date: 2026-12-01
+summary: Trains, shuttles, bikes and a very long walk.
+author: kenji
+tags: [travel]
+---
+# How to get to {% $city %} {% #arrive .lead %}
+
+Gates open at **{% $gates %}** every day.
+
+{% callout type="tip" %}
+Press {% kbd %}Ctrl{% /kbd %} + {% kbd %}P{% /kbd %} to print this page for the trip: the print
+stylesheet drops everything but the directions.
+{% /callout %}
+
+{% partial file="_shared/shuttles.mdoc" variables={from: "Port Chez Central"} /%}
+
+{% table .timetable %}
+* Mode
+* Time from the city
+* Stage you'll reach first
+---
+* Train + shuttle
+* 35 minutes
+* {% stage id="main" /%}
+---
+* Bike path
+* 50 minutes
+* {% stage id="tent" /%}
+{% /table %}
+
+{% if $frontmatter.parking %}
+Car parks are open.
+{% else /%}
+There's **no parking** this year: come by train, shuttle or bike.
+{% /if %}

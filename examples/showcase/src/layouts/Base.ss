@@ -1,0 +1,25 @@
+;; chezstro-i45
+;; The shell of every page: fonts, styles, the router, the header and footer.
+;; Children fill <main>; anything marked (@ (slot "head")) lands in <head>.
+(define-component (Base title [description "Three days, three stages, zero quiet. SLAMBANG 2027 in Port Chez."])
+  `(html (@ (lang ,(current-locale)))
+     (head
+       (meta (@ (charset "utf-8")))
+       (meta (@ (name "viewport") (content "width=device-width, initial-scale=1")))
+       (title ,(if title (string-append title " · SLAMBANG 2027") "SLAMBANG 2027"))
+       (meta (@ (name "description") (content ,description)))
+       (meta (@ (property "og:image") (content ,(site-url (image-url "hero.jpg" 1200 "jpeg")))))
+       (link (@ (rel "icon") (type "image/svg+xml") (href ,(href "/favicon.svg"))))
+       (link (@ (rel "alternate") (type "application/rss+xml") (title "SLAMBANG news") (href ,(href "/rss.xml"))))
+       (Font (@ (css-variable "--font-anton") (preload #t)))
+       (Font (@ (css-variable "--font-grotesk")))
+       (Stylesheet (@ (src "global.css")))
+       (Stylesheet (@ (src "print.scss") (media "print")))
+       (Script (@ (src "main.ts")))
+       (ViewTransitions (@ (router #t)))
+       (slot (@ (name "head"))))
+     (body (@ (class "bg-ink text-white antialiased"))
+       (a (@ (href "#main") (class "sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 btn")) "Skip to content")
+       (SiteHeader)
+       (main (@ (id "main")) (slot))
+       (SiteFooter))))

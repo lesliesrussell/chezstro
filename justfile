@@ -81,16 +81,41 @@ check-site site=example:
 [group('verify')]
 check: lint test check-site docs-check build # chezstro-vcg.2
 
+# chezstro-i45
+# Install the showcase's npm packages (frameworks, esbuild, Tailwind, Sass)
+[group('showcase')]
+showcase-install:
+    cd examples/showcase && npm ci
+
+# chezstro-i45
+# Serve the showcase with live reload (after showcase-install)
+[group('showcase')]
+showcase *args:
+    {{ chezstro }} dev examples/showcase {{ args }}
+
+# chezstro-i45
+# Audit and build the showcase (after showcase-install)
+[group('showcase')]
+showcase-check: (check-site "examples/showcase") (build "examples/showcase")
+
+# chezstro-i45
+# Render the showcase's ticket email through the Container API
+[group('showcase')]
+showcase-email:
+    cd examples/showcase && chez -q --libdirs {{ justfile_directory() }}/lib --script tools/ticket-email.ss
+
 # Remove build artifacts (keeps sources and local state)
 [group('clean')]
 clean:
     rm -rf examples/blog/dist templates/*/dist tests/.tmp # chezstro-r4d.1
     rm -rf docs/dist # chezstro-vcg.2
+    rm -rf examples/showcase/dist examples/showcase/ticket-email.html # chezstro-i45
 
 # chezstro-7n4
-# Remove build artifacts AND the processed-image cache
-[confirm('Delete the image cache too (images are re-encoded on the next build)?')]
+# Remove build artifacts AND the caches (and the showcase's node_modules)
+[confirm('Delete the caches too (images are re-encoded on the next build) and the showcase node_modules?')]
 [group('clean')]
 clean-all: clean
     rm -rf examples/blog/.chezstro-cache templates/*/.chezstro-cache # chezstro-r4d.1
     rm -rf docs/.chezstro-cache # chezstro-vcg.2
+    rm -rf examples/showcase/.chezstro-cache examples/showcase/node_modules # chezstro-i45

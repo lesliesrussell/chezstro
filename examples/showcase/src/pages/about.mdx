@@ -1,0 +1,26 @@
+---
+title: About SLAMBANG
+summary: A festival run by people who think loud is a feature.
+kicker: Since 2019
+layout: Article
+---
+SLAMBANG started in {,(number->string (- 2027 8))} as a single stage in a car park. This year
+it's three stages, eight acts and {,(number->string (env-get 'CAPACITY))} wristbands.
+
+## The idea
+
+Every act plays a full set: no twenty-minute slots, no clashes with your favourite band
+on the same stage. Check the [schedule](/schedule/) and star what you want.
+
+:::(Callout (@ (type "tip")))
+Can't decide? The [surprise](/surprise/) button picks an act for you, rendered on demand
+by a middleware rewrite.
+:::
+
+## Make some noise
+
+{(island (@ (component "Applause") (framework "preact") (client "idle") (props ((label . "Cheer for the crew")))))}
+
+## The crew
+
+{,`(ul ,@(map (lambda (c) `(li (strong ,(entry-ref c 'name)) ", " ,(entry-ref c 'role))) (sort-by 'name (get-collection "crew"))))}

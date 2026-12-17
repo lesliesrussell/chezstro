@@ -1,0 +1,51 @@
+;; chezstro-i45
+;; The home page: prerendered, with three kinds of island and a server island
+;; (the cart, in the header).
+(define acts (get-collection "artists"))
+(define headliners (filter (lambda (a) (entry-ref a 'headliner)) acts))
+(define latest (take (sort-by 'date (get-collection "news") string>?) 3))
+
+`(Base (@ (title #f))
+   (section (@ (class "relative overflow-hidden"))
+     (Picture (@ (src "hero.jpg") (alt "") (widths (800 1600 2400)) (sizes "100vw") (formats ("avif" "webp"))
+                 (loading "eager") (fetchpriority "high") (class "absolute inset-0 h-full w-full object-cover opacity-60")))
+     (div (@ (class "absolute inset-0 bg-gradient-to-t from-ink via-ink/40 to-transparent")))
+     (div (@ (class "relative mx-auto max-w-6xl px-5 pt-28 pb-20 md:pt-40"))
+       (p (@ (class "chip")) "16–18 July 2027 · Port Chez")
+       (h1 (@ (class "shout mt-6 text-[22vw] md:text-[13rem]")) "Slam" (br) "bang")
+       (p (@ (class "mt-6 max-w-xl text-xl md:text-2xl")) "Three days. Three stages. Eight acts that do not believe in volume knobs.")
+       (div (@ (class "mt-10 flex flex-wrap items-end gap-8"))
+         (island (@ (component "Countdown") (client "load") (props ((target . ,(env-get 'FESTIVAL_START))))))
+         (div (@ (class "flex flex-wrap gap-3"))
+           (a (@ (href ,(href "/tickets/")) (class "btn") (data-confetti "")) "Get tickets")
+           (a (@ (href ,(href "/lineup/")) (class "btn btn-ghost")) "See the lineup")))))
+
+   (Marquee (@ (items ,(map (lambda (a) (entry-ref a 'name)) acts))))
+
+   (section (@ (class "mx-auto max-w-6xl px-5 py-20"))
+     (div (@ (class "flex items-end justify-between gap-4"))
+       (h2 (@ (class "display text-6xl md:text-8xl")) "Headliners")
+       (a (@ (href ,(href "/lineup/")) (class "font-bold uppercase tracking-wider hover:text-lime") (data-prefetch "viewport")) "All acts →"))
+     (div (@ (class "mt-10 grid gap-6 md:grid-cols-3"))
+       ,@(map (lambda (a) `(ArtistCard (@ (entry ,a)))) headliners)))
+
+   (section (@ (class "bg-night"))
+     (div (@ (class "mx-auto grid max-w-6xl items-center gap-10 px-5 py-20 md:grid-cols-2"))
+       (div
+         (h2 (@ (class "display text-5xl md:text-7xl")) "Feel the " (span (@ (class "text-lime")) "noise"))
+         (p (@ (class "mt-5 text-lg text-white/75"))
+            "This equalizer is drawn by a browser-only island: no server render, and until its script runs you see the still below it.")
+         (p (@ (class "mt-5")) (a (@ (href ,(href "/live/")) (class "btn btn-ghost")) "What's on now")))
+       (div (@ (class "h-72 overflow-hidden rounded-3xl border border-white/10 bg-ink"))
+         (island (@ (component "Visualizer") (client "only") (props ((bars . 40))))
+           (Image (@ (src "grounds.jpg") (alt "") (width 900) (class "h-72 w-full object-cover")))))))
+
+   (section (@ (class "mx-auto max-w-6xl px-5 py-20"))
+     (h2 (@ (class "display text-6xl md:text-8xl")) "News")
+     (ul (@ (class "mt-10 grid gap-6 md:grid-cols-3"))
+       ,@(map (lambda (n)
+                `(li (a (@ (href ,(href (string-append "/news/" (entry-slug n) "/"))) (class "card block h-full p-6 hover:border-hot"))
+                        (time (@ (datetime ,(entry-ref n 'date)) (class "text-sm text-lime")) ,(format-date (entry-ref n 'date) 'long))
+                        (h3 (@ (class "display mt-2 text-3xl")) ,(entry-ref n 'title))
+                        (p (@ (class "mt-2 text-white/70")) ,(entry-ref n 'summary)))))
+              latest))))

@@ -1,0 +1,5 @@
+[
+  { "id": "main", "name": "The Main Event", "capacity": 9000, "vibe": "Lasers, bass, and a crowd you can hear from space." },
+  { "id": "tent", "name": "The Tail-Call Tent", "capacity": 2200, "vibe": "Sweaty, intimate, never returns." },
+  { "id": "dome", "name": "The Continuation Dome", "capacity": 800, "vibe": "Ambient sets that pick up exactly where you left them." }
+]

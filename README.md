@@ -1093,7 +1093,13 @@ just check-site  # chezstro check on the example
 just check       # lint, test, check-site, docs-check, build the example
 just docs-dev    # serve the documentation site in docs/
 just dev         # serve examples/blog
+just showcase-install && just showcase   # the showcase: every feature in one site
 ```
+
+`examples/showcase` is SLAMBANG 2027, a festival site that uses every part
+of chezstro: islands in all five frameworks, actions, sessions, a live
+collection, streaming, a server island, i18n, a CSP and more. Its README maps
+each feature to the file that uses it.
 
 Known limits: the server has a 2 s read timeout per request head, and IPv6
 zone ids (`fe80::1%en0`) are not supported. Nested CSS rules (`a { &:hover {} }`) are not scoped inside the block. Scoped styles are
