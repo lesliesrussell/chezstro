@@ -47,7 +47,7 @@ const load = async (name) => {
 // A module is there only when the site serves it; .base holds the site's
 // base, which the import must start with.
 function chezstroResolve(spec, ctx, next) {
-  const m = /^(\\/(?:[^?#]*\\/)?)_chezstro\\/([\\w.-]+\\.js)$/.exec(spec);
+  const m = /^(\\/(?:[^?#]*\\/)?)_chezstro\\/([\\w.-]+\\.js)(?:[?#].*)?$/.exec(spec);
   if (!m || !ctx.parentURL || !ctx.parentURL.startsWith('file:')) return next(spec, ctx);
   for (let dir = new URL('.', ctx.parentURL); ;) {
     const stubs = new URL('.chezstro-cache/ssr/_chezstro/', dir);
@@ -246,7 +246,7 @@ async function js({ file, root, bundlePackages, jsxImportSource, minify, framewo
   if (!bundlePackages) opts.packages = 'external';
   // chezstro-qww: chezstro's own modules (/_chezstro/actions.js) are URLs on the site
   const runtime = { name: 'chezstro-runtime', setup(b) {
-    b.onResolve({ filter: /^\\/(?:[^?#]*\\/)?_chezstro\\/[\\w.-]+\\.js$/ },
+    b.onResolve({ filter: /^\\/(?:[^?#]*\\/)?_chezstro\\/[\\w.-]+\\.js(?:[?#].*)?$/ },
       (a) => a.kind === 'entry-point' ? undefined : { path: a.path, external: true });
   } };
   if (frameworks) opts.plugins = [frameworkPlugin(esbuild, ssr, css,
@@ -475,10 +475,15 @@ process.exit(0);
   ;; an import must use. Written before a render, when they changed.
   (define server-actions-js
     "// chezstro: actions are called in the browser; these stand-ins only fail
+const reserved = new Set(['then', 'toJSON', 'constructor', 'toString', 'valueOf', 'inspect']);
+// the names the browser's actions have, as there
 export const actions = new Proxy({}, {
-  get: (_, name) => typeof name !== 'string' || name === 'then' ? undefined : () => {
-    throw new Error('actions.' + name + ' was called while rendering on the server: call actions from event handlers or effects');
-  },
+  get: (target, name) =>
+    typeof name === 'string' && /^[A-Za-z0-9_-]+$/.test(name) && !reserved.has(name)
+      ? () => {
+          throw new Error('actions.' + name + ' was called while rendering on the server: call actions from event handlers or effects');
+        }
+      : target[name],
 });
 ")
   (define stubs-written (make-hashtable string-hash string=?))

@@ -250,7 +250,8 @@ is, e.g. `htm` or `h()` calls. An island written as `Chart.tsx` (or `.ts`,
 `.jsx`) is compiled with esbuild (`npm install esbuild`) in the same Node
 process. Its own imports are bundled in. `/_chezstro/actions.js`, `env.js`
 and `prefetch.js` stay imports, and work while the island renders on the
-server too. npm packages stay on the import map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
+server too. npm packages stay on the import map, which then needs
+`react/jsx-runtime` (`chezstro add react` adds it).
 JSX is React's unless the import map has only Preact, or
 `(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
 aren't checked. `.svelte` files and `.jsx`/`.tsx` islands that import
