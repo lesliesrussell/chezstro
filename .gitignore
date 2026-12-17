@@ -25,4 +25,9 @@ tests/.tmp/
 # Issue tracking and agent settings stay local, never pushed.
 .beads/
 .claude/
+.agents/
+.codex/
+.cursor/
+AGENTS.md
+CLAUDE.md
 .DS_Store
