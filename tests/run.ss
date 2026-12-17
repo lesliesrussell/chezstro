@@ -364,6 +364,10 @@
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  ;; chezstro-u94
+  (test "control bytes in a request target"
+        (map bad-request-target? (list "/x?a=1&b=%0d" "/x?a\rSet-Cookie:\tp=1" "/x?a\x1b;]0" "/x\x7f;" "/caf\xe9;?q=\xe9;"))
+        '(#f #t #t #t #f))
   ;; chezstro-a7o
   (test "an on-demand page's canonical URL stays on the site"
         (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
