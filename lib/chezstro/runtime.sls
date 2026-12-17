@@ -71,6 +71,7 @@ class ChezIsland extends HTMLElement {
     return (this.loading = this.load());
   }
   async load() {
+    const t0 = performance.now();   // chezstro-wy2
     const name = this.getAttribute('component');
     const props = JSON.parse(this.getAttribute('props') || '{}');
     try {
@@ -90,6 +91,8 @@ class ChezIsland extends HTMLElement {
       }
       this.unmount = typeof unmount === 'function' ? unmount : null;   // chezstro-ui2.4
       this.setAttribute('hydrated', '');
+      // chezstro-wy2: in dev, how long it took (ms), for the toolbar's audit
+      if (window.__chezstroDev) this.setAttribute('client-render-time', String(Math.round(performance.now() - t0)));
     } catch (err) {
       console.error(`[chezstro] island ${name} failed to hydrate`, err);
     }
@@ -529,6 +532,12 @@ export default (el, Component, props) => {
     .panel:not(.app) dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
     .panel:not(.app) dt { color: #b9ab95; }
     .panel:not(.app) dd { margin: 0; }
+    .panel:not(.app) h3 { position: sticky; top: -14px; margin: 10px -16px 0; padding: 6px 16px; background: #1d1a16; font-size: 12px; color: #b9ab95; }
+    .badge { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #ff8a65; color: #1d1a16; font-size: 11px; font-weight: normal; }
+    .badge.ok { background: #7bc47f; }
+    .finding p { margin: 4px 0 0; }
+    .finding .desc { color: #b9ab95; }
+    .finding .code { color: #8a7d6a; font-size: 11px; }
     .hidden { display: none; }
     .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #8fd0ff; }
     .dot[data-level=warning] { background: #ffd166; }
@@ -610,38 +619,227 @@ export default (el, Component, props) => {
     return [...document.querySelectorAll('chez-island, chez-server-island')];
   }
 
+  // chezstro-wy2
+  // The audit: Astro's accessibility and performance rules (from its dev
+  // toolbar, MIT), and chezstro's own. A finding: { el, cat, code, title,
+  // msg, desc }; an element can have several, one per rule.
+  const A11Y_REQUIRED = { a: ['href'], area: ['alt', 'aria-label', 'aria-labelledby'], html: ['lang'], iframe: ['title'],
+    img: ['alt'], object: ['title', 'aria-label', 'aria-labelledby'] };
+  const MAYBE_INTERACTIVE = { a: 'href', input: 'type', audio: 'controls', img: 'usemap', object: 'usemap', video: 'controls' };
+  const INTERACTIVE = ['button', 'details', 'embed', 'iframe', 'label', 'select', 'textarea', 'a', 'input', 'audio', 'img', 'object', 'video'];
+  const NON_INTERACTIVE_ROLES = ('alert alertdialog application article banner cell columnheader complementary contentinfo definition dialog '
+    + 'directory document feed figure form group heading image img list listitem log main marquee math navigation none note '
+    + 'presentation region row rowgroup rowheader search status tabpanel term timer toolbar tooltip').split(' ');
+  const IMPLICIT = { a: 'link', area: 'link', article: 'article', aside: 'complementary', body: 'document', button: 'button',
+    datalist: 'listbox', dd: 'definition', dfn: 'term', dialog: 'dialog', details: 'group', dt: 'term', fieldset: 'group',
+    figure: 'figure', form: 'form', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+    hr: 'separator', img: 'image', li: 'listitem', link: 'link', main: 'main', menu: 'list', meter: 'progressbar', nav: 'navigation',
+    ol: 'list', option: 'option', optgroup: 'group', output: 'status', progress: 'progressbar', section: 'region', summary: 'button',
+    table: 'table', tbody: 'rowgroup', textarea: 'textbox', tfoot: 'rowgroup', thead: 'rowgroup', tr: 'row', ul: 'list' };
+  const INPUT_ROLE = { button: 'button', image: 'button', reset: 'button', submit: 'button', checkbox: 'checkbox', radio: 'radio',
+    range: 'slider', number: 'spinbutton', email: 'textbox', search: 'searchbox', tel: 'textbox', text: 'textbox', url: 'textbox' };
+  const ROLE_EXCEPTIONS = { ul: ['listbox', 'menu', 'menubar', 'radiogroup', 'tablist', 'tree', 'treegrid'],
+    ol: ['listbox', 'menu', 'menubar', 'radiogroup', 'tablist', 'tree', 'treegrid'],
+    li: ['menuitem', 'option', 'row', 'tab', 'treeitem'], table: ['grid'], td: ['gridcell'], fieldset: ['radiogroup', 'presentation'] };
+  const ARIA_ATTRIBUTES = ('activedescendant atomic autocomplete busy checked colcount colindex colspan controls current describedby '
+    + 'details disabled dropeffect errormessage expanded flowto grabbed haspopup hidden invalid keyshortcuts label labelledby level '
+    + 'live modal multiline multiselectable orientation owns placeholder posinset pressed readonly relevant required roledescription '
+    + 'rowcount rowindex rowspan selected setsize sort valuemax valuemin valuenow valuetext').split(' ');
+  const ARIA_ROLES = ('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader '
+    + 'combobox command complementary composite contentinfo definition deletion dialog directory document emphasis feed figure '
+    + 'form generic grid gridcell group heading image img input insertion landmark link list listbox listitem log main marquee '
+    + 'math meter menu menubar menuitem menuitemcheckbox menuitemradio navigation none note option paragraph presentation '
+    + 'progressbar radio radiogroup range region roletype row rowgroup rowheader scrollbar search searchbox section sectionhead '
+    + 'select separator slider spinbutton status strong structure subscript superscript switch tab table tablist tabpanel term '
+    + 'textbox time timer toolbar tooltip tree treegrid treeitem widget window').split(' ');
+  // the states a role can't do without (ARIA 1.2), on an explicit role
+  const ROLE_REQUIRED = { checkbox: ['aria-checked'], combobox: ['aria-controls', 'aria-expanded'], heading: ['aria-level'],
+    menuitemcheckbox: ['aria-checked'], menuitemradio: ['aria-checked'], meter: ['aria-valuenow'], radio: ['aria-checked'],
+    scrollbar: ['aria-controls', 'aria-valuenow'], slider: ['aria-valuenow'], switch: ['aria-checked'] };
+
+  const tagOf = (el) => el.localName;
+  const blank = (s) => !s || !s.trim();
+  const isInteractive = (el) => (tagOf(el) in MAYBE_INTERACTIVE ? el.hasAttribute(MAYBE_INTERACTIVE[tagOf(el)]) : true);
+  const hasName = (el) => el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby');
+  const conditionalRole = (el) => {
+    switch (tagOf(el)) {
+      case 'a': return el.hasAttribute('href') ? 'link' : null;
+      case 'aside': return !el.parentElement?.closest('article, aside, nav, section') || hasName(el) ? 'complementary' : null;
+      case 'img': return el.getAttribute('alt') === '' ? null : 'image';
+      case 'section': return hasName(el) ? 'region' : null;
+    }
+  };
+  const implicitRole = (el) => (tagOf(el) === 'input' ? INPUT_ROLE[el.getAttribute('type') || 'text']
+    : ['a', 'aside', 'img', 'section'].includes(tagOf(el)) ? conditionalRole(el) : IMPLICIT[tagOf(el)]);
+  const labelledText = (el) => (el.getAttribute('aria-labelledby') || '').split(' ')
+    .some((id) => id && !blank(document.getElementById(id)?.innerText));
+  const hiddenByDetails = (el) => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p.localName === 'details' && !p.open && !el.closest('summary')?.parentElement?.isSameNode(p)) return true;
+    }
+    return false;
+  };
+  const yOf = (el) => { let y = 0; for (let e = el; e; e = e.offsetParent) y += e.offsetTop; return y; };
+  const external = (src) => /^(?:[a-z+]+:)?\\/\\//i.test(src);
+  const bytesOf = (img) => {
+    const e = performance.getEntriesByName(img.currentSrc || img.src, 'resource').pop();
+    return e ? (e.decodedBodySize || e.encodedBodySize || e.transferSize || 0) : 0;
+  };
+  const kb = (n) => Math.round(n / 1024) + ' KB';
+
+  // [category, code, selector, match (el => truthy, or a message), title, message, description]
+  const RULES = [
+    ['a11y', 'a11y-accesskey', '[accesskey]', null, 'Avoid using `accesskey`',
+      'The `accesskey` attribute can cause accessibility issues. The shortcuts can conflict with the browser\\'s or operating system\\'s shortcuts, and they are difficult for users to discover and use.'],
+    ['a11y', 'a11y-aria-activedescendant-has-tabindex', '[aria-activedescendant]', (el) => el.tabIndex < 0,   // can't be tabbed to
+      'Elements with attribute `aria-activedescendant` must be tabbable',
+      'Element with the `aria-activedescendant` attribute must either have an inherent `tabindex` or declare `tabindex` as an attribute.'],
+    ['a11y', 'a11y-aria-attributes', ':is(meta, html, script, style)[role]', (el) => [...el.attributes].some((a) => a.name.startsWith('aria-')),
+      'Element does not support ARIA roles.', 'Elements like `meta`, `html`, `script`, `style` do not support having ARIA roles.'],
+    ['a11y', 'a11y-autofocus', '[autofocus]', null, 'Avoid using `autofocus`',
+      'The `autofocus` attribute can cause accessibility issues, as it can cause the focus to move around unexpectedly for screen reader users.'],
+    ['a11y', 'a11y-distracting-elements', ':is(blink, marquee)', null, 'Distracting elements should not be used',
+      'Elements that can be visually distracting like `<marquee>` or `<blink>` can cause accessibility issues for visually impaired users and should be avoided.'],
+    ['a11y', 'a11y-hidden', '[aria-hidden]:is(h1, h2, h3, h4, h5, h6)', null,
+      'Certain DOM elements are useful for screen reader navigation and should not be hidden', (el) => `${tagOf(el)} element should not be hidden.`],
+    ['a11y', 'a11y-img-redundant-alt', 'img[alt]:not([aria-hidden])', (el) => /\\b(?:image|picture|photo)\\b/i.test(el.alt),
+      'Redundant text in alt attribute',
+      'Screen readers already announce `img` elements as an image. There is no need to use words such as \\\"image\\\", \\\"photo\\\", and/or \\\"picture\\\".'],
+    ['a11y', 'a11y-incorrect-aria-attribute-type', '[aria-hidden]', (el) => !['true', 'false'].includes(el.getAttribute('aria-hidden')),
+      'Incorrect value for ARIA attribute.', '`aria-hidden` should only receive a boolean.'],
+    ['a11y', 'a11y-invalid-href', 'a[href]:is([href=\\\"\\\"], [href=\\\"#\\\"], [href^=\\\"javascript:\\\" i])', null,
+      'Invalid `href` attribute', '`href` should not be empty, `\\'#\\'`, or `javascript:`.'],
+    ['a11y', 'a11y-invalid-label', 'label',
+      (el) => (!el.hasAttribute('for') && !el.querySelector('button, input, meter, output, progress, select, textarea')) || blank(el.innerText),
+      '`label` element should have an associated control and a text content.',
+      'The `label` element must be associated with a control either by using the `for` attribute or by containing a nested form element. Additionally, the `label` element must have text content.'],
+    ['a11y', 'a11y-media-has-caption', 'video:not([muted])', (el) => ![...el.querySelectorAll('track')].some((t) => t.getAttribute('kind') === 'captions'),
+      'Unmuted video elements should have captions',
+      'Videos without captions can be difficult for deaf and hard-of-hearing users to follow along with. If the video does not need captions, add the `muted` attribute.'],
+    ['a11y', 'a11y-misplaced-scope', ':not(th)[scope]', null, 'The `scope` attribute should only be used on `<th>` elements',
+      'The `scope` attribute tells the browser and screen readers how to navigate tables. In HTML5, it should only be used on `<th>` elements.'],
+    // as Astro reads it, but one name is enough for area and object
+    ['a11y', 'a11y-missing-attribute', 'a, area, html, iframe, img, object', (el) => {
+      const want = A11Y_REQUIRED[tagOf(el)];
+      const missing = ['area', 'object'].includes(tagOf(el)) ? (want.some((a) => el.hasAttribute(a)) ? [] : want) : want.filter((a) => !el.hasAttribute(a));
+      return missing.length && `${tagOf(el)} element is missing required attributes for accessibility: ${missing.join(', ')}`;
+    }, 'Required attributes missing.', null,
+      'Some HTML elements require additional attributes for accessibility. For example, an `img` element requires an `alt` attribute, this attribute is used to describe the content of the image for screen readers.'],
+    ['a11y', 'a11y-missing-content', 'a, h1, h2, h3, h4, h5, h6', (el) => {
+      if (hiddenByDetails(el) || getComputedStyle(el).visibility !== 'visible' || el.closest('[aria-hidden=\\\"true\\\"]')) return false;
+      if (!blank(el.innerText) || !blank(el.getAttribute('aria-label')) || labelledText(el)) return false;
+      if ([...el.querySelectorAll('img')].some((i) => !blank(i.getAttribute('alt')))) return false;
+      if ([...el.querySelectorAll('svg title')].some((t) => !blank(t.textContent))) return false;
+      return ![...el.querySelectorAll('input')].some((i) => (i.type === 'image' && !blank(i.getAttribute('alt')))
+        || !blank(i.getAttribute('aria-label')) || labelledText(i) || !blank(i.getAttribute('title')));
+    }, 'Missing content',
+      'Headings and anchors must have an accessible name, which can come from: inner text, aria-label, aria-labelledby, an img with alt property, or an svg with a tag <title></title>.'],
+    ['a11y', 'a11y-no-redundant-roles', '[role]:is(' + Object.keys(IMPLICIT).join(', ') + ', input)', (el) => {
+      const role = el.getAttribute('role');
+      if (!role) return false;
+      if ((['ul', 'ol'].includes(tagOf(el)) && role === 'list') || (tagOf(el) === 'li' && role === 'listitem')) return false;
+      return role === implicitRole(el);
+    }, 'HTML element has redundant ARIA roles', 'Giving these elements an ARIA role that is already set by the browser has no effect and is redundant.'],
+    ['a11y', 'a11y-no-interactive-element-to-noninteractive-role', '[role]:is(' + INTERACTIVE.join(', ') + ')', (el) => {
+      const role = el.getAttribute('role');
+      return isInteractive(el) && role && ARIA_ROLES.includes(role) && NON_INTERACTIVE_ROLES.includes(role);
+    }, 'Non-interactive ARIA role used on interactive HTML element.',
+      'Interactive HTML elements like `<a>` and `<button>` cannot use non-interactive roles like `heading`, `list`, `menu`, and `toolbar`.'],
+    ['a11y', 'a11y-no-noninteractive-element-to-interactive-role', '[role]:not(' + INTERACTIVE.join(', ') + ', div, span)', (el) => {
+      const role = el.getAttribute('role');
+      return isInteractive(el) && role && ARIA_ROLES.includes(role) && !(ROLE_EXCEPTIONS[tagOf(el)] || []).includes(role)
+        && !NON_INTERACTIVE_ROLES.includes(role);
+    }, 'Interactive ARIA role used on non-interactive HTML element.',
+      'Interactive roles should not be used to convert a non-interactive element to an interactive element'],
+    ['a11y', 'a11y-no-noninteractive-tabindex', '[tabindex]:not([role=\\\"tabpanel\\\"])', (el) => {
+      if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth || tagOf(el) === 'pre' || !isInteractive(el)) return false;
+      return !INTERACTIVE.includes(tagOf(el)) && !['div', 'span'].includes(tagOf(el)) && `${tagOf(el)} elements should not have \\`tabindex\\` attribute`;
+    }, 'Invalid `tabindex` on non-interactive element', null,
+      'The `tabindex` attribute should only be used on interactive elements, as it can be confusing for keyboard-only users to navigate through non-interactive elements. If your element is only conditionally interactive, consider using `tabindex=\\\"-1\\\"` to make it focusable only when it is actually interactive.'],
+    ['a11y', 'a11y-positive-tabindex', '[tabindex]:not([tabindex=\\\"-1\\\"]):not([tabindex=\\\"0\\\"])', null, 'Avoid positive `tabindex` property values',
+      'This will move elements out of the expected tab order, creating a confusing experience for keyboard users.'],
+    ['a11y', 'a11y-role-has-required-aria-props', '[role]', (el) => {
+      const roles = el.getAttribute('role').trim().split(/\\s+/);
+      if (roles[0] === implicitRole(el)) return false;   // the element gives them
+      const missing = roles.flatMap((r) => (ROLE_REQUIRED[r] || []).filter((a) => !el.hasAttribute(a)));
+      return missing.length && `${tagOf(el)} element is missing required attributes for its role (${roles.join(' ')}): ${missing.join(', ')}`;
+    }, 'Missing attributes required for ARIA role', null],
+    ['a11y', 'a11y-structure', 'figcaption:not(figure > figcaption)', null, 'Invalid DOM structure',
+      'The DOM structure must be valid for accessibility of the page, for example `figcaption` must be a direct child of `figure`.'],
+    ['a11y', 'a11y-unknown-aria-attribute', '*', (el) => {
+      const bad = [...el.attributes].filter((a) => a.name.startsWith('aria-') && !ARIA_ATTRIBUTES.includes(a.name.slice(5))).map((a) => a.name);
+      return bad.length && `ARIA attributes prefixed with \\`aria-\\` must be valid, non-abstract ARIA attributes: ${bad.join(', ')} isn't one.`;
+    }, 'Unknown ARIA attribute', null],
+    ['a11y', 'a11y-unknown-role', '[role]', (el) => { const r = el.getAttribute('role'); return !r || !ARIA_ROLES.includes(r); },
+      'Unknown ARIA role', 'ARIA roles must be valid, non-abstract ARIA roles.'],
+    // chezstro's own
+    ['a11y', 'chezstro-button-name', 'button', (el) => blank(el.textContent) && !el.getAttribute('aria-label') && !labelledText(el)
+      && !el.getAttribute('title') && !el.querySelector('img[alt]:not([alt=\\\"\\\"]), [aria-label], svg title'),
+      'Button with no name', 'A button needs text, `aria-label`, `aria-labelledby`, `title`, or an image or svg with a name inside, so screen readers can say what it does.'],
+    ['a11y', 'chezstro-field-label', 'input, select, textarea', (el) => {
+      if (['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type)) return false;
+      return !((el.id && document.querySelector('label[for=\\\"' + CSS.escape(el.id) + '\\\"]')) || el.closest('label')
+        || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'));
+    }, 'Form field without a label', 'Give it a `<label for>`, wrap it in a `<label>`, or give it `aria-label`.'],
+    ['a11y', 'chezstro-image-button-alt', 'input[type=\\\"image\\\"]', (el) => blank(el.getAttribute('alt')),
+      'Image button without alt text', 'An `<input type=\\\"image\\\">` needs `alt`: it is the button\\'s name.'],
+    ['a11y', 'chezstro-title', 'html', () => blank(document.title), 'The page has no `<title>`',
+      'The title names the tab and is the first thing a screen reader says on a new page.'],
+    ['a11y', 'chezstro-heading-order', 'h2, h3, h4, h5, h6', (el) => {
+      const all = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+      const prev = all[all.indexOf(el) - 1];
+      return prev && Number(el.tagName[1]) > Number(prev.tagName[1]) + 1 && `The heading jumps from ${tagOf(prev)} to ${tagOf(el)}.`;
+    }, 'Heading level skipped', null, 'Screen reader users move through a page by its headings: skipping a level makes it look like something is missing.'],
+    ['a11y', 'chezstro-one-h1', 'h1', (el) => document.querySelector('h1') !== el, 'More than one `h1`',
+      'One `h1` names the page; use `h2` and below for its sections.'],
+    // performance
+    ['perf', 'perf-use-image-component', 'img:not([data-image-component])', (el) => {
+      const src = el.getAttribute('src');
+      if (!src || src.startsWith('data:') || external(src) || el.closest('chez-island') || !el.complete) return false;
+      const n = bytesOf(el);
+      return n >= 20480 && `This image is ${kb(n)}: put it in \\`src/assets/\\` and use the \\`Image\\` component, which resizes it, converts it to a modern format and sets its size.`;
+    }, 'Use the Image component', null],
+    ['perf', 'perf-use-loading-lazy', 'img:not([loading]), img[loading=\\\"eager\\\"], iframe:not([loading]), iframe[loading=\\\"eager\\\"]',
+      (el) => yOf(el) >= innerHeight && !(el.getAttribute('src') || '').startsWith('data:'),
+      'Unoptimized loading attribute', (el) => `This ${el.nodeName} tag is below the fold and could be lazy-loaded to improve performance.`],
+    ['perf', 'perf-use-loading-eager', 'img[loading=\\\"lazy\\\"], iframe[loading=\\\"lazy\\\"]',
+      (el) => yOf(el) <= innerHeight && !(el.getAttribute('src') || '').startsWith('data:'),
+      'Unoptimized loading attribute', (el) => `This ${el.nodeName} tag is above the fold and could be eagerly-loaded to improve performance.`
+        + (el.hasAttribute('data-image-component') ? ' Give the `Image` `(loading \"eager\")`.' : '')],
+    ['perf', 'perf-use-videos', 'img[src$=\\\".gif\\\" i]', (el) => {
+      if (external(el.getAttribute('src')) || !el.complete) return false;
+      const n = bytesOf(el);
+      return n >= 102400 && `This GIF is ${kb(n)}: a video would be much smaller.`;
+    }, 'Use videos instead of GIFs for large animations', null],
+    ['perf', 'perf-slow-component-server-render', 'chez-island[server-render-time]', (el) => {
+      const ms = parseFloat(el.getAttribute('server-render-time'));
+      return ms > 500 && `This island took ${ms} ms to render on the server. It might be doing too much work there, or something is blocking it.`;
+    }, 'Island took a long time to render on the server', null],
+    ['perf', 'perf-slow-component-client-hydration', 'chez-island[client-render-time]', (el) => {
+      const ms = parseFloat(el.getAttribute('client-render-time'));
+      return ms > 500 && `This island took ${ms} ms to load and hydrate. Something might be blocking the main thread, or its code is large.`;
+    }, 'Island took a long time to hydrate', null],
+  ];
+  // rules about elements that never show
+  const UNSEEN = ['a11y-aria-attributes', 'chezstro-title'];
+
+  // display:contents (an island) shows if what's in it does
+  const seen = (el) => el.getClientRects().length > 0
+    || (getComputedStyle(el).display === 'contents' && [...el.children].some(seen));
   function audit() {
     const out = [];
-    const add = (el, msg) => { if (el === document.documentElement || el.getClientRects().length) out.push({ el, msg }); };
-    // a name from text, aria-label(ledby), title, or an image or svg inside
-    const named = (el) => (el.textContent || '').trim() || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')
-      || el.getAttribute('title') || el.querySelector('img[alt]:not([alt=\"\"]), [aria-label], svg title');
-    document.querySelectorAll('img').forEach((img) => {
-      if (!img.hasAttribute('alt')) add(img, 'image without alt text (use alt=\"\" if it is decorative)');
-    });
-    document.querySelectorAll('a').forEach((a) => {
-      if (!named(a)) add(a, 'link with no text or label');
-      if (!a.hasAttribute('href')) add(a, 'link without href');
-    });
-    document.querySelectorAll('button').forEach((b) => {
-      if (!named(b)) add(b, 'button with no text or label');
-    });
-    document.querySelectorAll('input, select, textarea').forEach((f) => {
-      if (['hidden', 'submit', 'button', 'reset'].includes(f.type)) return;
-      if (f.type === 'image') { if (!f.getAttribute('alt')) add(f, 'image button without alt text'); return; }
-      const labelled = (f.id && document.querySelector('label[for=\"' + CSS.escape(f.id) + '\"]')) || f.closest('label')
-        || f.getAttribute('aria-label') || f.getAttribute('aria-labelledby');
-      if (!labelled) add(f, 'form field without a label');
-    });
-    if (!document.documentElement.getAttribute('lang')) add(document.documentElement, '<html> has no lang attribute');
-    if (!document.title.trim()) add(document.documentElement, 'the page has no <title>');
-    let last = 0;
-    document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
-      const level = Number(h.tagName[1]);
-      if (last && level > last + 1) add(h, `heading jumps from h${last} to h${level}`);
-      last = level;
-    });
-    if (document.querySelectorAll('h1').length > 1) add(document.querySelectorAll('h1')[1], 'more than one h1');
+    for (const [cat, code, selector, match, title, message, description] of RULES) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (host.contains(el) || el.closest('chezstro-dev-toolbar')) continue;
+        // hidden things aren't audited, but <html> and <head>'s are what they are
+        if (!UNSEEN.includes(code) && el !== document.documentElement && !seen(el)) continue;
+        let hit;
+        try { hit = match ? match(el) : true; } catch (err) { console.error(`[chezstro] audit rule ${code} failed`, err); continue; }
+        if (!hit) continue;
+        const msg = typeof hit === 'string' ? hit : typeof message === 'function' ? message(el) : message;
+        out.push({ el, cat, code, title, msg, desc: description || '' });
+      }
+    }
     return out;
   }
 
@@ -713,10 +911,23 @@ export default (el, Component, props) => {
         : '<p>No islands on this page. Server islands that already loaded have been replaced by their HTML.</p>');
       panel.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => goTo(list[Number(b.dataset.i)])));
     } else if (open === 'audit') {
+      // chezstro-wy2: by category, each finding outlined on the page
       const found = audit();
-      panel.innerHTML = '<h2>Audit</h2>' + (found.length
-        ? '<ul>' + found.map((f, i) => `<li><button data-i=\"${i}\">${esc(describe(f.el))}</button>: ${esc(f.msg)}</li>`).join('') + '</ul>'
-        : '<p>Nothing found. These checks are a start, not a full accessibility review.</p>');
+      found.forEach((f) => outline(f.el, f.code, f.cat === 'perf' ? '#8fd0ff' : '#ffd166'));
+      const md = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+      const cats = [['a11y', 'Accessibility'], ['perf', 'Performance']];
+      panel.innerHTML = '<h2>Audit ' + cats.map(([c, name]) => {
+          const n = found.filter((f) => f.cat === c).length;
+          return `<span class=\"badge${n ? '' : ' ok'}\" title=\"${name}\">${name} ${n}</span>`;
+        }).join(' ') + '</h2>'
+        + (found.length
+          ? cats.map(([c, name]) => {
+              const list = found.map((f, i) => [f, i]).filter(([f]) => f.cat === c);
+              return list.length ? `<h3>${name}</h3><ul>` + list.map(([f, i]) => `<li class=\"finding\">
+                  <div><strong>${md(f.title)}</strong> <button data-i=\"${i}\">${esc(describe(f.el))}</button></div>
+                  <p>${md(f.msg)}</p>${f.desc ? `<p class=\"desc\">${md(f.desc)}</p>` : ''}<p class=\"code\">${esc(f.code)}</p></li>`).join('') + '</ul>' : '';
+            }).join('')
+          : '<p>No accessibility or performance issues detected. These checks are a start, not a full accessibility review.</p>');
       panel.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => goTo(found[Number(b.dataset.i)].el)));
     } else {
       const info = window.__chezstroDev || {};
@@ -729,6 +940,11 @@ export default (el, Component, props) => {
     }
   }
 
+  // chezstro-wy2: an image's size is known once it loads
+  document.addEventListener('load', (e) => {
+    if (!host.isConnected || !(e.target instanceof HTMLImageElement)) return;
+    clearTimeout(counts.t); counts.t = setTimeout(counts, 300);
+  }, true);
   // server islands load after the count: count again when the page changes
   new MutationObserver(() => { if (!host.isConnected) return; clearTimeout(counts.t); counts.t = setTimeout(counts, 300); })
     .observe(document.documentElement, { childList: true, subtree: true });
@@ -746,7 +962,7 @@ export default (el, Component, props) => {
     if (open) (apps.has(open) ? apps.get(open).canvas : panel).focus();   // chezstro-ui2.9
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open = null; render(); } });
-  addEventListener('resize', () => { if (open === 'islands') render(); });
+  addEventListener('resize', () => { if (open === 'islands' || open === 'audit') render(); });   // chezstro-wy2
 
   function mount() {
     if (!document.body.contains(host)) document.body.appendChild(host);

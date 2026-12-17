@@ -236,6 +236,12 @@
                   ;; no page collector (rendering outside a build): keep inline
                   (list `(style ,(string-join css "\n")) out)))))))
 
+;; chezstro-wy2
+  ;; In dev, how long the server took to render an island (ms), for the
+  ;; toolbar's audit
+  (define (render-time-attr html ms)
+    (if (and html (current-dev?)) `((server-render-time ,(number->string ms))) '()))
+
   (define (expand-island node)
     (let* ([props (attrs->props (sxml-attrs node))]
            [name (let ([c (prop-ref props 'component)]) (if (symbol? c) (symbol->string c) c))]
@@ -267,13 +273,15 @@
                                              (format "src/islands/~a.jsx or .tsx (importing solid-js)" name)))))]
              ;; chezstro-l56: each component's CSS under its id
              [_ (when ssr-module (for-each note-style! (cdr ssr-module)))]
+             [t0 (real-time)]   ; chezstro-wy2
              [server-html (and framework (not (string=? client "only"))
                               (render-framework-island name framework
                                                        ;; chezstro-ui2.2: a TypeScript or JSX island, compiled
                                                        (or (and ssr-module (car ssr-module))   ; chezstro-ui2.5
                                                            (island-module name) (src-path "islands" (string-append name ".js")))
                                                        (if (null? island-props) "{}" (json->string island-props))
-                                                       prefix))])
+                                                       prefix))]
+             [ms (- (real-time) t0)])   ; chezstro-wy2
       (if static?
           `(*raw* ,server-html)
       (begin
@@ -283,6 +291,7 @@
                        ,@(if media `((media ,media)) '())
                        ,@(if framework `((framework ,framework)) '())
                        ,@(if server-html '((ssr "")) '())   ; chezstro-2tg.1: hydrate, don't mount
+                       ,@(render-time-attr server-html ms)   ; chezstro-wy2
                        ,@(if (and prefix (not static?)) `((prefix ,prefix)) '())   ; chezstro-ui2.14
                        (props ,(if (null? island-props) "{}" (json->string island-props)))
                        ;; chezstro-xm6: transition-name / transition-persist on islands
@@ -304,7 +313,9 @@
     (let* ([props-text (and (not static?) (scheme-props->string island-props))]   ; chezstro-88b.5: HTML only writes none
            ;; chezstro-88b.5: a build needs it; a page rendered per request uses what the build compiled
            [_ (unless (or static? (current-request)) (require-chez-wasm (format "island ~a" name)))]
-           [html (and (not (string=? client "only")) (render-scheme-island name island-props))])
+           [t0 (real-time)]   ; chezstro-wy2
+           [html (and (not (string=? client "only")) (render-scheme-island name island-props))]
+           [ms (- (real-time) t0)])   ; chezstro-wy2
       (cond
         [static?
          (unless html
@@ -317,6 +328,7 @@
                           ,@(if media `((media ,media)) '())
                           (framework "scheme")
                           ,@(if html '((ssr "")) '())
+                          ,@(render-time-attr html ms)   ; chezstro-wy2
                           (props "{}")
                           (scheme-props ,props-text)
                           ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))

@@ -367,7 +367,8 @@
   ;; lazy/async unless the caller set them (their attrs pass through)
   (define (img-defaults props)
     (append (if (assq 'loading props) '() '((loading "lazy")))
-            (if (assq 'decoding props) '() '((decoding "async")))))
+            (if (assq 'decoding props) '() '((decoding "async")))
+            (if (current-dev?) '((data-image-component "")) '())))   ; chezstro-wy2: the toolbar's audit knows it
 
   (define (require-alt props)
     (let ([alt (prop props 'alt)])

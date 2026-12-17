@@ -1031,6 +1031,12 @@
                     ("src/content/n/a.md" . "---\nx: 1\n---\n")
                     ("src/pages/index.ss" . "(length (get-collection \"n\"))"))))
     "title")
+;; chezstro-wy2
+  (let* ([files '(("src/pages/index.ss" . "'(Image (@ (src \"https://x.dev/a.png\") (alt \"r\") (width 10)))"))]
+         [img (lambda (name dev?) (let ([root (make-project name files)]) (build-site root dev?) (read-file-string (path-join root "dist/index.html"))))])
+    (test "in dev, the Image component marks its images for the toolbar's audit; a build doesn't"
+          (list (contains? (img "img-dev" #t) "data-image-component") (contains? (img "img-build" #f) "data-image-component"))
+          '(#t #f)))
   (test-error "Image requires alt"
     (build-site (make-project "noalt" '(("src/pages/index.ss" . "'(Image (@ (src \"x.png\")))"))))
     "needs an alt")
@@ -3303,6 +3309,20 @@
 
 ;; chezstro-hm4
 (group "island runtime"
+  ;; chezstro-wy2
+  (test "the toolbar's audit has Astro's rules, chezstro's own, and the island timings"
+        (list (length (filter (lambda (code) (contains? dev-toolbar-js (string-append "'" code "'")))
+                              '("a11y-accesskey" "a11y-aria-activedescendant-has-tabindex" "a11y-aria-attributes" "a11y-autofocus"
+                                "a11y-distracting-elements" "a11y-hidden" "a11y-img-redundant-alt" "a11y-incorrect-aria-attribute-type"
+                                "a11y-invalid-href" "a11y-invalid-label" "a11y-media-has-caption" "a11y-misplaced-scope"
+                                "a11y-missing-attribute" "a11y-missing-content" "a11y-no-redundant-roles"
+                                "a11y-no-interactive-element-to-noninteractive-role" "a11y-no-noninteractive-element-to-interactive-role"
+                                "a11y-no-noninteractive-tabindex" "a11y-positive-tabindex" "a11y-role-has-required-aria-props"
+                                "a11y-structure" "a11y-unknown-aria-attribute" "a11y-unknown-role"
+                                "perf-use-image-component" "perf-use-loading-lazy" "perf-use-loading-eager" "perf-use-videos"
+                                "perf-slow-component-server-render" "perf-slow-component-client-hydration")))
+              (contains? islands-runtime-js "setAttribute('client-render-time'"))
+        '(29 #t))
   ;; chezstro-ydf
   (test "the toolbar finds an island (display:contents, no box) by its contents"
         (map (lambda (s) (contains? dev-toolbar-js s))
