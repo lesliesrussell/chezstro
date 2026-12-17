@@ -949,6 +949,18 @@
               ("index.html" "<img src=\"/docs/logo.png\"> has no alt attribute")
               ("index.html" "broken link /docs/gone.png")))
       (test "check leaves no output" (list (file-exists? (path-join root "dist")) (file-exists? (path-join root ".chezstro-cache/check"))) '(#f #f))))
+  ;; chezstro-drk
+  (let ([root (make-project "check-dslash"
+                '(("chezstro.config.ss" . "((i18n . ((locales \"en\" \"es\") (default-locale . \"en\") (fallback . ((\"es\" . \"en\"))))))")
+                  ("src/pages/index.ss" . "'(html (body (a (@ (href \"/a//\")) \"file: served\") (a (@ (href \"//cdn.example/x\")) \"other host\")
+                                                   (a (@ (href \"/es/live/\")) \"fallback\") (a (@ (href \"/es//live/\")) \"fallback, refused\")))")
+                  ("src/pages/a.ss" . "'(p \"a\")")
+                  ("src/pages/es/index.ss" . "'(p \"es\")")
+                  ("src/pages/live.ss" . "(define prerender #f)\n'(p \"live\")")))])
+    (let-values ([(problems pages) (check-site root)])
+      (test "check reports a // link that only an on-demand page or a fallback would answer (the server refuses //)"
+            (map problem-message problems)
+            '("broken link /es//live/ (write it with one /)"))))
   ;; chezstro-2tg.7
   (let ([root (make-project "check-static"
                 '(("src/components/Card.ss" . "(define-component (Card title [href \"#\"]) `(a (@ (href ,href)) ,title (slot)))\n(define-component (Open) `(i ,(prop-ref props 'x)))\n(define-component (Bad) `(p ,(strng-upcase \"x\")))\n(define (helper x) x)")
