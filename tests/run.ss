@@ -2413,6 +2413,30 @@
         ((stream-body-proc (response-body res)) (lambda (x) (set! out (cons (if (bytevector? x) (utf8->string x) x) out))))
         (apply string-append (reverse out)))))
 
+;; chezstro-m3c
+  ;; one request through serve-request, as the client reads it
+  (define (serve-wire p raw)
+    (let ([fds (make-bytevector 8 0)])
+      (c-socketpair 1 1 0 fds)
+      (let ([a (bytevector-s32-native-ref fds 0)] [b (bytevector-s32-native-ref fds 4)])
+        (parameterize ([current-output-port (open-output-string)])   ; the request log
+          (serve-request b "GET" raw '() (make-bytevector 0) (project-out-dir p) "/" (real-time) '() p))
+        (c-close b)
+        (let loop ([acc '()])
+          (let* ([buf (make-bytevector 4096)] [n (c-read a buf 4096)])
+            (if (<= n 0)
+                (begin (c-close a) (utf8->string (apply bytevector-append* (reverse acc))))
+                (loop (cons (let ([c (make-bytevector n)]) (bytevector-copy! buf 0 c 0 n) c) acc))))))))
+  (let ([with-page (build-result-project (build-site (make-project "od-500" '(("src/pages/500.ss" . "'(h1 \"our 500\")")
+                                                                            ("src/pages/boom.ss" . "(define prerender #f)\n(car '())")))))]
+        [without (build-result-project (build-site (make-project "od-500-bare" '(("src/pages/index.ss" . "'(p \"x\")")
+                                                                                ("src/pages/boom.ss" . "(define prerender #f)\n(car '())")))))])
+    (test "an on-demand page's error serves the site's 500 page, with status 500"
+          (let ([w (serve-wire with-page "/boom/")]) (list (substring w 0 12) (body-of w)))
+          '("HTTP/1.1 500" "<h1>our 500</h1>"))
+    (test "and the bare one when the site has none"
+          (let ([w (serve-wire without "/boom/")]) (list (substring w 0 12) (body-of w)))
+          '("HTTP/1.1 500" "<h1>500 Internal Server Error</h1>")))
   (test "chunks, SXML and empty sends"
         (let ([w (wire (lambda (send) (send "hello") (send "") (send (string->utf8 "é"))) #t)])
           (list (contains? w "Transfer-Encoding: chunked") (contains? w "X-A: 1") (contains? w "Content-Length")

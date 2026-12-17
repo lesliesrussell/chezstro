@@ -22,6 +22,7 @@
           toolbar-module  ; chezstro-ui2.9
           canonical-page-path  ; chezstro-a7o
           encode-decoded-path  ; chezstro-b7m
+          serve-request  ; chezstro-m3c: for tests
           fresh-random-seed  ; chezstro-n6c
           bad-request-target? method-token?)  ; chezstro-u94
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -966,11 +967,19 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
     (let* ([req (make-request method path raw-path headers body)]
            [res (guard (c [#t (let ([msg (condition->string c)])
                                 (log-line (current-output-port) "  error rendering ~a:\n  ~a\n" raw-path (string-replace-all msg "\n" "\n  "))   ; chezstro-pfu.7.1
-                                (response (if (project-dev? project) (error-page msg) "<h1>500 Internal Server Error</h1>")
+                                (response (if (project-dev? project) (error-page msg) (server-error-page project))   ; chezstro-m3c
                                           500 '(("Content-Type" . "text/html; charset=utf-8"))))])
                   (with-render-lock (lambda () (render-on-demand project route params req rematch))))])   ; chezstro-pfu.7.1
       (send-rendered client method raw-path res start
                      (if (eq? (route-kind route) 'page) "text/html; charset=utf-8" (mime-type path)))))
+
+;; chezstro-m3c
+  ;; The site's 500 page (src/pages/500.ss, built to 500.html), as Astro
+  ;; renders it; the bare one without it
+  (define (server-error-page project)
+    (let ([f (path-join (project-out-dir project) "500.html")])
+      (or (and (file-regular? f) (guard (c [#t #f]) (read-file-bytes f)))
+          "<h1>500 Internal Server Error</h1>")))
 
   ;; chezstro-pfu.2: split out of serve-on-demand, shared with actions
   (define (send-rendered client method raw-path res start default-type)
