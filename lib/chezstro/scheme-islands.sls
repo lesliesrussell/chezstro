@@ -253,7 +253,8 @@
               ;; chezstro-88b.5: an island that fails keeps nothing: its
               ;; listeners go, and so does its root
               (set! chezstro-subscriptions '())
-              (guard (c [#t (for-each js-unlisten! chezstro-subscriptions)
+              ;; a warning isn't caught: it goes on as it would without the guard
+              (guard (c [(not (warning? c)) (for-each js-unlisten! chezstro-subscriptions)
                             (set! chezstro-subscriptions #f)
                             (js-release! root)
                             (raise c)])

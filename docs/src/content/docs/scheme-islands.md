@@ -48,8 +48,9 @@ WebAssembly.
 `src/islands/<Name>.ss` defines `render`, `mount` or both. The name is
 letters, digits, `-` and `_`, and `component` gives it exactly as the file
 is named. Its other definitions are its own: two islands can both define
-`helper`, and nothing an island defines (or `set!`s) reaches your pages or
-other islands on the server.
+`helper`, and nothing an island defines or `set!`s reaches your pages or
+other islands on the server. Process-wide state, such as parameters
+like `print-radix` and the random seed, is still shared.
 
 - **`(render props)`** returns SXML, as a page does. It runs on the server
   and, for `(client "only")` islands, in the browser. Keep it to plain
