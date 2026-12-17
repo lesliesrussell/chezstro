@@ -3353,6 +3353,10 @@
                 (page '(island (@ (component "Only") (framework "scheme")))) "src/islands/Only.ss doesn't define render")
     (test-error "a hydrated island needs chez-wasm"
                 (page/no-chez-wasm '(island (@ (component "Counter") (framework "scheme") (client "load")))) "island Counter is a Scheme island")
+    (test "a page rendered per request uses what the build compiled: no chez-wasm needed"   ; chezstro-88b.5
+          (parameterize ([current-request 'a-request])
+            (contains? (page/no-chez-wasm '(island (@ (component "Counter") (framework "scheme") (client "load")))) "<p class=\"c\">0</p>"))
+          #t)
     (test-error "a render error names the island" (page '(island (@ (component "Boom") (framework "scheme"))))
                 "island Boom (src/islands/Boom.ss): render failed")
     (test-error "props must be Scheme data" (page `(island (@ (component "Counter") (framework "scheme") (client "load") (props ((f . ,car))))))
@@ -3391,9 +3395,10 @@
       (test "a page without one doesn't" (contains? (out root "plain/index.html") "wasm-unsafe-eval") #f))
     (let ([root (build (list counter '("src/pages/two.ss" . "`(html (head) (body (p \"x\")))"))
                        (cons "si-router" "`(html (head (ViewTransitions (@ (router #t)))) (body (p \"x\")))") "((csp . #t))")])
-      (test "with the client router every page allows it (the first page's policy stays)"
+      ;; chezstro-88b.5: under a policy the router loads each page whole, with its own
+      (test "the client router doesn't need it on other pages"
             (list (contains? (out root "index.html") "wasm-unsafe-eval") (contains? (out root "two/index.html") "wasm-unsafe-eval"))
-            '(#t #f)))
+            '(#f #f)))
     (let ([root (make-project "si-static" (list counter (cons "src/pages/index.ss" "`(p (island (@ (component \"Counter\") (framework \"scheme\"))))")))])
       (with-chez-wasm "/nope" (lambda () (build-site root)))
       (test "a site with HTML-only Scheme islands builds without chez-wasm"

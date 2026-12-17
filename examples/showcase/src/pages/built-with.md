@@ -39,6 +39,7 @@ References tie sets to acts and stages, and posts to the crew.
 | SongRequest | Vue (render functions) | `idle` |
 | SetPlanner | Svelte 5 | `load` |
 | LiveMeter | Solid (TSX) | `visible` |
+| FatePicker | **Scheme**, in the browser through chez-wasm | `visible` |
 | MobileMenu | plain JS | `media` |
 | Visualizer | plain JS | `only` |
 

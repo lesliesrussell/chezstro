@@ -31,7 +31,8 @@
           (only (chezstro assets) expand-stylesheet expand-script)   ; chezstro-ui2.1, chezstro-ui2.2
           (only (chezstro island-modules) island-module island-ssr-module)   ; chezstro-ui2.2, chezstro-ui2.5
           (chezstro island-ssr)   ; chezstro-2tg.1
-          (only (chezstro scheme-islands) render-scheme-island scheme-props->string require-chez-wasm))   ; chezstro-88b.3
+          (only (chezstro scheme-islands) render-scheme-island scheme-props->string require-chez-wasm)   ; chezstro-88b.3
+          (only (chezstro request) current-request))   ; chezstro-88b.5
 
   ;; chezstro-pfu.7.1
   ;; The registry is per thread: a build fills one, its project keeps it,
@@ -301,7 +302,8 @@
   ;; client it's HTML only, and needs no chez-wasm
   (define (expand-scheme-island node name client static? island-props media)
     (let* ([props-text (scheme-props->string island-props)]
-           [_ (unless static? (require-chez-wasm (format "island ~a" name)))]
+           ;; chezstro-88b.5: a build needs it; a page rendered per request uses what the build compiled
+           [_ (unless (or static? (current-request)) (require-chez-wasm (format "island ~a" name)))]
            [html (and (not (string=? client "only")) (render-scheme-island name island-props))])
       (cond
         [static?

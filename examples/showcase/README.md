@@ -15,8 +15,9 @@ just showcase-check     # audit the links, then build dist/ and dist/_server
 just showcase-email     # render the ticket email through the Container API
 ```
 
-It needs Node.js for the islands, Tailwind and Sass, and libsodium for the
-server island (`brew install libsodium`). The first build downloads the two
+It needs Node.js for the islands, Tailwind and Sass, libsodium for the
+server island (`brew install libsodium`), and chez-wasm for the Scheme island
+(its `bin/` on the `PATH`, or `CHEZSTRO_CHEZ_WASM` set to its folder). The first build downloads the two
 Google fonts into `.chezstro-cache/fonts/`; later builds work offline.
 
 The site needs a server: the ticket shop, the live page, backstage and the
@@ -49,6 +50,7 @@ server reads the environment, not `.env`, as a production server would:
 | References, drafts | sets → acts and stages, news → crew; `secret-guest.md` and `headliner-leak.md` show only in dev |
 | Plain islands, `load`, `media`, `only` | `Countdown.ts` (with a Scheme server render in `src/components/Countdown.ss`), `MobileMenu.js`, `Visualizer.js` |
 | React, Preact, Vue, Svelte, Solid islands | `LineupFilter.tsx`, `Applause.jsx`, `SongRequest.js`, `SetPlanner.svelte`, `LiveMeter.tsx` in `src/islands/` |
+| A Scheme island, hydrated by chez-wasm | `FatePicker.ss` on the lineup page: rendered on the server, spun in the browser with the same `card` procedure |
 | A server island with encrypted props | `CartBadge` in `src/components/SiteHeader.ss` |
 | Actions from forms and from scripts | `src/actions.ss`; `tickets.ss` and `backstage/` post forms, `Applause.jsx` uses `/_chezstro/actions.js`, `SongRequest.js` fetches `/_actions/vote` |
 | Sessions | the cart, and the crew login (`session-regenerate!`) |

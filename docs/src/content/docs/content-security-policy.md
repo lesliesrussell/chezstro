@@ -63,6 +63,9 @@ chezstro's runtime loads from files.
   rules and `align` instead.
 - **Event-handler attributes** such as `onclick` are blocked: add listeners
   in a script.
+- **Scheme islands** run in WebAssembly, so a page that hydrates one gets
+  `'wasm-unsafe-eval'` in `script-src`; other pages don't. See
+  [Scheme islands](/docs/scheme-islands/).
 - **Server islands:** their HTML is fetched after the page, so their inline
   `<script>` and `<style>` elements need hashes in `script-hashes` and
   `style-hashes`.

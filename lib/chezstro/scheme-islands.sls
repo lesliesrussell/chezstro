@@ -478,14 +478,11 @@
       "};\n"))
 
   ;; The page's extra script-src for its content-security policy: WebAssembly
-  ;; compiles only with 'wasm-unsafe-eval'. A page that hydrates a Scheme
-  ;; island needs it, and so does one with the client router in a site that
-  ;; has them (the router keeps the first page's policy).
+  ;; compiles only with 'wasm-unsafe-eval', which a page that hydrates a
+  ;; Scheme island needs. Only that page: under a policy the client router
+  ;; loads every page whole, with its own.
   (define (wasm-script-sources html)
-    (if (or (hydrates-scheme? html)
-            (and (string-contains html "_chezstro/router.js") (pair? (scheme-island-names))))
-        '("'wasm-unsafe-eval'")
-        '()))
+    (if (hydrates-scheme? html) '("'wasm-unsafe-eval'") '()))
   (define (hydrates-scheme? html)
     (let loop ([from 0])
       (let ([i (string-contains-from html "<chez-island " from)])

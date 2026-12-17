@@ -177,6 +177,7 @@ src/actions.ss         (define-action 'name schema handler): server functions
 | Actions (`astro:actions`, `defineAction`, `accept: 'form'`, `Astro.getActionResult`, `ActionError`) | `src/actions.ss` with `(define-action 'name schema handler)`; `(action-url 'name)` for forms, `(action-result 'name)`, `(action-error 'code "msg")`; `_chezstro/actions.js` for scripts; see [Actions](#actions) |
 | Sessions (`Astro.session`, session drivers) | `(session-get 'k)`, `(session-set! 'k v)`, `(session-regenerate!)`, `(session-destroy!)`; `(session . ((driver . memory\|fs)))`; see [Sessions](#sessions) |
 | Middleware (`src/middleware.ts`, `onRequest`, `sequence`, `context.locals`, `next(rewrite)`) | `src/middleware.ss` with `(define (on-request next) ...)`; `(sequence a b)`, `(local-set! 'k v)` / `(local-ref 'k)`, `(next "/path")`; see [Middleware](#middleware) |
+| Islands in Scheme (no Astro equivalent) | `src/islands/Counter.ss` with `(render props)` and `(mount root props)`, `(island (@ (component "Counter") (framework "scheme") (client "visible")))`: rendered on the server in Chez, hydrated in the browser by chez-wasm (Chez Scheme in WebAssembly); see [Scheme islands](#scheme-islands) |
 | `@astrojs/react` / `preact` / `vue` / `svelte` / `solid-js` (server-rendered, hydrated; `.svelte` files and Solid JSX compiled in Node) | `(island (@ (component "Chart") (framework "react") (client "visible")))`, Node and the npm packages for the server render, and `(import-map . (("react" . "https://esm.sh/react@19") ...))` for the browser; see [framework islands](#framework-islands) |
 | TypeScript and JSX components (`Chart.tsx`) | `src/islands/Chart.tsx` (or `.ts`, `.jsx`), compiled with esbuild in Node; local imports bundled, npm packages through the import map; see [TypeScript and JSX](#framework-islands) |
 | `<script>` in a component (bundled, TypeScript, npm imports) | `(Script (@ (src "main.ts")))` for `src/scripts/main.ts`: bundled with esbuild, npm packages included, under a hashed name; see [Scripts](#stylesheets-scripts-and-tailwind) |
@@ -287,6 +288,38 @@ adapters are `/_chezstro/frameworks/{react,preact,vue,svelte,solid}.js`; for
 server-rendered islands they hydrate (`hydrateRoot`, Preact's `hydrate`,
 `createSSRApp`, Svelte's and Solid's `hydrate`) instead of mounting. `props` arrive as the component's
 props.
+
+### Scheme islands
+
+An island can be Scheme: `src/islands/Counter.ss` defines `(render props)`,
+which returns SXML, and `(mount root props)`, which runs in the browser.
+The server renders it with Chez, and the browser runs the same file with
+chez-wasm, Chez Scheme compiled to WebAssembly,
+booted once per page and shared by its Scheme islands.
+
+```scheme
+(define (render props) `(button (@ (type "button")) ,(prop props 'start 0)))
+(define (mount root props)
+  (let ([n (prop props 'start 0)] [b (dom-query root "button")])
+    (dom-on b "click" (lambda (e) (set! n (+ n 1)) (dom-text! b (number->string n))))))
+```
+
+```scheme
+(island (@ (component "Counter") (framework "scheme") (client "visible") (props ((start . 5)))))
+```
+
+- Props are Scheme data, written into the page and read back, so symbols
+  and exact numbers survive. `(prop props 'key [default])` reads one.
+- With no `client` the island is HTML only and needs nothing in the
+  browser. `(client "only")` renders it in the browser.
+- In the browser: `dom-query`, `dom-query-all`, `dom-text!`, `dom-value`,
+  `dom-attr!`, `dom-on` (removed when the island unmounts), `dom-render!`
+  (SXML, escaped as on the server), `sxml->html`, and chez-wasm's `js-*`.
+- The build compiles each island with chez-wasm's compiler (cached in
+  `.chezstro-cache/scheme-islands/`). It finds chez-wasm at
+  `CHEZSTRO_CHEZ_WASM` (a folder with `bin/chez-wasm` and
+  `share/chez-wasm/`) or on the `PATH`; `chezstro info` shows it.
+- With `(csp . #t)`, pages that hydrate one allow `'wasm-unsafe-eval'`.
 
 ### Deploying
 

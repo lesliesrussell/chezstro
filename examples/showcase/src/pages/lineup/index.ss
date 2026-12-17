@@ -21,5 +21,10 @@
      (h1 (@ (class "shout text-8xl md:text-[10rem]")) "Lineup")
      (p (@ (class "mt-4 max-w-2xl text-lg text-white/75"))
         "Pick a day or search. Or let fate choose: " (a (@ (href ,(href "/surprise/")) (class "text-lime underline") (data-prefetch "false")) "surprise me") ".")
+     ;; chezstro-88b.5: a Scheme island, hydrated by chez-wasm
+     (div (@ (class "mt-10"))
+       (h2 (@ (class "display text-3xl")) "Can't decide? Let fate pick.")
+       (div (@ (class "mt-4"))
+         (island (@ (component "FatePicker") (framework "scheme") (client "visible") (props ((acts . ,acts)))))))
      (div (@ (class "mt-10"))
        (island (@ (component "LineupFilter") (framework "react") (client "visible") (props ((acts . ,(list->vector acts)))))))))
