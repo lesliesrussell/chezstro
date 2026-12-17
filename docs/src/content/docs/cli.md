@@ -74,8 +74,9 @@ window; builds never do:
     - `accesskey`, `autofocus` and positive `tabindex`
     - labels with no control, and videos without captions
     - `<marquee>`, a loose `figcaption`, and `href="#"`
-    - chezstro's own checks: buttons and form fields with no name, a
-      missing `<title>`, skipped heading levels and more than one `h1`
+    - chezstro's own checks: buttons, form fields and image buttons with
+      no name, a missing `<title>`, skipped heading levels and more than
+      one `h1`
   - **Performance:**
     - images over 20 KB that don't use the `Image` component
     - `loading` that doesn't match where an image or iframe sits: lazy

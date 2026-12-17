@@ -633,7 +633,7 @@ export default (el, Component, props) => {
   const IMPLICIT = { a: 'link', area: 'link', article: 'article', aside: 'complementary', body: 'document', button: 'button',
     datalist: 'listbox', dd: 'definition', dfn: 'term', dialog: 'dialog', details: 'group', dt: 'term', fieldset: 'group',
     figure: 'figure', form: 'form', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
-    hr: 'separator', img: 'image', li: 'listitem', link: 'link', main: 'main', menu: 'list', meter: 'progressbar', nav: 'navigation',
+    hr: 'separator', img: 'image', li: 'listitem', link: 'link', main: 'main', menu: 'list', meter: 'meter', nav: 'navigation',
     ol: 'list', option: 'option', optgroup: 'group', output: 'status', progress: 'progressbar', section: 'region', summary: 'button',
     table: 'table', tbody: 'rowgroup', textarea: 'textbox', tfoot: 'rowgroup', thead: 'rowgroup', tr: 'row', ul: 'list' };
   const INPUT_ROLE = { button: 'button', image: 'button', reset: 'button', submit: 'button', checkbox: 'checkbox', radio: 'radio',
@@ -644,21 +644,35 @@ export default (el, Component, props) => {
   const ARIA_ATTRIBUTES = ('activedescendant atomic autocomplete busy checked colcount colindex colspan controls current describedby '
     + 'details disabled dropeffect errormessage expanded flowto grabbed haspopup hidden invalid keyshortcuts label labelledby level '
     + 'live modal multiline multiselectable orientation owns placeholder posinset pressed readonly relevant required roledescription '
-    + 'rowcount rowindex rowspan selected setsize sort valuemax valuemin valuenow valuetext').split(' ');
+    + 'rowcount rowindex rowspan selected setsize sort valuemax valuemin valuenow valuetext'
+    + ' description braillelabel brailleroledescription colindextext rowindextext').split(' ');   // chezstro-1a6: ARIA 1.3
   const ARIA_ROLES = ('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader '
     + 'combobox command complementary composite contentinfo definition deletion dialog directory document emphasis feed figure '
     + 'form generic grid gridcell group heading image img input insertion landmark link list listbox listitem log main marquee '
     + 'math meter menu menubar menuitem menuitemcheckbox menuitemradio navigation none note option paragraph presentation '
     + 'progressbar radio radiogroup range region roletype row rowgroup rowheader scrollbar search searchbox section sectionhead '
     + 'select separator slider spinbutton status strong structure subscript superscript switch tab table tablist tabpanel term '
-    + 'textbox time timer toolbar tooltip tree treegrid treeitem widget window').split(' ');
+    + 'textbox time timer toolbar tooltip tree treegrid treeitem widget window'
+    // chezstro-1a6: DPUB-ARIA and Graphics ARIA
+    + ' doc-abstract doc-acknowledgments doc-afterword doc-appendix doc-backlink doc-biblioentry doc-bibliography doc-biblioref'
+    + ' doc-chapter doc-colophon doc-conclusion doc-cover doc-credit doc-credits doc-dedication doc-endnote doc-endnotes'
+    + ' doc-epigraph doc-epilogue doc-errata doc-example doc-footnote doc-foreword doc-glossary doc-glossref doc-index'
+    + ' doc-introduction doc-noteref doc-notice doc-pagebreak doc-pagefooter doc-pageheader doc-pagelist doc-part doc-preface'
+    + ' doc-prologue doc-pullquote doc-qna doc-subtitle doc-tip doc-toc graphics-document graphics-object graphics-symbol').split(' ');
   // the states a role can't do without (ARIA 1.2), on an explicit role
   const ROLE_REQUIRED = { checkbox: ['aria-checked'], combobox: ['aria-controls', 'aria-expanded'], heading: ['aria-level'],
     menuitemcheckbox: ['aria-checked'], menuitemradio: ['aria-checked'], meter: ['aria-valuenow'], radio: ['aria-checked'],
     scrollbar: ['aria-controls', 'aria-valuenow'], slider: ['aria-valuenow'], switch: ['aria-checked'] };
 
   const tagOf = (el) => el.localName;
+  // chezstro-1a6: the state an element already gives the role it's given
+  const native = (el, attr) => ({
+    'aria-checked': tagOf(el) === 'input' && ['checkbox', 'radio'].includes(el.type),
+    'aria-valuenow': ['meter', 'progress'].includes(tagOf(el)) || (tagOf(el) === 'input' && ['range', 'number'].includes(el.type)),
+    'aria-level': /^h[1-6]$/.test(tagOf(el)),
+  })[attr];
   const blank = (s) => !s || !s.trim();
+  const textOf = (el) => el.innerText ?? el.textContent;   // chezstro-1a6: SVG has no innerText
   const isInteractive = (el) => (tagOf(el) in MAYBE_INTERACTIVE ? el.hasAttribute(MAYBE_INTERACTIVE[tagOf(el)]) : true);
   const hasName = (el) => el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby');
   const conditionalRole = (el) => {
@@ -672,7 +686,7 @@ export default (el, Component, props) => {
   const implicitRole = (el) => (tagOf(el) === 'input' ? INPUT_ROLE[el.getAttribute('type') || 'text']
     : ['a', 'aside', 'img', 'section'].includes(tagOf(el)) ? conditionalRole(el) : IMPLICIT[tagOf(el)]);
   const labelledText = (el) => (el.getAttribute('aria-labelledby') || '').split(' ')
-    .some((id) => id && !blank(document.getElementById(id)?.innerText));
+    .some((id) => id && !blank(document.getElementById(id) && textOf(document.getElementById(id))));
   const hiddenByDetails = (el) => {
     for (let p = el.parentElement; p; p = p.parentElement) {
       if (p.localName === 'details' && !p.open && !el.closest('summary')?.parentElement?.isSameNode(p)) return true;
@@ -710,7 +724,8 @@ export default (el, Component, props) => {
     ['a11y', 'a11y-invalid-href', 'a[href]:is([href=\\\"\\\"], [href=\\\"#\\\"], [href^=\\\"javascript:\\\" i])', null,
       'Invalid `href` attribute', '`href` should not be empty, `\\'#\\'`, or `javascript:`.'],
     ['a11y', 'a11y-invalid-label', 'label',
-      (el) => (!el.hasAttribute('for') && !el.querySelector('button, input, meter, output, progress, select, textarea')) || blank(el.innerText),
+      (el) => (!el.hasAttribute('for') && !el.querySelector('button, input, meter, output, progress, select, textarea'))
+        || (blank(textOf(el)) && !el.querySelector('img[alt]:not([alt=\"\"]), [aria-label]')),   // chezstro-1a6
       '`label` element should have an associated control and a text content.',
       'The `label` element must be associated with a control either by using the `for` attribute or by containing a nested form element. Additionally, the `label` element must have text content.'],
     ['a11y', 'a11y-media-has-caption', 'video:not([muted])', (el) => ![...el.querySelectorAll('track')].some((t) => t.getAttribute('kind') === 'captions'),
@@ -727,8 +742,9 @@ export default (el, Component, props) => {
       'Some HTML elements require additional attributes for accessibility. For example, an `img` element requires an `alt` attribute, this attribute is used to describe the content of the image for screen readers.'],
     ['a11y', 'a11y-missing-content', 'a, h1, h2, h3, h4, h5, h6', (el) => {
       if (hiddenByDetails(el) || getComputedStyle(el).visibility !== 'visible' || el.closest('[aria-hidden=\\\"true\\\"]')) return false;
-      if (!blank(el.innerText) || !blank(el.getAttribute('aria-label')) || labelledText(el)) return false;
+      if (!blank(textOf(el)) || !blank(el.getAttribute('aria-label')) || labelledText(el)) return false;
       if ([...el.querySelectorAll('img')].some((i) => !blank(i.getAttribute('alt')))) return false;
+      if ([...el.querySelectorAll('[aria-label]')].some((i) => !blank(i.getAttribute('aria-label')))) return false;   // chezstro-1a6: an icon's name
       if ([...el.querySelectorAll('svg title')].some((t) => !blank(t.textContent))) return false;
       return ![...el.querySelectorAll('input')].some((i) => (i.type === 'image' && !blank(i.getAttribute('alt')))
         || !blank(i.getAttribute('aria-label')) || labelledText(i) || !blank(i.getAttribute('title')));
@@ -748,11 +764,12 @@ export default (el, Component, props) => {
     ['a11y', 'a11y-no-noninteractive-element-to-interactive-role', '[role]:not(' + INTERACTIVE.join(', ') + ', div, span)', (el) => {
       const role = el.getAttribute('role');
       return isInteractive(el) && role && ARIA_ROLES.includes(role) && !(ROLE_EXCEPTIONS[tagOf(el)] || []).includes(role)
-        && !NON_INTERACTIVE_ROLES.includes(role);
+        && !NON_INTERACTIVE_ROLES.includes(role) && role !== implicitRole(el);   // chezstro-1a6: its own role is just redundant
     }, 'Interactive ARIA role used on non-interactive HTML element.',
       'Interactive roles should not be used to convert a non-interactive element to an interactive element'],
     ['a11y', 'a11y-no-noninteractive-tabindex', '[tabindex]:not([role=\\\"tabpanel\\\"])', (el) => {
       if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth || tagOf(el) === 'pre' || !isInteractive(el)) return false;
+      if (parseInt(el.getAttribute('tabindex'), 10) < 0) return false;   // chezstro-1a6: focusable from script only, as advised
       return !INTERACTIVE.includes(tagOf(el)) && !['div', 'span'].includes(tagOf(el)) && `${tagOf(el)} elements should not have \\`tabindex\\` attribute`;
     }, 'Invalid `tabindex` on non-interactive element', null,
       'The `tabindex` attribute should only be used on interactive elements, as it can be confusing for keyboard-only users to navigate through non-interactive elements. If your element is only conditionally interactive, consider using `tabindex=\\\"-1\\\"` to make it focusable only when it is actually interactive.'],
@@ -761,7 +778,7 @@ export default (el, Component, props) => {
     ['a11y', 'a11y-role-has-required-aria-props', '[role]', (el) => {
       const roles = el.getAttribute('role').trim().split(/\\s+/);
       if (roles[0] === implicitRole(el)) return false;   // the element gives them
-      const missing = roles.flatMap((r) => (ROLE_REQUIRED[r] || []).filter((a) => !el.hasAttribute(a)));
+      const missing = roles.flatMap((r) => (ROLE_REQUIRED[r] || []).filter((a) => !el.hasAttribute(a) && !native(el, a)));
       return missing.length && `${tagOf(el)} element is missing required attributes for its role (${roles.join(' ')}): ${missing.join(', ')}`;
     }, 'Missing attributes required for ARIA role', null],
     ['a11y', 'a11y-structure', 'figcaption:not(figure > figcaption)', null, 'Invalid DOM structure',
@@ -825,7 +842,10 @@ export default (el, Component, props) => {
 
   // display:contents (an island) shows if what's in it does
   const seen = (el) => el.getClientRects().length > 0
-    || (getComputedStyle(el).display === 'contents' && [...el.children].some(seen));
+    || (getComputedStyle(el).display === 'contents' && [...el.children].some(seen))
+    // chezstro-1a6: an <area> shows where its map's image does
+    || (tagOf(el) === 'area' && [...document.querySelectorAll('img[usemap]')]
+      .some((i) => i.getAttribute('usemap') === '#' + el.closest('map')?.name && seen(i)));
   function audit() {
     const out = [];
     for (const [cat, code, selector, match, title, message, description] of RULES) {
@@ -947,7 +967,8 @@ export default (el, Component, props) => {
   }, true);
   // server islands load after the count: count again when the page changes
   new MutationObserver(() => { if (!host.isConnected) return; clearTimeout(counts.t); counts.t = setTimeout(counts, 300); })
-    .observe(document.documentElement, { childList: true, subtree: true });
+    // chezstro-1a6: and when an island hydrates (its timing is an attribute)
+    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hydrated', 'client-render-time'] });
   function counts() {
     root.querySelector('[data-n=islands]').textContent = islands().length;
     root.querySelector('[data-n=audit]').textContent = audit().length;
