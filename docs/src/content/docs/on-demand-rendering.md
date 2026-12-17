@@ -41,8 +41,9 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 
 Each request gets its own `(random n)` sequence, seeded from the system, so
 an on-demand page, endpoint, action or middleware sees different values on
-every request. A build starts from Chez's fixed seed, so a prerendered page
-that uses `random` comes out the same each build. For anything secret, such
+every request. `chezstro build` starts from Chez's fixed seed, so a
+prerendered page that uses `random` comes out the same each build (in
+`chezstro dev`, a rebuild after an edit may differ). For anything secret, such
 as tokens, use `/dev/urandom` rather than `random`.
 
 ## Streaming
