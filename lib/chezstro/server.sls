@@ -21,7 +21,7 @@
           send-stream client-http11?  ; chezstro-2tg.8
           toolbar-module  ; chezstro-ui2.9
           canonical-page-path  ; chezstro-a7o
-          bad-request-target?)  ; chezstro-u94
+          bad-request-target? method-token?)  ; chezstro-u94
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -717,6 +717,12 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 ;; chezstro-u94
   (define (bad-request-target? target)
     (exists (lambda (c) (or (char<? c #\x21) (char=? c #\x7f))) (string->list target)))
+  ;; RFC 9110's tchar
+  (define (method-token? m)
+    (and (> (string-length m) 0)
+         (for-all (lambda (c) (or (and (char<? c #\x80) (or (char-alphabetic? c) (char-numeric? c)))
+                                  (memv c (string->list "!#$%&'*+-.^_`|~"))))
+                  (string->list m))))
 
   (define (handle-connection client handler)
     (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
@@ -737,7 +743,9 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                (if (or (< (length parts) 2)
                        ;; chezstro-u94: no control bytes in the target (a bare CR in
                        ;; the query would reach a Location header and the log)
-                       (bad-request-target? (cadr parts)))
+                       (bad-request-target? (cadr parts))
+                       ;; and a method of token characters (it's logged, and pages see it)
+                       (not (method-token? (car parts))))
                    (respond client 400 "text/plain" "bad request" #f)
                    (let* ([headers (parse-headers head)]
                           ;; every Connection header, as comma-separated tokens
