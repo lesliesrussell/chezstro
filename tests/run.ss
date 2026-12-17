@@ -12,7 +12,7 @@
         (only (chezstro container) open-container render-component render-page render-page-html container-request)   ; chezstro-ui2.12
         (only (chezstro content) fetch-text)  ; chezstro-pfu.6
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
-        (only (chezstro runtime) livereload-js framework-adapters prefetch-js islands-runtime-js)  ; chezstro-2tg.2, chezstro-2tg.1, chezstro-hm4
+        (only (chezstro runtime) livereload-js framework-adapters prefetch-js islands-runtime-js dev-toolbar-js)  ; chezstro-2tg.2, chezstro-2tg.1, chezstro-hm4
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
         (only (chezstro island-modules) ssr-styles)  ; chezstro-l56
         (only (chezstro island-ssr) island-ssr-script)  ; chezstro-qww
@@ -3303,6 +3303,11 @@
 
 ;; chezstro-hm4
 (group "island runtime"
+  ;; chezstro-ydf
+  (test "the toolbar finds an island (display:contents, no box) by its contents"
+        (map (lambda (s) (contains? dev-toolbar-js s))
+             '("range.selectNodeContents(el)" "const r = boxOf(el);   // chezstro-ydf: scrollIntoView" "el.scrollIntoView("))
+        '(#t #t #f))
   ;; chezstro-2yc
   (test "Node finds /_chezstro/ modules in the rendering project (its folder), not above the importing file"
         (list (contains? island-ssr-script "new URL('.chezstro-cache/ssr/_chezstro/', pathToFileURL(process.cwd() + '/'))")

@@ -648,8 +648,16 @@ export default (el, Component, props) => {
   function clearOutlines() {
     outlines.splice(0).forEach((o) => o.remove());
   }
+  // chezstro-ydf: an island is display:contents, with no box of its own:
+  // it's where its contents are (a client-only one may have none yet)
+  function boxOf(el) {
+    if (el.getClientRects().length) return el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect();
+  }
   function outline(el, label, color) {
-    const r = el.getBoundingClientRect();
+    const r = boxOf(el);   // chezstro-ydf
     const o = document.createElement('div');
     o.setAttribute('aria-hidden', 'true');
     Object.assign(o.style, {
@@ -668,7 +676,8 @@ export default (el, Component, props) => {
   }
 
   function goTo(el) {
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const r = boxOf(el);   // chezstro-ydf: scrollIntoView can't move to a box-less island
+    scrollTo({ top: scrollY + r.top + r.height / 2 - innerHeight / 2, left: scrollX + r.left + r.width / 2 - innerWidth / 2, behavior: 'smooth' });
     clearOutlines();
     setTimeout(() => outline(el, describe(el), '#ff8a65'), 350);
   }
