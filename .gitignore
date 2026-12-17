@@ -17,3 +17,6 @@ tests/.tmp/
 
 # chezstro-7n4: image cache
 .chezstro-cache/
+
+# chezstro-cbf: chez-wasm copied by `just chez-wasm`
+.chez-wasm/

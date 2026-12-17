@@ -7,6 +7,10 @@ chezstro := justfile_directory() / "bin/chezstro"
 example := "examples/blog"
 docs := "docs" # chezstro-vcg.2
 
+# chezstro-cbf: Scheme islands' browser runtime, staged by `just chez-wasm`
+# (an already-set CHEZSTRO_CHEZ_WASM wins)
+export CHEZSTRO_CHEZ_WASM := env("CHEZSTRO_CHEZ_WASM", justfile_directory() / ".chez-wasm")
+
 # List available recipes
 [default]
 [private]
@@ -17,6 +21,28 @@ default:
 [group('dev')]
 dev site=example *args:
     {{ chezstro }} dev {{ site }} {{ args }}
+
+# chezstro-cbf
+# Copy a chez-wasm build into .chez-wasm/ for Scheme islands (from ../chez-wasm, or `just chez-wasm path/to/it`)
+[group('dev')]
+chez-wasm repo='../chez-wasm':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    src="{{ repo }}"
+    out="{{ justfile_directory() }}/.chez-wasm"
+    files="target/release/chez-wasm target/wasm32-unknown-unknown/release/chez_wasm.wasm petite.boot scheme.boot browser/runtime.js browser/ffi.ss"
+    for f in $files; do
+        if [ ! -f "$src/$f" ]; then
+            echo "no $src/$f: build chez-wasm there first (cargo build --release && cargo build --release --lib --target wasm32-unknown-unknown)" >&2
+            exit 1
+        fi
+    done
+    rm -rf "$out"
+    mkdir -p "$out/bin" "$out/share/chez-wasm"
+    cp "$src/target/release/chez-wasm" "$out/bin/"
+    cp "$src/target/wasm32-unknown-unknown/release/chez_wasm.wasm" "$out/share/chez-wasm/kernel.wasm"
+    cp "$src/petite.boot" "$src/scheme.boot" "$src/browser/runtime.js" "$src/browser/ffi.ss" "$out/share/chez-wasm/"
+    echo "chez-wasm copied into $out; just recipes use it (elsewhere: export CHEZSTRO_CHEZ_WASM=$out)"
 
 # Serve an already-built site's dist/
 [group('dev')]
@@ -113,10 +139,11 @@ clean:
     rm -rf examples/showcase/dist examples/showcase/ticket-email.html # chezstro-i45
 
 # chezstro-7n4
-# Remove build artifacts AND the caches (and the showcase's node_modules)
-[confirm('Delete the caches too (images are re-encoded on the next build) and the showcase node_modules?')]
+# Remove build artifacts AND the caches (and the showcase's node_modules and .chez-wasm/)
+[confirm('Delete the caches too (images are re-encoded on the next build), the showcase node_modules and .chez-wasm/?')]
 [group('clean')]
 clean-all: clean
     rm -rf examples/blog/.chezstro-cache templates/*/.chezstro-cache # chezstro-r4d.1
     rm -rf docs/.chezstro-cache # chezstro-vcg.2
     rm -rf examples/showcase/.chezstro-cache examples/showcase/node_modules # chezstro-i45
+    rm -rf .chez-wasm # chezstro-cbf: `just chez-wasm` copies it again

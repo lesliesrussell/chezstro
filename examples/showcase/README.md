@@ -16,8 +16,10 @@ just showcase-email     # render the ticket email through the Container API
 ```
 
 It needs Node.js for the islands, Tailwind and Sass, libsodium for the
-server island (`brew install libsodium`), and chez-wasm for the Scheme island
-(its `bin/` on the `PATH`, or `CHEZSTRO_CHEZ_WASM` set to its folder). The first build downloads the two
+server island (`brew install libsodium`), and chez-wasm for the Scheme island:
+`just chez-wasm` copies a build of it from `../chez-wasm` (or `just chez-wasm
+path/to/it`) into `.chez-wasm/`, which every `just` recipe uses. Outside `just`,
+put chez-wasm's `bin/` on the `PATH` or set `CHEZSTRO_CHEZ_WASM` to its folder. The first build downloads the two
 Google fonts into `.chezstro-cache/fonts/`; later builds work offline.
 
 The site needs a server: the ticket shop, the live page, backstage and the
