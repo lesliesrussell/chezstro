@@ -51,6 +51,10 @@ See [Creating a project](../creating-a-project/) for more.
 In a terminal, `dev` takes one-letter commands: `o` and Enter opens the
 browser, `r` rebuilds, `q` quits and `h` lists them.
 
+`dev` builds into `.chezstro-cache/dev/`, never your `dist/`: what `chezstro
+build` made (no drafts, its CSP, its server bundle) stays as it was, for
+`preview` and deploys.
+
 ## The dev toolbar
 
 HTML pages that `dev` renders (built or on demand, not endpoints, error

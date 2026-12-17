@@ -380,7 +380,7 @@
   (test "request methods are tokens"
         (map method-token? (list "GET" "M-SEARCH" "PO\rST" "G\x1b;ET" "GET\t/x" "" "G\xe9;T"))
         '(#t #t #f #f #f #f #f))
-  ;; chezstro-a7o
+;; chezstro-a7o
   (test "an on-demand page's canonical URL stays on the site"
         (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
               (canonical-page-path "/b" "/a//b") (canonical-page-path "/" "/x") (canonical-page-path "/" "//"))
@@ -749,6 +749,17 @@
           "Jü x")
     (test-error "form needs urlencoded" (go "POST" "/form/" "form.ss" '() '() "n=1") "x-www-form-urlencoded")
     (test-error "header injection rejected" (go "GET" "/inj/" "inj.ss" '()) "CR, LF"))
+  ;; chezstro-dkj
+  (let* ([root (make-project "dev-out" '(("src/content/posts/a.md" . "---\ntitle: A\ndraft: true\n---\nx")
+                                        ("src/pages/index.ss" . "`(p ,(number->string (length (get-collection \"posts\"))))")))]
+         [_ (build-site root)]
+         [before (directory-list (path-join root "dist"))]
+         [r (parameterize ([build-out-dir-override (dev-out-dir root)]) (build-site root #t))])
+    (test "dev builds into the cache, leaving the build's dist/ alone"
+          (list (build-result-out-dir r) (equal? (directory-list (path-join root "dist")) before)
+                (contains? (read-file-string (path-join root "dist/index.html")) "<p>1</p>")
+                (contains? (read-file-string (path-join (dev-out-dir root) "index.html")) "<p>1</p>"))
+          (list (path-join root ".chezstro-cache" "dev") #t #f #t)))
   ;; chezstro-hxn
   (let* ([root (make-project "ssr2"
                  '(("chezstro.config.ss" . "((output . server) (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\")))))))")

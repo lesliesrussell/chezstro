@@ -23,6 +23,7 @@
           canonical-page-path  ; chezstro-a7o
           encode-decoded-path  ; chezstro-b7m
           serve-request  ; chezstro-m3c: for tests
+          dev-out-dir  ; chezstro-dkj
           fresh-random-seed  ; chezstro-n6c
           bad-request-target? method-token?)  ; chezstro-u94
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
@@ -1303,6 +1304,13 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                        (scan (+ i 1) '()))]
                     [else (scan (+ i 1) (cons (bytevector-u8-ref buf i) acc))]))]))))))))
 
+;; chezstro-dkj
+  ;; Where dev builds: never the build's dist/, which keeps what `chezstro
+  ;; build` made (no drafts, its CSP, its server bundle), as in Astro. The
+  ;; cache's manifests and island key belong to that build too, so a build
+  ;; with this override leaves them alone.
+  (define (dev-out-dir root) (path-join root ".chezstro-cache" "dev"))
+
   (define (serve-dev root host port . options)   ; chezstro-r4d.7: (open . #t) (hotkeys . #t)
     (set! serialize-renders? #t)   ; chezstro-pfu.7.1
     (let ([dev-nonce (number->string (time-second (current-time)) 36)]   ; chezstro-2tg.2
@@ -1326,7 +1334,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
         (set! build-id (+ build-id 1))
         (guard (c [#t (set! last-error (condition->string c))
                       (log-line (current-output-port) "\n  build failed:\n  ~a\n\n" (string-replace-all last-error "\n" "\n  "))])
-          (let* ([r (build-site root #t)]
+          (let* ([r (parameterize ([build-out-dir-override (dev-out-dir root)])   ; chezstro-dkj
+                      (build-site root #t))]
                  [config (project-config (build-result-project r))])   ; chezstro-hxn: after hooks
             (set! out-dir (build-result-out-dir r))
             (set! project (build-result-project r))
