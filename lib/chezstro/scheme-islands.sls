@@ -15,7 +15,8 @@
           file-fingerprint
           ;; chezstro-88b.2
           scheme-island-source scheme-island-parts compile-scheme-island compile-scheme-support
-          shared-forms browser-forms)
+          shared-forms browser-forms
+          render-scheme-island scheme-props->string)   ; chezstro-88b.3
   (import (chezscheme) (chezstro util) (chezstro context)
           (only (chezstro csp) sha256))
 
@@ -356,6 +357,51 @@
             `((let ()
                 (include ,(absolute file))
                 (chezstro-island-define! ,name ,(if render? 'render #f) ,(if mount? 'mount #f)))))))))
+
+;; chezstro-88b.3
+  ;; ------------------------------------------------------------ the server
+  ;; Islands' render procedures run here, in Chez, with what they have in
+  ;; the browser that isn't the DOM (prop). One environment for every
+  ;; island (copies get slower with each one made): an island's file is
+  ;; evaluated inside (let () ...), so its definitions stay its own.
+  (define native-env #f)
+  (define render-lock (make-mutex))
+  (define renderers (make-hashtable string-hash string=?))   ; file text -> render, or #f
+
+  ;; island name, props -> its SXML, or #f when it doesn't render
+  (define (render-scheme-island name props)
+    (let* ([file (or (scheme-island-source name) (fail "island ~a: no src/islands/~a.ss" name name))]
+           [text (read-file-string file)]
+           [render
+            (with-mutex render-lock
+              (unless native-env
+                (let ([e (copy-environment (scheme-environment) #t)])
+                  (for-each (lambda (f) (eval f e)) shared-forms)
+                  (set! native-env e)))
+              (if (hashtable-contains? renderers text)
+                  (hashtable-ref renderers text #f)
+                  (let-values ([(render? mount?) (scheme-island-parts file)])
+                    (let ([r (and render?
+                                  (guard (c [#t (fail "island ~a (src/islands/~a.ss) failed to load: ~a" name name (condition->string c))])
+                                    (eval `(let () ,@(read-forms* file) render) native-env)))])
+                      (unless (or (not r) (procedure? r))
+                        (fail "island ~a: render must be a procedure of props" name))
+                      (hashtable-set! renderers text r)
+                      r))))])
+      (and render
+           (guard (c [#t (fail "island ~a (src/islands/~a.ss): render failed: ~a" name name (condition->string c))])
+             (render props)))))
+
+  ;; props as the browser reads them back: Scheme data, written
+  (define (scheme-props->string props)
+    (define (datum? x)
+      (cond [(pair? x) (and (datum? (car x)) (datum? (cdr x)))]
+            [(vector? x) (for-all datum? (vector->list x))]
+            [else (or (null? x) (string? x) (symbol? x) (boolean? x) (char? x) (bytevector? x)
+                      (and (number? x) (exact? x)) (flonum? x))]))
+    (unless (and (list? props) (datum? props))
+      (fail "a Scheme island's props are a list of Scheme data (an alist like ((start . 5))), not ~s" props))
+    (format "~s" props))
 
   ;; ffi.ss and the registry, compiled once for every island
   (define (compile-scheme-support)

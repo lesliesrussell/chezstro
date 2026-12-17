@@ -30,7 +30,8 @@
           (only (chezstro fonts) expand-font)   ; chezstro-2tg.5
           (only (chezstro assets) expand-stylesheet expand-script)   ; chezstro-ui2.1, chezstro-ui2.2
           (only (chezstro island-modules) island-module island-ssr-module)   ; chezstro-ui2.2, chezstro-ui2.5
-          (chezstro island-ssr))   ; chezstro-2tg.1
+          (chezstro island-ssr)   ; chezstro-2tg.1
+          (only (chezstro scheme-islands) render-scheme-island scheme-props->string require-chez-wasm))   ; chezstro-88b.3
 
   ;; chezstro-pfu.7.1
   ;; The registry is per thread: a build fills one, its project keeps it,
@@ -249,8 +250,10 @@
       (unless (member client '("load" "idle" "visible" "media" "only"))
         (error 'island "client must be load, idle, visible, media or only" client))
       ;; chezstro-apz
-      (when (and framework (not (member framework '("react" "preact" "vue" "svelte" "solid"))))
-        (error 'island "framework must be react, preact, vue, svelte or solid" framework))
+      (when (and framework (not (member framework '("react" "preact" "vue" "svelte" "solid" "scheme"))))   ; chezstro-88b.3
+        (error 'island "framework must be react, preact, vue, svelte, solid or scheme" framework))
+      (if (equal? framework "scheme")
+          (expand-scheme-island node name client static? island-props media)   ; chezstro-88b.3
       ;; chezstro-2tg.1: framework components render on the server (Node);
       ;; with no client they stay HTML, with client "only" browser-only
       (let* ([prefix (and (member framework '("react" "svelte" "solid")) (next-island-prefix!))]   ; chezstro-ui2.14, chezstro-ui2.5
@@ -290,7 +293,35 @@
              [(pair? (sxml-children node)) (expand-children (sxml-children node))]
              [(string=? client "only") '()]
              [ssr (list (call-component name ssr `(,(string->symbol name) (@ ,@(map (lambda (p) (list (car p) (cdr p))) island-props)))))]
-             [else '()])))))))
+             [else '()]))))))))
+
+;; chezstro-88b.3
+  ;; (island (@ (component "Counter") (framework "scheme") ...)): Counter.ss's
+  ;; render on the server, its mount in the browser (chez-wasm); with no
+  ;; client it's HTML only, and needs no chez-wasm
+  (define (expand-scheme-island node name client static? island-props media)
+    (let* ([props-text (scheme-props->string island-props)]
+           [_ (unless static? (require-chez-wasm (format "island ~a" name)))]
+           [html (and (not (string=? client "only")) (render-scheme-island name island-props))])
+      (cond
+        [static?
+         (unless html
+           (error 'island (format "island ~a has no client, so it's HTML only, but src/islands/~a.ss doesn't define render" name name)))
+         html]
+        [else
+         (note-island! name)
+         `(chez-island (@ (component ,name)
+                          (client ,client)
+                          ,@(if media `((media ,media)) '())
+                          (framework "scheme")
+                          ,@(if html '((ssr "")) '())
+                          (props "{}")
+                          (scheme-props ,props-text)
+                          ,@(transition-attrs (filter (lambda (a) (memq (car a) '(transition-name transition-persist id)))
+                                                      (sxml-attrs node))))
+            ,@(cond [html (list html)]
+                    [(pair? (sxml-children node)) (expand-children (sxml-children node))]
+                    [else '()]))])))
 
 ;; chezstro-pfu.4
   ;; (server-island (@ (component "Name") (props alist)) fallback ...)

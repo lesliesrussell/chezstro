@@ -3328,6 +3328,37 @@
                          (ul (li "a") (li (@ (data-n 7)) sym)) (script "a<b") (style "p>i{}") (*comment* "c") ((b "x") (i "y")) "t")])
             (map (lambda (n) (string=? ((eval 'sxml->html env) n) (sxml->html n))) nodes)))
         '(#t #t #t #t #t #t #t))
+;; chezstro-88b.3
+  (let ([root (make-project "si-ssr" '(("src/islands/Counter.ss" . ";; a counter\n(define (helper n) (* n 2))\n(define (render props) `(p (@ (class \"c\")) ,(helper (prop props 'start 0))))\n(define (mount root props) (dom-on root \"click\" (lambda (e) e)))")
+                                       ("src/islands/Only.ss" . "(define (mount root props) #f)")
+                                       ("src/islands/Boom.ss" . "(define (render props) (car props))")))])
+    (define (page x) (in-project root (lambda () (sxml->html (expand-sxml x)))))
+    (define (page/no-chez-wasm x) (parameterize ([current-root root]) (with-chez-wasm "/nope" (lambda () (sxml->html (expand-sxml x))))))
+    (test "the server renders a Scheme island; the browser gets its props as Scheme data"
+          (page '(island (@ (component "Counter") (framework "scheme") (client "visible") (props ((start . 5) (label . "a\"b"))))))
+          "<chez-island component=\"Counter\" client=\"visible\" framework=\"scheme\" ssr=\"\" props=\"{}\" scheme-props=\"((start . 5) (label . &quot;a\\&quot;b&quot;))\"><p class=\"c\">10</p></chez-island>")
+    (test "with no client it's HTML only, and needs no chez-wasm"
+          (page/no-chez-wasm '(div (island (@ (component "Counter") (framework scheme) (props ((start . 1)))))))
+          "<div><p class=\"c\">2</p></div>")
+    (test "client only: the browser renders it"
+          (page '(island (@ (component "Counter") (framework "scheme") (client "only"))))
+          "<chez-island component=\"Counter\" client=\"only\" framework=\"scheme\" props=\"{}\" scheme-props=\"()\"></chez-island>")
+    (test "an island without render shows the island's children until it mounts"
+          (page '(island (@ (component "Only") (framework "scheme") (client "load")) (p "loading")))
+          "<chez-island component=\"Only\" client=\"load\" framework=\"scheme\" props=\"{}\" scheme-props=\"()\"><p>loading</p></chez-island>")
+    (test "its definitions don't leak to other islands or pages"
+          (in-project root (lambda () (eval '(top-level-bound? 'helper) (interaction-environment))))
+          #f)
+    (test-error "an HTML-only island needs render"
+                (page '(island (@ (component "Only") (framework "scheme")))) "src/islands/Only.ss doesn't define render")
+    (test-error "a hydrated island needs chez-wasm"
+                (page/no-chez-wasm '(island (@ (component "Counter") (framework "scheme") (client "load")))) "island Counter is a Scheme island")
+    (test-error "a render error names the island" (page '(island (@ (component "Boom") (framework "scheme"))))
+                "island Boom (src/islands/Boom.ss): render failed")
+    (test-error "props must be Scheme data" (page `(island (@ (component "Counter") (framework "scheme") (client "load") (props ((f . ,car))))))
+                "a Scheme island's props are a list of Scheme data")
+    (test-error "a missing island says which file" (page '(island (@ (component "Gone") (framework "scheme"))))
+                "no src/islands/Gone.ss"))
   (test "prop reads an alist, with a default"
         (let ([env (copy-environment (scheme-environment) #t)])
           (for-each (lambda (f) (eval f env)) shared-forms)
