@@ -3285,6 +3285,11 @@
 
 ;; chezstro-hm4
 (group "island runtime"
+  ;; chezstro-2yc
+  (test "Node finds /_chezstro/ modules in the rendering project (its folder), not above the importing file"
+        (list (contains? island-ssr-script "new URL('.chezstro-cache/ssr/_chezstro/', pathToFileURL(process.cwd() + '/'))")
+              (contains? island-ssr-script "new URL('..', dir)"))
+        '(#t #f))
   (test "an island that leaves the page is unmounted, unless it comes back in the same swap (persist)"
         (map (lambda (s) (contains? islands-runtime-js s))
              '("disconnectedCallback()" "queueMicrotask(() => { if (!this.isConnected) this.teardown(); })" "this.unmount?.()"))

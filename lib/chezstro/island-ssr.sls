@@ -46,11 +46,14 @@ const load = async (name) => {
 // project's .chezstro-cache/ssr/_chezstro/, which chezstro writes first.
 // A module is there only when the site serves it; .base holds the site's
 // base, which the import must start with.
+// chezstro-2yc: the project is the one rendering: this process runs in its
+// folder (one per project), so a helper outside it (a monorepo's shared
+// code) finds this project's modules, never another's above it
 function chezstroResolve(spec, ctx, next) {
   const m = /^(\\/(?:[^?#]*\\/)?)_chezstro\\/([\\w.-]+\\.js)(?:[?#].*)?$/.exec(spec);
   if (!m || !ctx.parentURL || !ctx.parentURL.startsWith('file:')) return next(spec, ctx);
-  for (let dir = new URL('.', ctx.parentURL); ;) {
-    const stubs = new URL('.chezstro-cache/ssr/_chezstro/', dir);
+  {
+    const stubs = new URL('.chezstro-cache/ssr/_chezstro/', pathToFileURL(process.cwd() + '/'));
     const base = fileURLToPath(new URL('.base', stubs));
     if (existsSync(base)) {
       const b = readFileSync(base, 'utf8');
@@ -63,9 +66,6 @@ function chezstroResolve(spec, ctx, next) {
       throw new Error(spec + (why ? \" isn't on this site: \" + why
         : \" is one of chezstro's browser modules, with no server version: import it from a script, or give the island (client \\\"only\\\")\"));
     }
-    const up = new URL('..', dir);
-    if (up.href === dir.href) break;
-    dir = up;
   }
   return next(spec, ctx);
 }
@@ -74,7 +74,7 @@ try {
   const mod = await import('node:module');
   if (mod.registerHooks) mod.registerHooks({ resolve: chezstroResolve });
   else if (mod.register) mod.register('data:text/javascript,' + encodeURIComponent(
-    \"import { existsSync, readFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';\\n\" +
+    \"import { existsSync, readFileSync } from 'node:fs'; import { fileURLToPath, pathToFileURL } from 'node:url';\\n\" +
     'export ' + chezstroResolve.toString().replace('function chezstroResolve', 'function resolve')));
 } catch {}
 
