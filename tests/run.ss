@@ -365,6 +365,11 @@
 ;; ------------------------------------------------------------ server helpers
 (group "server"
   (test "decode" (decode-url-path "/a%20b/caf%C3%A9?q=1#h") "/a b/café")
+  ;; chezstro-a7o
+  (test "an on-demand page's canonical URL stays on the site"
+        (list (canonical-page-path "/" "//evil.com") (canonical-page-path "/b/" "//evil.com")
+              (canonical-page-path "/b" "/a//b") (canonical-page-path "/" "/x") (canonical-page-path "/" "//"))
+        '("/evil.com/" "/b/evil.com/" "/b/a/b/" "/x/" "/"))
   (test "mime" (mime-type "x/y.CSS") "text/css; charset=utf-8")
   (test "mime fallback" (mime-type "x.bin") "application/octet-stream")
   (test "NUL rejected" (resolve-request-path "examples/blog/dist" (decode-url-path "/a%00%0d%0aSet-Cookie:x") "/") '(not-found . #f))
@@ -732,7 +737,36 @@
     (test "headers kept with redirect" (response-headers (go "POST" "/sub/" "sub.ss"))
           '(("Set-Cookie" . "s=1; Path=/") ("X-A" . "a") ("Location" . "/thanks/")))
     (test-error "framing headers rejected" (go "GET" "/frame/" "frame.ss") "sets this header itself")
-    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b="))
+    (test "cookie + kept" (response-body (go "GET" "/cookie/" "cookie.ss" '(("cookie" . "t=a+b%3D")))) "a+b=")
+    ;; chezstro-cgd
+    (test "a locale's missing on-demand page falls back to the fallback locale's"
+          (map (lambda (path) (on-demand-fallback p path "/")) '("/fr/cookie/" "/fr/nope/" "/cookie/" "/fr/dash/" "/fr/"))
+          '("/cookie/" #f #f #f #f)))
+  ;; chezstro-cgd
+  (let* ([root (make-project "i18n-od-base"
+                 '(("chezstro.config.ss" . "((base . \"/b/\") (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))")
+                   ("src/pages/index.ss" . "`(p (a (@ (href \"/b/fr/live/\")) \"live\") (a (@ (href \"/b/fr/gone/deep/\")) \"gone\"))")
+                   ("src/pages/fr/index.ss" . "\"fr\"")
+                   ("src/pages/live.ss" . "(define prerender #f)\n\"live\"")
+                   ;; chezstro-cgd: review fixes
+                   ("src/pages/[slug].ss" . "(define prerender #f)\n\"slug\"")
+                   ("src/pages/api/[id].json.ss" . "(define prerender #f)\n(define (GET) \"{}\")")
+                   ("src/pages/about.ss" . "`(p (a (@ (href \"/b/fr/api/3.json\")) \"api\"))")))]
+         [p (build-result-project (build-site root))])
+    (test "with a base, the fallback keeps it, straight to the canonical URL"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr/live/" "/fr/live/" "/b/fr/live"))
+          '("/b/live/" #f "/b/live/"))
+    ;; chezstro-cgd: //evil.com would be another host
+    (test "no fallback for a path with an empty segment"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr//evil.com/" "/b/fr//live/" "/b/fr/evil.com/"))
+          '(#f #f "/b/evil.com/"))
+    (test "endpoints don't fall back"
+          (on-demand-fallback p "/b/fr/api/3.json" "/b/")
+          #f)
+    (let-values ([(problems pages) (check-site root)])
+      (test "check: a link to a fallback locale's on-demand page is fine, not to an endpoint"
+            (map problem-message problems)
+            '("broken link /b/fr/api/3.json" "broken link /b/fr/gone/deep/"))))
   (let ([root (make-project "i18n-file"
                 '(("chezstro.config.ss" . "((format . file) (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (prefix-default-locale . #t))))")
                   ("src/pages/en/index.ss" . "(locale-url \"fr\")")))])
@@ -789,6 +823,21 @@
     (test "transform-html only on html" (out "data.json") "{}")
     (test "dev-request middleware" (list (dev-middleware "GET" "/api/ping") (dev-middleware "GET" "/x"))
           '((200 "application/json" "{}") #f)))
+;; chezstro-ase
+  (let* ([root (make-project "devhook"
+                 '(("chezstro.config.ss" . "((integrations . (\"src/integrations/h.ss\")))")
+                   ("src/integrations/h.ss" . "(integration \"h\" 'dev-request (lambda (m p) (list 200 \"text/plain\" (format \"~a ~a\" (dev-mode?) (length (get-collection \"notes\"))))))")
+                   ("src/content/notes/a.md" . "---\ntitle: A\n---\nx")
+                   ("src/content/notes/b.md" . "---\ntitle: B\ndraft: true\n---\nx")
+                   ("src/pages/index.ss" . "\"x\"")))]
+         [p (open-project root #t)])
+    (test "dev-request hooks run as pages do in dev: drafts included"
+          (caddr (dev-middleware "GET" "/x" p))
+          "#t 2")
+    ;; chezstro-ase
+    (test "a project without dev-request hooks answers nothing"
+          (dev-middleware "GET" "/x" (open-project (make-project "devhook-none" '(("src/pages/index.ss" . "\"x\""))) #t))
+          #f))
   (let ([root (make-project "nositemap" '(("chezstro.config.ss" . "((site . \"https://e.x\") (sitemap . #f))")
                                           ("src/pages/index.ss" . "\"x\"")))])
     (build-site root)
