@@ -3315,6 +3315,7 @@
     (write-file-string (path-join root "src/islands/Counter.ss") "(define (render props) 'BAD)")
     (test-error "a compile error says what chez-wasm said" (compile) "Exception in read: unexpected end-of-file")
     (test "and adds no module (the last good one stays)" (length (filter (lambda (f) (string-suffix? ".pb" f)) (directory-list (path-join root ".chezstro-cache/scheme-islands")))) 1)
+    (test "nor leaves its scratch files" (filter (lambda (f) (not (string-suffix? ".pb" f))) (directory-list (path-join root ".chezstro-cache/scheme-islands"))) '())   ; chezstro-88b.5
     (test "the runtime: ffi.ss and chezstro's registry"
           (let ([text (read-file-string (in-project root compile-scheme-support))])
             (list (contains? text (format "(include ~s)" (path-join cli-prefix "share/chez-wasm/ffi.ss")))
@@ -3325,7 +3326,7 @@
           (eval '(define (js-global) 0) env) (eval '(define (js-get o n) 0) env)
           (for-each (lambda (f) (eval f env)) browser-forms)
           (let ([nodes '((p (@ (class "x" "y") (hidden #t) (gone #f) (title "a\"b<")) "1<2 & 3" (br) (*raw* "<i>r</i>") 42 #\<)
-                         (ul (li "a") (li (@ (data-n 7)) sym)) (script "a<b") (style "p>i{}") (*comment* "c") ((b "x") (i "y")) "t")])
+                         (ul (li "a") (li (@ (data-n 7) (class ("" "a" #f ""))) sym)) (script "a<b") (style "p>i{}") (*comment* "c") ((b "x") (i "y")) "t")])
             (map (lambda (n) (string=? ((eval 'sxml->html env) n) (sxml->html n))) nodes)))
         '(#t #t #t #t #t #t #t))
 ;; chezstro-88b.3
@@ -3359,6 +3360,9 @@
           #t)
     (test-error "a render error names the island" (page '(island (@ (component "Boom") (framework "scheme"))))
                 "island Boom (src/islands/Boom.ss): render failed")
+    (test "an HTML-only island's props are only for its render: any value"   ; chezstro-88b.5
+          (page `(island (@ (component "Counter") (framework "scheme") (props ((start . 2) (f . ,car))))))
+          "<p class=\"c\">4</p>")
     (test-error "props must be Scheme data" (page `(island (@ (component "Counter") (framework "scheme") (client "load") (props ((f . ,car))))))
                 "a Scheme island's props are a list of Scheme data")
     (test-error "a missing island says which file" (page '(island (@ (component "Gone") (framework "scheme"))))
@@ -3407,6 +3411,31 @@
     (test-error "an island with both a .js and a .ss source says to keep one"
                 (build (list counter '("src/islands/Counter.js" . "export default () => {}")) (cons "si-both" hydrated))
                 "island Counter has more than one source: Counter.ss and Counter.js")
+;; chezstro-88b.5
+    (test-error "pages rendered on demand need chez-wasm at build time: any island may hydrate there"
+                (let ([root (make-project "si-od" (list counter (cons "src/pages/index.ss" "(define prerender #f)\n`(p \"x\")")))])
+                  (with-chez-wasm "/nope" (lambda () (build-site root))))
+                "src/islands/Counter.ss (pages rendered on demand may hydrate it) is a Scheme island")
+    (let ([root (make-project "si-names" (list counter '("src/islands/lib/Deep.ss" . "(define (render p) 1)")))])
+      (parameterize ([current-root root])
+        (test "only the exact name of a file at the top of src/islands/ is an island"
+              (map (lambda (n) (and (scheme-island-source n) #t)) '("Counter" "counter" "lib/Deep" "../islands/Counter"))
+              '(#t #f #f #f))))
+    (let ([root (make-project "si-iso" '(("src/islands/Evil.ss" . "(define (render p) (prop p 'x))\n(set! prop (lambda args \"HIJACKED\"))")
+                                         ("src/islands/Good.ss" . "(define (render p) (prop p 'x \"real\"))")))])
+      (test "an island's set! doesn't reach another island"
+            (in-project root (lambda () (list (render-scheme-island "Evil" '()) (render-scheme-island "Good" '()))))
+            '("HIJACKED" "real")))
+    (let ([root (make-project "si-named-chezstro" '(("src/islands/chezstro.ss" . "(define (render p) 1)")))])
+      (test "an island named chezstro and the runtime keep their own modules"
+            (in-project root (lambda () (let ([a (compile-scheme-island "chezstro")] [b (compile-scheme-support)])
+                                          (reset-scheme-islands!)
+                                          (let ([a2 (compile-scheme-island "chezstro")] [b2 (compile-scheme-support)])
+                                            (list (string=? a b) (file-exists? a) (file-exists? b) (equal? a a2) (equal? b b2))))))
+            '(#f #t #t #t #t)))
+    (test-error "a Scheme island's name goes into URLs: letters, digits, - and _"   ; chezstro-88b.5
+                (build (list counter '("src/islands/It's.ss" . "(define (render p) 1)")) (cons "si-badname" hydrated))
+                "src/islands/It's.ss: a Scheme island's name is letters, digits, - and _")
     (test "a Scheme island's change remounts islands in dev"
           (islands-only-change? '(("i/Counter.ss" . 1)) '(("i/Counter.ss" . 2)) "i") #t))
   (test "prop reads an alist, with a default"

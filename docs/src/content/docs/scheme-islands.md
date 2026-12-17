@@ -45,9 +45,11 @@ WebAssembly.
 
 ## The island file
 
-`src/islands/<Name>.ss` defines `render`, `mount` or both. Its other
-definitions are its own: two islands can both define `helper`, and nothing
-an island defines reaches your pages.
+`src/islands/<Name>.ss` defines `render`, `mount` or both. The name is
+letters, digits, `-` and `_`, and `component` gives it exactly as the file
+is named. Its other definitions are its own: two islands can both define
+`helper`, and nothing an island defines (or `set!`s) reaches your pages or
+other islands on the server.
 
 - **`(render props)`** returns SXML, as a page does. It runs on the server
   and, for `(client "only")` islands, in the browser. Keep it to plain
@@ -110,7 +112,8 @@ looks for it as its release archive lays it out:
 
 Put its `bin/` on your `PATH`, or set `CHEZSTRO_CHEZ_WASM` to the prefix.
 `chezstro info` shows which one it found. A site whose Scheme islands are
-all HTML only builds without it.
+all HTML only builds without it, unless it has pages rendered on demand:
+those may hydrate any island, so the build compiles them all.
 
 The build compiles each island with chez-wasm's own compiler (in
 `.chezstro-cache/scheme-islands/`, so an unchanged island isn't compiled

@@ -1594,7 +1594,7 @@ exec \"$CHEZ\" -q --libdirs \"$DIR/lib\" --script \"$DIR/entry.ss\" \"$@\"
                                    (copy-file (path-join islands-dir rel) (path-join out-dir "_islands" rel)))))
                            (directory-walk islands-dir))
                  (emit-island-modules! out-dir)   ; chezstro-ui2.2
-                 (emit-scheme-islands! out-dir island-source)   ; chezstro-88b.4
+                 (emit-scheme-islands! out-dir island-source (pair? (project-on-demand project)))   ; chezstro-88b.4, chezstro-88b.5
                  ;; chezstro-px0: on-demand pages may use either runtime
                  (when (or (> (hashtable-size islands-used) 0) (pair? (project-on-demand project))
                            (server-islands-used))   ; chezstro-pfu.4: islands inside server islands

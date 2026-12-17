@@ -191,10 +191,10 @@
                 [(number? v) (number->string v)]
                 [(symbol? v) (symbol->string v)]
                 [(char? v) (string v)]
-                [(list? v) (let loop ([xs (filter (lambda (x) x) v)] [acc ""])
-                             (cond [(null? xs) acc]
-                                   [(string=? acc "") (loop (cdr xs) (chezstro-value->string (car xs)))]
-                                   [else (loop (cdr xs) (string-append acc " " (chezstro-value->string (car xs))))]))]
+                ;; chezstro-88b.5: joined as the server joins them, "" included
+                [(list? v) (let ([xs (map chezstro-value->string (filter (lambda (x) x) v))])
+                             (if (null? xs) ""
+                                 (fold-left (lambda (acc s) (string-append acc " " s)) (car xs) (cdr xs))))]
                 [else (format "~a" v)]))
         (define (sxml->html node)
           (let-values ([(out get) (open-string-output-port)])
@@ -250,15 +250,19 @@
                    [text (dom-attr root "scheme-props")]
                    [props (if text (read (open-input-string text)) '())])
               (unless entry (js-release! root) (error 'chezstro (format "island ~a isn't loaded" name)))
-              (when (and (car entry) (not (dom-attr root "ssr")))
-                (dom-render! root ((car entry) props)))
-              (let ([subs '()] [done #f])
-                (dynamic-wind
-                  (lambda () (set! chezstro-subscriptions '()))
-                  (lambda () (set! done (if (cdr entry) ((cdr entry) root props) #f)))
-                  (lambda () (set! subs chezstro-subscriptions) (set! chezstro-subscriptions #f)))
-                (hashtable-set! chezstro-mounted uid (list root done subs))
-                'mounted))))
+              ;; chezstro-88b.5: an island that fails keeps nothing: its
+              ;; listeners go, and so does its root
+              (set! chezstro-subscriptions '())
+              (guard (c [#t (for-each js-unlisten! chezstro-subscriptions)
+                            (set! chezstro-subscriptions #f)
+                            (js-release! root)
+                            (raise c)])
+                (when (and (car entry) (not (dom-attr root "ssr")))
+                  (dom-render! root ((car entry) props)))
+                (let* ([done (if (cdr entry) ((cdr entry) root props) #f)] [subs chezstro-subscriptions])
+                  (set! chezstro-subscriptions #f)
+                  (hashtable-set! chezstro-mounted uid (list root done subs))
+                  'mounted)))))
         (define (chezstro-unmount! uid)
           (let ([m (hashtable-ref chezstro-mounted uid #f)])
             (when m
@@ -269,9 +273,15 @@
             'unmounted)))))
 
   ;; src/islands/<name>.ss, or #f
+  ;; chezstro-88b.5: the name exactly as the file is named, at the top of
+  ;; src/islands/, as the build writes it out (lib/X or a case-insensitive
+  ;; file system's match would render here and be missing in the browser)
   (define (scheme-island-source name)
-    (let ([f (src-path "islands" (string-append name ".ss"))])
-      (and (file-regular? f) f)))
+    (let ([dir (src-path "islands")] [f (string-append (if (string? name) name "") ".ss")])
+      (and (island-name? name) (file-directory? dir)
+           (member f (directory-list dir))
+           (file-regular? (path-join dir f))
+           (path-join dir f))))
 
   (define (read-forms* file)
     (guard (c [#t (fail "~a: ~a" (relative file) (condition->string c))])
@@ -305,31 +315,38 @@
   ;; source text -> cache-dir/<stem>.<hash>.pb, compiled by chez-wasm's CLI
   ;; unless it's there; older <stem>.*.pb go. key: what else, changed,
   ;; recompiles (the text of the files source includes)
-  (define (compile-cached who stem key source)
+  ;; chezstro-88b.5: dir, so an island named like the runtime has its own
+  (define (compile-cached who dir stem key source)
     (let* ([home (require-chez-wasm who)]
            [hash (string-downcase
                    (hex (sha256 (string->utf8 (string-append source "\n" key "\n" (file-fingerprint (share home "scheme.boot"))))) 5))]
-           [dir (cache-dir)]
            [out (path-join dir (string-append stem "." hash ".pb"))])
       (with-mutex compile-lock
         (or (hashtable-ref compiled out #f)
             (begin
               (unless (file-regular? out)
                 (mkdir-p dir)
-                (let ([src (path-join dir (string-append stem "." hash ".ss"))]
-                      [log (path-join dir (string-append stem ".log"))])
+                ;; chezstro-88b.5: this process's own names, and the module
+                ;; renamed into place whole: a compile cut short leaves no module
+                (let* ([tmp (string-append stem "." hash "." (unique-suffix))]
+                       [src (path-join dir (string-append tmp ".ss"))]
+                       [part (path-join dir (string-append tmp ".part"))]
+                       [log (path-join dir (string-append tmp ".log"))])
                   (write-file-string src source)
                   (let ([status (system (format "cd ~a && exec ~a --boot ~a --boot ~a -e ~a >~a 2>&1"
                                                 (shell-quote (absolute (current-root)))
                                                 (shell-quote (path-join home "bin" "chez-wasm"))
                                                 (shell-quote (share home "petite.boot")) (shell-quote (share home "scheme.boot"))
-                                                (shell-quote (format "(compile-file ~s ~s)" src out))
+                                                (shell-quote (format "(compile-file ~s ~s)" src part))
                                                 (shell-quote log)))])
                     (delete-file src)
-                    (unless (and (eqv? status 0) (file-regular? out))
-                      (when (file-exists? out) (delete-file out))
-                      (fail "~a failed to compile with chez-wasm:\n  ~a" who
-                            (string-replace-all (string-trim (compile-log log)) "\n" "\n  ")))))
+                    (unless (and (eqv? status 0) (file-regular? part))
+                      (when (file-exists? part) (delete-file part))
+                      (let ([msg (string-replace-all (string-trim (compile-log log)) "\n" "\n  ")])
+                        (delete-file log)
+                        (fail "~a failed to compile with chez-wasm:\n  ~a" who msg)))
+                    (delete-file log)
+                    (rename-file part out)))
                 (for-each (lambda (f)
                             (when (and (string-prefix? (string-append stem ".") f) (string-suffix? ".pb" f)
                                        (not (string=? (path-join dir f) out))
@@ -352,7 +369,7 @@
     (let ([file (or (scheme-island-source name) (fail "no src/islands/~a.ss" name))])
       (let-values ([(render? mount?) (scheme-island-parts file)])
         (compile-cached
-          (format "island ~a (src/islands/~a.ss)" name name) name
+          (format "island ~a (src/islands/~a.ss)" name name) (cache-dir) name
           (read-file-string file)   ; its text: a change recompiles
           (forms->string
             `((let ()
@@ -362,10 +379,10 @@
 ;; chezstro-88b.3
   ;; ------------------------------------------------------------ the server
   ;; Islands' render procedures run here, in Chez, with what they have in
-  ;; the browser that isn't the DOM (prop). One environment for every
-  ;; island (copies get slower with each one made): an island's file is
-  ;; evaluated inside (let () ...), so its definitions stay its own.
-  (define native-env #f)
+  ;; the browser that isn't the DOM (prop). chezstro-88b.5: each island's
+  ;; text gets an environment of its own, so not even a set! reaches
+  ;; another island (copies get slower with each one made, but there's one
+  ;; per version of an island, not per page)
   (define render-lock (make-mutex))
   (define renderers (make-hashtable string-hash string=?))   ; file text -> render, or #f
 
@@ -375,16 +392,14 @@
            [text (read-file-string file)]
            [render
             (with-mutex render-lock
-              (unless native-env
-                (let ([e (copy-environment (scheme-environment) #t)])
-                  (for-each (lambda (f) (eval f e)) shared-forms)
-                  (set! native-env e)))
               (if (hashtable-contains? renderers text)
                   (hashtable-ref renderers text #f)
                   (let-values ([(render? mount?) (scheme-island-parts file)])
                     (let ([r (and render?
                                   (guard (c [#t (fail "island ~a (src/islands/~a.ss) failed to load: ~a" name name (condition->string c))])
-                                    (eval `(let () ,@(read-forms* file) render) native-env)))])
+                                    (let ([e (copy-environment (scheme-environment) #t)])   ; chezstro-88b.5
+                                      (for-each (lambda (f) (eval f e)) shared-forms)
+                                      (eval `(let () ,@(read-forms* file) render) e))))])
                       (unless (or (not r) (procedure? r))
                         (fail "island ~a: render must be a procedure of props" name))
                       (hashtable-set! renderers text r)
@@ -410,17 +425,31 @@
   (define (scheme-island-names)
     (let ([dir (src-path "islands")])
       (if (file-directory? dir)
-          (map path-root (filter (lambda (f) (and (string-suffix? ".ss" f) (file-regular? (path-join dir f))))
-                                 (directory-list dir)))
+          (map (lambda (f)
+                 (let ([n (path-root f)])
+                   ;; chezstro-88b.5: its name goes into a URL and a JavaScript string
+                   (unless (island-name? n)
+                     (fail "src/islands/~a: a Scheme island's name is letters, digits, - and _" f))
+                   n))
+               (filter (lambda (f) (and (string-suffix? ".ss" f) (file-regular? (path-join dir f))))
+                       (directory-list dir)))
           '())))
+  ;; chezstro-88b.5: as a server island's
+  (define (island-name? s)
+    (and (string? s) (> (string-length s) 0)
+         (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list s))))
 
   ;; End of a build: each island as _islands/<Name>.js, whose default export
   ;; is the URL of its compiled module beside it, and the runtime with the
   ;; adapter that boots it. Without chez-wasm nothing is written: pages that
   ;; hydrate a Scheme island have already said they need it.
   ;; other-source: name -> the island's JavaScript source, or #f
-  (define (emit-scheme-islands! out-dir other-source)
+  ;; chezstro-88b.5: on-demand?, pages render per request, after the build:
+  ;; any island may hydrate there, so chez-wasm can't be missing
+  (define (emit-scheme-islands! out-dir other-source on-demand?)
     (let ([names (scheme-island-names)] [home (chez-wasm-home)])
+      (when (and (not home) on-demand? (pair? names))
+        (require-chez-wasm (format "src/islands/~a.ss (pages rendered on demand may hydrate it)" (car names))))
       (for-each (lambda (n)
                   (let ([other (other-source n)])
                     (when other
@@ -473,7 +502,8 @@
       "  await modules.get(name)[1];\n"
       "  const uid = String(++next);\n"
       "  el.setAttribute('data-chz-scheme', uid);\n"
-      "  check(s.evaluate(`(chezstro-hydrate! \"${uid}\")`), `island ${name}`);\n"
+      "  try { check(s.evaluate(`(chezstro-hydrate! \"${uid}\")`), `island ${name}`); }\n"
+      "  catch (e) { el.removeAttribute('data-chz-scheme'); throw e; }   // chezstro-88b.5: it kept nothing\n"
       "  return () => { s.evaluate(`(chezstro-unmount! \"${uid}\")`); el.removeAttribute('data-chz-scheme'); };\n"
       "};\n"))
 
@@ -500,7 +530,7 @@
   ;; ffi.ss and the registry, compiled once for every island
   (define (compile-scheme-support)
     (let ([home (require-chez-wasm "the Scheme island runtime")])
-      (compile-cached "the Scheme island runtime" "chezstro"
+      (compile-cached "the Scheme island runtime" (path-join (cache-dir) "runtime") "chezstro"
                       (read-file-string (share home "ffi.ss"))
                       (string-append (format "(include ~s)\n" (share home "ffi.ss"))
                                      (forms->string browser-forms)))))

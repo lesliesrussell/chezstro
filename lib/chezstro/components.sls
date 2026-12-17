@@ -301,7 +301,7 @@
   ;; render on the server, its mount in the browser (chez-wasm); with no
   ;; client it's HTML only, and needs no chez-wasm
   (define (expand-scheme-island node name client static? island-props media)
-    (let* ([props-text (scheme-props->string island-props)]
+    (let* ([props-text (and (not static?) (scheme-props->string island-props))]   ; chezstro-88b.5: HTML only writes none
            ;; chezstro-88b.5: a build needs it; a page rendered per request uses what the build compiled
            [_ (unless (or static? (current-request)) (require-chez-wasm (format "island ~a" name)))]
            [html (and (not (string=? client "only")) (render-scheme-island name island-props))])
