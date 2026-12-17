@@ -20,7 +20,9 @@
           accepts-gzip? compressible-type? gzip-negotiate  ; chezstro-pfu.7.3
           send-stream client-http11?  ; chezstro-2tg.8
           toolbar-module  ; chezstro-ui2.9
-          canonical-page-path)  ; chezstro-a7o
+          canonical-page-path  ; chezstro-a7o
+          fresh-random-seed  ; chezstro-n6c
+          bad-request-target? method-token?)  ; chezstro-u94
   (import (chezscheme) (chezstro util) (chezstro html) (chezstro build) (chezstro context) (chezstro runtime)
           (chezstro redirects) (chezstro integrations)
           (chezstro request) (chezstro router)
@@ -680,6 +682,14 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
       (set! active-connections (- active-connections 1))
       (condition-signal slots-free)))
 
+;; chezstro-n6c
+  ;; A seed for random from /dev/urandom (1 .. 2^32-1), or the clock without it.
+  (define (fresh-random-seed)
+    (let ([n (guard (c [#t (+ (time-nanosecond (current-time)) (* 1000000000 (modulo (time-second (current-time)) 4)))])
+               (call-with-port (open-file-input-port "/dev/urandom")
+                 (lambda (p) (bytevector-u32-ref (get-bytevector-n p 4) 0 (endianness little)))))])
+      (+ 1 (modulo n 4294967295))))
+
   (define (serve-loop host port handler banner)
     (let-values ([(fd port) (open-listener host port)])
       (banner port)
@@ -689,6 +699,7 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
             (acquire-slot!)
             (fork-thread
               (lambda ()
+                (random-seed (fresh-random-seed))   ; chezstro-n6c: a thread starts with the same state as every other
                 (dynamic-wind
                   void
                   (lambda () (handle-connection client handler))
@@ -713,6 +724,17 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
           (loop))))
     (c-close fd))
 
+;; chezstro-u94
+  (define (bad-request-target? target)
+    (or (string=? target "")   ; two spaces in the request line
+        (exists (lambda (c) (or (char<? c #\x21) (char=? c #\x7f))) (string->list target))))
+  ;; RFC 9110's tchar
+  (define (method-token? m)
+    (and (> (string-length m) 0)
+         (for-all (lambda (c) (or (and (char<? c #\x80) (or (char-alphabetic? c) (char-numeric? c)))
+                                  (memv c (string->list "!#$%&'*+-.^_`|~"))))
+                  (string->list m))))
+
   (define (handle-connection client handler)
     (c-setsockopt client SOL_SOCKET SO_RCVTIMEO (timeval-bytes 1) 16)
     (c-setsockopt client SOL_SOCKET SO_SNDTIMEO (timeval-bytes 5) 16)   ; chezstro-hxn
@@ -729,7 +751,12 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
              (let* ([head (car req)]
                     [line (car (string-split head #\newline))]
                     [parts (string-split (string-trim line) #\space)])
-               (if (< (length parts) 2)
+               (if (or (< (length parts) 2)
+                       ;; chezstro-u94: no control bytes in the target (a bare CR in
+                       ;; the query would reach a Location header and the log)
+                       (bad-request-target? (cadr parts))
+                       ;; and a method of token characters (it's logged, and pages see it)
+                       (not (method-token? (car parts))))
                    (respond client 400 "text/plain" "bad request" #f)
                    (let* ([headers (parse-headers head)]
                           ;; every Connection header, as comma-separated tokens

@@ -39,6 +39,13 @@ build time and must be `#t` or `#f`. On-demand routes can be dynamic (`[id].ss`)
 | `(on-demand?)` | `(url-encode s)` |
 | | return `(stream-response (lambda (send) ...))` to [stream](#streaming) |
 
+Each request gets its own `(random n)` sequence, seeded from the system, so
+an on-demand page, endpoint, action or middleware sees different values on
+every request. `chezstro build` starts from Chez's fixed seed, so a
+prerendered page that uses `random` comes out the same each build (in
+`chezstro dev`, a rebuild after an edit may differ). For anything secret, such
+as tokens, use `/dev/urandom` rather than `random`.
+
 ## Streaming
 
 A page or endpoint rendered on demand can send its body in pieces, as they
