@@ -14,6 +14,7 @@
         (chezstro sodium) (chezstro server-islands)  ; chezstro-pfu.4
         (only (chezstro runtime) livereload-js framework-adapters prefetch-js)  ; chezstro-2tg.2, chezstro-2tg.1
         (only (chezstro fonts) parse-google-css)  ; chezstro-2tg.5
+        (only (chezstro island-ssr) island-ssr-script)  ; chezstro-qww
         (only (chezstro assets) script-sources script-needs-node? needs-node? stylesheet-sources stylesheet-manifest-file tailwind-import? tailwind-v4-import?))  ; chezstro-ui2.1
 
 (define filter-arg (let ([a (cdr (command-line))]) (and (pair? a) (car a))))
@@ -1959,6 +1960,8 @@
                        "  *Bad.tsx*) printf '\\001chz {\"id\":%s,\"error\":\"src/islands/Bad.tsx:1:2: Unexpected\"}\\n' \"$id\";;\n"
                        ;; chezstro-ui2.5
                        "  *Sv.svelte*) printf '\\001chz {\"id\":%s,\"js\":\"import \\\\\"svelte/internal/client\\\\\";export default 1;\",\"css\":\"b{x:y}\",\"imports\":[\"svelte/internal/client\"]}\\n' \"$id\";;\n"
+                       ;; chezstro-qww
+                       "  *Rt.tsx*) printf '\\001chz {\"id\":%s,\"js\":\"import{actions}from\\\\\"/b/_chezstro/actions.js\\\\\";export default 1;\",\"imports\":[\"/b/_chezstro/actions.js\"]}\\n' \"$id\";;\n"
                        "  *'\"op\":\"minify-js\"'*) printf '\\001chz {\"id\":%s,\"js\":\"/*min*/\"}\\n' \"$id\";;\n"
                        "  *'\"op\":\"js\"'*) j=$(printf '%s' \"$line\" | sed 's/.*\"jsxImportSource\":\"\\([a-z]*\\)\".*/\\1/')\n"
                        "    printf '\\001chz {\"id\":%s,\"js\":\"/*compiled:%s jsx:%s*/export default 1;\"}\\n' \"$id\" \"$f\" \"$j\";;\n"
@@ -1987,6 +1990,22 @@
                                                 "dist/index.html"))
                    "<b>imported:islands/C.js</b>")
         #t)
+;; chezstro-qww
+  (test "an island may import chezstro's modules; Node gets server versions of them"
+        (let* ([root (site "im-rt" '(("src/islands/Rt.tsx" . "x"))
+                          "`(p (island (@ (component \"Rt\") (framework \"react\") (client \"load\"))))"
+                          "((base . \"/b/\") (import-map . ((\"react\" . \"u\"))) (env . ((PUBLIC_X string client public (default . \"hi\")))))")]
+              [stub (lambda (f) (read-file-string (path-join root ".chezstro-cache/ssr/_chezstro" f)))])
+          (list (and (contains? (out root "index.html") "<b>imported:islands/Rt.js</b>") #t)
+                (contains? (stub "env.js") "\"hi\"")
+                (contains? (stub "actions.js") "called while rendering on the server")
+                (stub "prefetch.js")))
+        '(#t #t #t "export function prefetch() {}\n"))
+  (test "esbuild leaves chezstro's modules as imports; Node resolves them while rendering"
+        (list (contains? island-ssr-script "name: 'chezstro-runtime'")
+              (contains? island-ssr-script ".chezstro-cache/ssr/_chezstro/")
+              (contains? island-ssr-script "register('data:text/javascript,'"))
+        '(#t #t #t))
   (test "JSX for Preact when the import map has Preact and not React, or as configured"
         (list (out (site "im-preact" '(("src/islands/C.tsx" . "x")) "`(p (island (@ (component \"C\") (client \"load\"))))"
                          "((import-map . ((\"preact\" . \"u\"))))")

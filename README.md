@@ -248,8 +248,9 @@ imports (`react` and so on) resolve from `node_modules`, in the browser
 through the import map, so keep the versions the same. Plain JS works as
 is, e.g. `htm` or `h()` calls. An island written as `Chart.tsx` (or `.ts`,
 `.jsx`) is compiled with esbuild (`npm install esbuild`) in the same Node
-process. Its own imports are bundled in, and npm packages stay on the import
-map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
+process. Its own imports are bundled in. `/_chezstro/actions.js`, `env.js`
+and `prefetch.js` stay imports, and work while the island renders on the
+server too. npm packages stay on the import map, which then needs `react/jsx-runtime` (`chezstro add react` adds it).
 JSX is React's unless the import map has only Preact, or
 `(jsx-import-source . "preact")` or a `tsconfig.json` says otherwise. Types
 aren't checked. `.svelte` files and `.jsx`/`.tsx` islands that import
