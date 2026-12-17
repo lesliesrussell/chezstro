@@ -2077,6 +2077,11 @@
                    '((css . "d{}"))
                    '((css . ""))))
         '((("svelte-a1" . "a{}") "b{}" "c{}") ("d{}") ()))
+  (test "Svelte ids hash the file with the CSS; a server island's id'd styles go in the head"
+        (list (contains? (read-file-string "lib/chezstro/island-ssr.sls") "hash(relative(b.initialOptions.absWorkingDir || '', a.path)")
+              (contains? (with-output-to-string (lambda () (write (server-island-placeholder "X" '() '()))))
+                         "querySelectorAll('style[id]')"))
+        '(#t #t))
   (test "styles-html: plain CSS together, each id'd entry alone"
         (styles-html '("a{x:y}" ("svelte-b" . "b{x:y}") "c{x:y}"))
         "<style>a{x:y}c{x:y}</style><style id=\"svelte-b\">b{x:y}</style>")

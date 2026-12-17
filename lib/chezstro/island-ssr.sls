@@ -162,8 +162,10 @@ function frameworkPlugin(esbuild, ssr, css, solidAll) {
           generate: ssr ? 'server' : 'client', filename: a.path,
           // the server's CSS goes in the page's <head>; a browser-only island injects its own
           css: ssr ? 'external' : 'injected',
-          // classes from the CSS itself, so an edited style is new to the page
-          cssHash: ({ hash, css: text }) => (id = 'svelte-' + hash(text)),
+          // classes from the CSS itself, so an edited style is new to the page,
+          // and the file (chezstro-l56: two components' same <style> differ)
+          cssHash: ({ hash, css: text }) =>
+            (id = 'svelte-' + hash(relative(b.initialOptions.absWorkingDir || '', a.path) + '\\n' + text)),
         });
       } catch (e) { return svelteError(e, a.path, src); }
       if (ssr && out.css && out.css.code) css.push({ id, code: out.css.code });   // chezstro-l56

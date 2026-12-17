@@ -148,7 +148,7 @@
                  [css (path-join (ssr-cache-dir) (string-append name ".styles"))])   ; chezstro-l56: a datum
              (with-mutex lock
                (or (hashtable-ref ssr-done name #f)
-                   (and (current-request) (file-regular? out)
+                   (and (current-request) (file-regular? out) (file-regular? css)   ; chezstro-l56: an old cache recompiles
                         (cons out (guard (e [#t '()]) (let ([d (call-with-input-file css read)]) (if (list? d) d '())))))
                    (let ([r (compile-island name src #t)])
                      (write-file-string out (car r))
