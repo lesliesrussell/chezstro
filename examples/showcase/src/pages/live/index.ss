@@ -34,4 +34,4 @@
        (island (@ (component "SongRequest") (framework "vue") (client "idle")
                   (props ((songs . #("Return Undefined" "Hygiene (Extended)" "Unquote-Splicing" "The Long Tail Call"))
                           (base . ,(href "/")))))))
-     (style "@keyframes blink { 50% { opacity: .2 } } .live-dot { color: var(--color-hot); animation: blink 1.2s steps(1) infinite; }")))
+     (style "@keyframes blink { 50% { opacity: .2 } } .live-dot { color: var(--color-hot); animation: blink 1.2s steps(1) infinite; } @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }")))

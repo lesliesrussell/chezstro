@@ -18,10 +18,13 @@
            [held (fold-left (lambda (n l) (+ n (alist-ref l 'qty 0))) 0 cart)])
       (when (> (+ held qty) 8)
         (action-error 'conflict (format "Eight tickets per visitor, and you have ~a already" held)))
-      (when (and (string=? tier "backstage") (> qty 2))
-        (action-error 'unprocessable-content "Backstage bundles are two per visitor" '((qty . "two at most"))))
+      (let ([backstage (fold-left (lambda (n l) (if (equal? (alist-ref l 'tier) "backstage") (+ n (alist-ref l 'qty 0)) n)) 0 cart)])
+        (when (and (string=? tier "backstage") (> (+ backstage qty) 2))
+          (action-error 'unprocessable-content
+                        (format "Backstage bundles are two per visitor, and you have ~a already" backstage)
+                        '((qty . "two at most")))))
       (session-set! 'cart (append cart (list `((tier . ,tier) (qty . ,qty)))))
-      (session-set! 'name (alist-ref input 'name))
+      (session-set! 'name (alist-ref input 'name))   ; the cart's heading uses it
       `((tier . ,tier) (qty . ,qty)))))
 
 (define-action 'clear-cart #f
@@ -34,13 +37,26 @@
       (set! cheers (+ cheers (alist-ref input 'loudness)))
       `((total . ,cheers)))))
 
+(define (tallies-now) (map (lambda (v) (cons (string->symbol (car v)) (cdr v))) votes))
+
+;; one vote per song per visitor, remembered in the session
 (define-action 'vote
   `((song (one-of ,@encore-songs)))
   (lambda (input)
+    (let ([song (alist-ref input 'song)] [mine (session-get 'voted '())])
+      (when (member song mine)
+        (action-error 'conflict "You've voted for that one already"))
+      (session-set! 'voted (cons song mine))
+      (with-mutex tally-lock
+        (let ([pair (assoc song votes)])
+          (set-cdr! pair (+ (cdr pair) 1))
+          `((tallies . ,(tallies-now)) (voted . ,(list->vector (cons song mine)))))))))
+
+;; the counts so far, for islands to show when they load
+(define-action 'tallies #f
+  (lambda (input)
     (with-mutex tally-lock
-      (let ([pair (assoc (alist-ref input 'song) votes)])
-        (set-cdr! pair (+ (cdr pair) 1))
-        `((tallies . ,(map (lambda (v) (cons (string->symbol (car v)) (cdr v))) votes)))))))
+      `((tallies . ,(tallies-now)) (cheers . ,cheers) (voted . ,(list->vector (session-get 'voted '())))))))
 
 ;; compares every character, so the time taken doesn't say how much matched
 (define (same-secret? a b)

@@ -8,7 +8,7 @@ export default function Bar(props) {
         <span>{props.label}</span>
         <span class="tabular-nums text-lime">{props.value}%</span>
       </div>
-      <meter class="energy mt-1 h-4 w-full" min="0" max="100" low="35" high="80" optimum="100" value={props.value} />
+      <meter class="energy mt-1 h-4 w-full" aria-label={`${props.label} energy`} min="0" max="100" low="35" high="80" optimum="100" value={props.value} />
     </div>
   );
 }

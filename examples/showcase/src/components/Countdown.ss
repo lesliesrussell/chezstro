@@ -2,14 +2,16 @@
 ;; The server's half of the Countdown island: the numbers as of the build (or
 ;; the request). src/islands/Countdown.ts takes over in the browser and ticks.
 
-;; "2027-07-16T14:00:00+02:00" -> seconds since the epoch
+;; "2027-07-16T14:00:00+02:00" or "...Z" -> seconds since the epoch
 (define (iso->seconds s)
-  (let ([n (lambda (a b) (string->number (substring s a b)))]
-        [sign (if (char=? (string-ref s 19) #\-) -1 1)])
+  (let* ([n (lambda (a b) (string->number (substring s a b)))]
+         [zone (string-ref s 19)]
+         [offset (if (char=? zone #\Z)
+                     0
+                     (* (if (char=? zone #\-) -1 1) (+ (* 3600 (n 20 22)) (* 60 (n 23 25)))))])
     (time-second
       (date->time-utc
-        (make-date 0 (n 17 19) (n 14 16) (n 11 13) (n 8 10) (n 5 7) (n 0 4)
-                   (* sign (+ (* 3600 (n 20 22)) (* 60 (n 23 25)))))))))
+        (make-date 0 (n 17 19) (n 14 16) (n 11 13) (n 8 10) (n 5 7) (n 0 4) offset)))))
 
 (define-component (Countdown target [label "until the gates open"])
   (let* ([left (max 0 (- (iso->seconds target) (time-second (current-time))))]

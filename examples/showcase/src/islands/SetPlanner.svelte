@@ -8,13 +8,26 @@
   let day = $state(days[0]);
 
   $effect(() => {
-    const saved = localStorage.getItem('slambang:planner');
-    if (saved) picked = JSON.parse(saved).filter((id) => sets.some((s) => s.id === id));
+    // a damaged saved value starts over rather than breaking the planner
+    try {
+      const saved = JSON.parse(localStorage.getItem('slambang:planner') ?? '[]');
+      if (Array.isArray(saved)) picked = saved.filter((id) => sets.some((s) => s.id === id));
+    } catch {}
   });
 
   function toggle(id) {
     picked = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
     localStorage.setItem('slambang:planner', JSON.stringify(picked));
+  }
+
+  // arrow keys move between the day tabs, as tabs do
+  function tabKey(e, i) {
+    const step = { ArrowRight: 1, ArrowLeft: -1, Home: -i, End: days.length - 1 - i }[e.key];
+    if (step === undefined) return;
+    e.preventDefault();
+    const next = (i + step + days.length) % days.length;
+    day = days[next];
+    document.getElementById(`${uid}-${days[next]}`)?.focus();
   }
 
   const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -28,11 +41,12 @@
 
 <div class="planner">
   <div class="tabs" role="tablist" aria-label="Day">
-    {#each days as d}
-      <button type="button" role="tab" id="{uid}-{d}" aria-selected={day === d} onclick={() => (day = d)}>{d}</button>
+    {#each days as d, i}
+      <button type="button" role="tab" id="{uid}-{d}" aria-selected={day === d} aria-controls="{uid}-panel"
+              tabindex={day === d ? 0 : -1} onclick={() => (day = d)} onkeydown={(e) => tabKey(e, i)}>{d}</button>
     {/each}
   </div>
-  <ol role="tabpanel" aria-labelledby="{uid}-{day}">
+  <ol role="tabpanel" id="{uid}-panel" aria-labelledby="{uid}-{day}">
     {#each today as s (s.id)}
       <li class:picked={picked.includes(s.id)} class:clash={clashes.has(s.id)}>
         <time>{s.start}–{s.end}</time>

@@ -32,7 +32,7 @@ from `.env.example` with a random password and prints it.
 |---|---|
 | Scheme pages, layouts, components, slots | `src/pages/index.ss`, `src/layouts/Base.ss`, `src/components/` |
 | Markdown, MDX, Markdoc pages | `src/pages/built-with.md`, `about.mdx`, `faq.mdoc` (with a partial in `_faq/`) |
-| An `.html` page served as written | `src/pages/legacy.html` |
+| An `.html` page, served at `/legacy/` as written (integrations' `transform-html` still runs) | `src/pages/legacy.html` |
 | Dynamic routes, pagination | `src/pages/lineup/[slug].ss`, `src/pages/news/[...page].ss` |
 | Endpoints | `rss.xml.ss` (`rss-feed`), `api/lineup.json.ss` (prerendered), `api/acts/[id].json.ss` (on demand) |
 | Streaming (server-sent events) | `src/pages/api/pulse.ss`, read by the Solid island |
@@ -65,8 +65,7 @@ from `.env.example` with a random password and prints it.
 
 - Under the Content Security Policy the client router loads pages normally,
   as Astro's does: a `<meta>` policy can't allow another page's inline code.
-  `chezstro dev` has no policy, so the router (and its persistence) works
-  there; `SLAMBANG_NO_CSP=1 just showcase-check` builds without it.
+  `chezstro dev` has no policy, so the router works there; `SLAMBANG_NO_CSP=1 just showcase-check` builds without it.
 - The cart badge's HTML arrives after the page, where the policy has no hash
   for an inline `<style>`, so its look lives in `global.css`.
 - The artwork in `src/assets/` is generated, not photographed.

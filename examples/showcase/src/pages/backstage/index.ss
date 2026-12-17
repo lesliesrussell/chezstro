@@ -5,7 +5,7 @@
 (define logged-out (action-result 'logout))
 
 (if logged-out
-    (redirect (href "/"))
+    (redirect (href "/") 303)   ; after a POST, as the login does
     `(Base (@ (title "Backstage"))
        (section (@ (class "mx-auto max-w-3xl px-5 py-16"))
          (h1 (@ (class "shout text-8xl")) "Backstage")

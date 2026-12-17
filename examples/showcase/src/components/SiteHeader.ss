@@ -12,7 +12,7 @@
   (let ([fr? (equal? (current-locale) "fr")]
         [here (strip-locale (current-url))])
     `(header (@ (class "sticky top-0 z-40 border-b border-white/10 bg-ink/80 backdrop-blur"))
-       (div (@ (class "mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 md:gap-6 md:px-5"))
+       (div (@ (class "mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:flex-nowrap md:gap-6 md:px-5"))
          (a (@ (href ,(if fr? (locale-url "fr" "/") (href "/"))) (class "logo display text-2xl md:text-3xl"))
             "SLAM" (span (@ (class "text-hot")) "BANG"))
          (island (@ (component "MobileMenu") (client "media") (media "(max-width: 760px)"))
@@ -32,6 +32,8 @@
        (style "
          .logo { text-decoration: none; letter-spacing: 0.02em; }
          @media (max-width: 760px) {
+           /* before the menu loads (or without JavaScript): a row of its own */
+           nav:not(.collapsible) { order: 3; flex-basis: 100%; overflow-x: auto; }
            nav.collapsible { display: none; position: absolute; inset: 100% 0 auto 0; background: var(--color-ink); padding: 1rem 1.25rem; }
            nav.collapsible.open { display: block; }
            nav.collapsible ul { flex-direction: column; align-items: flex-start; }

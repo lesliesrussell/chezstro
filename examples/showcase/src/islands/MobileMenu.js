@@ -6,8 +6,17 @@ export default function menu(el) {
   if (!button || !nav) return;
   nav.classList.add('collapsible');
   button.hidden = false;
-  button.addEventListener('click', () => {
-    const open = nav.classList.toggle('open');
+  const set = (open) => {
+    nav.classList.toggle('open', open);
     button.setAttribute('aria-expanded', String(open));
+  };
+  button.addEventListener('click', () => set(!nav.classList.contains('open')));
+  // closes on Escape (back to the button), a click outside, or a link
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && nav.classList.contains('open')) { set(false); button.focus(); }
   });
+  document.addEventListener('click', (e) => {
+    if (!nav.contains(e.target) && !button.contains(e.target)) set(false);
+  });
+  nav.addEventListener('click', (e) => { if (e.target.closest('a')) set(false); });
 }

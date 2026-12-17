@@ -4,6 +4,8 @@
 // and moves the crowd-energy bars as readings arrive.
 import { createSignal, For, onCleanup, onMount } from 'solid-js';
 import Bar from './ui/Bar.jsx';
+// a client variable from the config's env: the same value on the server
+import { PUBLIC_STREAM_URL } from '/_chezstro/env.js';
 
 type Reading = { stage: string; energy: number };
 
@@ -31,6 +33,9 @@ export default function LiveMeter(props: { stages: Reading[]; feed: string }) {
       <div class="mt-6 grid gap-4">
         <For each={levels()}>{(r) => <Bar label={r.stage} value={r.energy} />}</For>
       </div>
+      <p class="mt-6 text-sm text-white/60">
+        Can't make it? <a class="text-lime underline" href={PUBLIC_STREAM_URL}>Listen to the radio stream</a>.
+      </p>
     </div>
   );
 }

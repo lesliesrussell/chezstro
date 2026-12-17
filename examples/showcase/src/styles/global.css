@@ -74,3 +74,9 @@ meter.energy::-moz-meter-bar { background: var(--color-lime); }
 
 /* cross-page morphs for artist art and names */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+/* chezstro-i45: the stars a cheer sends up (Applause) */
+.pops { position: relative; display: inline-block; width: 2rem; height: 2rem; }
+.pop { position: absolute; left: 0; bottom: 0; color: var(--color-lime); font-size: 1.4rem; animation: pop-up 900ms ease-out forwards; }
+@keyframes pop-up { to { transform: translateY(-3rem) scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pop { display: none; } }
