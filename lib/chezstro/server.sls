@@ -848,8 +848,8 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
                           (log-request method raw-path 200 start))))
              (begin (respond client 200 (mime-type (cdr r)) (read-file-bytes (cdr r)) head?)
                     (log-request method raw-path 200 start)))]
-        [(redirect)
-         (respond client 301 "text/plain" "" head? (string-append "Location: " (cdr r)))
+        [(redirect)   ; chezstro-x71: the query goes along, as with on-demand pages
+         (respond client 301 "text/plain" "" head? (string-append "Location: " (cdr r) query))
          (log-request method raw-path 301 start)]
         [else
          (let ([nf (path-join out-dir "404.html")])
