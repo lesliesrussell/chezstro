@@ -291,7 +291,11 @@
                                           (let ([on-demand? (lambda (p) (exists (lambda (rt) (route-match rt p fmt)) (build-result-on-demand r)))])
                                             (or (on-demand? path)
                                                 ;; chezstro-cgd: the server sends it to the fallback locale's page
-                                                (and (parameterize ([current-config config]) (i18n-fallback-path path on-demand?)) #t)))))))
+                                                ;; (pages only, as the server's fallback)
+                                                (and (parameterize ([current-config config])
+                                                       (i18n-fallback-path path (lambda (p) (exists (lambda (rt) (and (eq? (route-kind rt) 'page) (route-match rt p fmt)))
+                                                                                                    (build-result-on-demand r)))))
+                                                     #t)))))))
                     (length (build-result-pages r)))))
         ;; chezstro-xm6: only delete what a build created (marker present)
         (lambda () (when (file-exists? (path-join scratch ".chezstro-output")) (remove-tree scratch)))))))

@@ -860,15 +860,21 @@ h1{color:#ff8a65;font-size:1.1rem}pre{white-space:pre-wrap;background:#2a2520;pa
 
 ;; chezstro-cgd
   ;; /fr/live/ when only /live/ renders on demand and fr falls back to en ->
-  ;; "/live/" with base, or #f
+  ;; "/live/" with base, or #f. Pages only, as the build's fallbacks: not
+  ;; endpoints. The target is the page's canonical URL (its trailing slash).
   (define (on-demand-fallback project path base)
-    (let ([prefix (if (string=? base "/") "" (string-trim-right* base))])
+    (let ([prefix (if (string=? base "/") "" (string-trim-right* base))]
+          [dir? (not (member (alist-ref (project-config project) 'format 'directory) '(file "file")))])
       (and (or (string=? prefix "") (under-base? base path))
            (let ([target (parameterize ([current-config (project-config project)])
                            (i18n-fallback-path
                              (let ([rest (substring path (string-length prefix) (string-length path))]) (if (string=? rest "") "/" rest))
-                             (lambda (target) (and (on-demand-match project (string-append prefix target) base) #t))))])
-             (and target (string-append prefix target))))))
+                             (lambda (target)
+                               (let ([m (on-demand-match project (string-append prefix target) base)])
+                                 (and m (eq? (route-kind (car m)) 'page))))))])
+             (and target
+                  (let ([dest (string-append prefix target (if (and dir? (not (string-suffix? "/" target))) "/" ""))])
+                    (and (not (string-prefix? "//" dest)) dest)))))))
 
   ;; -> (route params base-less-path) or #f
   (define (on-demand-match project path base)

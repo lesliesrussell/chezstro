@@ -739,8 +739,11 @@ export default {
 Put translated pages under `src/pages/<locale>/`; the default locale lives at
 the root. With a `fallback`, a page the locale doesn't have redirects to the
 fallback locale's: the build writes the redirects for prerendered pages, and
-the server (`dev`, `preview`, `serve`) sends `/fr/live/` to an on-demand
-`/live/` (302, keeping the query string). In pages, layouts and components:
+the server (`dev`, `preview`, `serve` and the standalone server) sends a GET
+for `/fr/live/` to an on-demand `/live/` (302, keeping the query string).
+Only pages fall back, not endpoints, and one step only: with `fr` falling back
+to `es` and `es` to `en`, a page only English has is missing in French. In
+pages, layouts and components:
 
 - `(current-locale)` is the locale of the page being rendered, e.g. for
   `(html (@ (lang ,(current-locale))))`.

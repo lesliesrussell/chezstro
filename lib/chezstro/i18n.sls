@@ -107,13 +107,16 @@
 ;; chezstro-cgd
   ;; A base-less path in a locale that falls back (/fr/live/) -> the same page
   ;; in the fallback locale (/live/) when has-page? accepts it, else #f.
+  ;; A path with an empty segment (/fr//x/) has none: its target would start
+  ;; with //, another host to a browser.
   (define (i18n-fallback-path path has-page?)
-    (and (i18n-enabled?)
+    (and (i18n-enabled?) (not (string-contains path "//"))
          (let* ([loc (url-locale path)]
                 [fb (and loc (prefix-of path) (assoc loc (i18n-fallbacks)))])
            (and fb
                 (let ([target (localize-path (cdr fb) (strip-locale path))])
-                  (and (not (string=? target path)) (has-page? target) target))))))
+                  (and (not (string=? target path)) (not (string-prefix? "//" target))
+                       (has-page? target) target))))))
 
   (define (file-format?)
     (let* ([c (current-config)] [f (and (list? c) (let ([p (assq 'format c)]) (and p (cdr p))))])

@@ -739,17 +739,28 @@
   ;; chezstro-cgd
   (let* ([root (make-project "i18n-od-base"
                  '(("chezstro.config.ss" . "((base . \"/b/\") (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (fallback . ((\"fr\" . \"en\"))))))")
-                   ("src/pages/index.ss" . "`(p (a (@ (href \"/b/fr/live/\")) \"live\") (a (@ (href \"/b/fr/gone/\")) \"gone\"))")
+                   ("src/pages/index.ss" . "`(p (a (@ (href \"/b/fr/live/\")) \"live\") (a (@ (href \"/b/fr/gone/deep/\")) \"gone\"))")
                    ("src/pages/fr/index.ss" . "\"fr\"")
-                   ("src/pages/live.ss" . "(define prerender #f)\n\"live\"")))]
+                   ("src/pages/live.ss" . "(define prerender #f)\n\"live\"")
+                   ;; chezstro-cgd: review fixes
+                   ("src/pages/[slug].ss" . "(define prerender #f)\n\"slug\"")
+                   ("src/pages/api/[id].json.ss" . "(define prerender #f)\n(define (GET) \"{}\")")
+                   ("src/pages/about.ss" . "`(p (a (@ (href \"/b/fr/api/3.json\")) \"api\"))")))]
          [p (build-result-project (build-site root))])
-    (test "with a base, the fallback keeps it"
+    (test "with a base, the fallback keeps it, straight to the canonical URL"
           (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr/live/" "/fr/live/" "/b/fr/live"))
-          '("/b/live/" #f "/b/live"))
+          '("/b/live/" #f "/b/live/"))
+    ;; chezstro-cgd: //evil.com would be another host
+    (test "no fallback for a path with an empty segment"
+          (map (lambda (path) (on-demand-fallback p path "/b/")) '("/b/fr//evil.com/" "/b/fr//live/" "/b/fr/evil.com/"))
+          '(#f #f "/b/evil.com/"))
+    (test "endpoints don't fall back"
+          (on-demand-fallback p "/b/fr/api/3.json" "/b/")
+          #f)
     (let-values ([(problems pages) (check-site root)])
-      (test "check: a link to a fallback locale's on-demand page is fine"
+      (test "check: a link to a fallback locale's on-demand page is fine, not to an endpoint"
             (map problem-message problems)
-            '("broken link /b/fr/gone/"))))
+            '("broken link /b/fr/api/3.json" "broken link /b/fr/gone/deep/"))))
   (let ([root (make-project "i18n-file"
                 '(("chezstro.config.ss" . "((format . file) (i18n . ((locales \"en\" \"fr\") (default-locale . \"en\") (prefix-default-locale . #t))))")
                   ("src/pages/en/index.ss" . "(locale-url \"fr\")")))])
