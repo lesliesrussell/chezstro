@@ -82,16 +82,23 @@
                 (make-redirect src dest status)))
             value)]))
 
+  ;; chezstro-kjq: a . or .. segment, as the browser reads one (%2e too)
+  (define (dot-segment? s)
+    (member (string-replace-all (string-replace-all s "%2e" ".") "%2E" ".") '("." "..")))
+
   ;; Match a URL path against a pattern; -> alist of (name . value) or #f.
+  ;; chezstro-kjq: a . or .. is never captured (it would lead the
+  ;; destination out of itself)
   (define (match-pattern pattern path)
     (let loop ([ps (path-split-segments pattern)] [ss (path-split-segments path)] [acc '()])
       (cond
         [(null? ps) (and (null? ss) (reverse acc))]
         [(and (string-prefix? "[..." (car ps)) (string-suffix? "]" (car ps)))
          (and (null? (cdr ps))
+              (not (exists dot-segment? ss))   ; chezstro-kjq
               (reverse (cons (cons (substring (car ps) 4 (- (string-length (car ps)) 1)) (string-join ss "/")) acc)))]
         [(null? ss) #f]
-        [(and (string-prefix? "[" (car ps)) (string-suffix? "]" (car ps)))
+        [(and (string-prefix? "[" (car ps)) (string-suffix? "]" (car ps)) (not (dot-segment? (car ss))))   ; chezstro-kjq
          (loop (cdr ps) (cdr ss) (cons (cons (substring (car ps) 1 (- (string-length (car ps)) 1)) (car ss)) acc))]
         [(string=? (car ps) (car ss)) (loop (cdr ps) (cdr ss) acc)]
         [else #f])))
