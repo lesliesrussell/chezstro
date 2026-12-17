@@ -20,3 +20,9 @@ tests/.tmp/
 
 # chezstro-cbf: chez-wasm copied by `just chez-wasm`
 .chez-wasm/
+
+# chezstro-vcg.3
+# Issue tracking and agent settings stay local, never pushed.
+.beads/
+.claude/
+.DS_Store
